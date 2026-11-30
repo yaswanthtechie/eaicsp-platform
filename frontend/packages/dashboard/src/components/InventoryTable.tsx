@@ -1,8 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  formatProductLabel,
-  formatWarehouseLabel,
-} from "../api/inventory";
+import { formatProductLabel, formatWarehouseLabel } from "../api/inventory";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
@@ -67,11 +64,7 @@ function InventoryTable({
         </div>
 
         <div style={{ marginTop: space.md }}>
-          <Skeleton
-            width="100%"
-            height={400}
-            borderRadius={radius.sm}
-          />
+          <Skeleton width="100%" height={400} borderRadius={radius.sm} />
         </div>
       </div>
     );
@@ -142,25 +135,24 @@ function InventoryTable({
   });
 
   const searchedInventory: InventoryRow[] = filteredInventory
-    .filter((item) =>
-      item.sku_id.toLowerCase().includes(search.toLowerCase()) ||
-      (productNames[item.sku_id] ?? "").toLowerCase().includes(search.toLowerCase())
+    .filter(
+      (item) =>
+        item.sku_id.toLowerCase().includes(search.toLowerCase()) ||
+        (productNames[item.sku_id] ?? "")
+          .toLowerCase()
+          .includes(search.toLowerCase()),
     )
     .map((item) => {
       const daysRemaining =
         item.avg_daily_demand > 0
-          ? Math.ceil(
-              item.quantity_on_hand / item.avg_daily_demand
-            )
+          ? Math.ceil(item.quantity_on_hand / item.avg_daily_demand)
           : 0;
 
       const expectedOrderDate = new Date();
 
       expectedOrderDate.setHours(0, 0, 0, 0);
 
-      expectedOrderDate.setDate(
-        expectedOrderDate.getDate() + daysRemaining
-      );
+      expectedOrderDate.setDate(expectedOrderDate.getDate() + daysRemaining);
 
       return {
         ...item,
@@ -169,15 +161,13 @@ function InventoryTable({
       };
     })
     .sort(
-      (a, b) =>
-        a.expectedOrderDate.getTime() -
-        b.expectedOrderDate.getTime()
+      (a, b) => a.expectedOrderDate.getTime() - b.expectedOrderDate.getTime(),
     );
 
   const cellStyle = {
     padding: space.sm,
-    background:colors.surface,
-    color:colors.text,
+    background: colors.surface,
+    color: colors.text,
     border: `1px solid ${colors.border}`,
     textAlign: "left" as const,
     whiteSpace: "nowrap" as const,
@@ -190,11 +180,7 @@ function InventoryTable({
     fontWeight: 600,
   };
 
-  function Row({
-    index,
-    style,
-    items,
-  }: RowComponentProps<RowProps>) {
+  function Row({ index, style, items }: RowComponentProps<RowProps>) {
     const item = items[index];
 
     return (
@@ -208,33 +194,43 @@ function InventoryTable({
           color: colors.text,
         }}
       >
-        <div  role="cell" style={cellStyle}>{item.sku_id}</div>
+        <div role="cell" style={cellStyle}>
+          {item.sku_id}
+        </div>
 
-        <div  role="cell" style={cellStyle}>
+        <div role="cell" style={cellStyle}>
           {formatProductLabel(item.sku_id, productNames, item.product_name)}
         </div>
 
-        <div  role="cell" style={cellStyle}>{item.category}</div>
+        <div role="cell" style={cellStyle}>
+          {item.category}
+        </div>
 
-        <div  role="cell" style={cellStyle}>
+        <div role="cell" style={cellStyle}>
           {formatWarehouseLabel(item.warehouse_id, warehouseNames)}
         </div>
 
-        <div  role="cell" style={cellStyle}>{item.quantity_on_hand}</div>
+        <div role="cell" style={cellStyle}>
+          {item.quantity_on_hand}
+        </div>
 
-        <div  role="cell" style={cellStyle}>{item.reorder_point}</div>
+        <div role="cell" style={cellStyle}>
+          {item.reorder_point}
+        </div>
 
-        <div  role="cell" style={cellStyle}>{item.daysRemaining} days</div>
+        <div role="cell" style={cellStyle}>
+          {item.daysRemaining} days
+        </div>
 
-        <div  role="cell" style={cellStyle}>{item.expectedOrderDate.toLocaleDateString("en-GB")}
+        <div role="cell" style={cellStyle}>
+          {item.expectedOrderDate.toLocaleDateString("en-GB")}
         </div>
 
         <div
+          role="cell"
           style={{
             ...cellStyle,
-            color: item.needs_reorder
-              ? colors.danger
-              : colors.success,
+            color: item.needs_reorder ? colors.danger : colors.success,
             fontWeight: 600,
           }}
         >
@@ -252,108 +248,132 @@ function InventoryTable({
       <CardContent>
         <div
           style={{
-          display: "flex",
-          alignItems: "center",
-          gap: space.md,
-          marginBottom: space.md,
-          flexWrap: "wrap",
-        }}
-      >
-        <label htmlFor="inventory-search"
-          style={{
-            display: "block",
-            marginBottom: space.sm,
-            color: colors.textMuted,
-            fontSize: "13px",
-            fontWeight: 600,
-          }}
-        >
-          Search inventory items by SKU or product name
-        </label>
-        <Input
-          id="inventory-search"
-          type="text"
-          placeholder="Search SKU or product"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-[180px]"
-          style={{ borderColor: colors.border }}
-        />
-        <label
-          htmlFor="low-stock"
-          style={{
-            color: colors.textMuted,
             display: "flex",
             alignItems: "center",
-            gap: space.sm,
+            gap: space.md,
+            marginBottom: space.md,
+            flexWrap: "wrap",
           }}
         >
-          <Checkbox
-            id = "low-stock"
-            checked={showLowStock}
-            onCheckedChange={(checked: boolean | "indeterminate") => setShowLowStock(checked === true)}
+          <label
+            htmlFor="inventory-search"
             style={{
-              border: `1px solid ${colors.border}`,
-            }}
-          />
-          Show only low stock items
-        </label>
-      </div>
-
-      <div
-        role="table"
-        aria-label="Inventory items"
-        style={{
-          overflowX: "auto",
-          border: `1px solid ${colors.border}`,
-          borderRadius: radius.sm,
-        }}
-      >
-        <div style={{ minWidth: 1410 }}>
-          <div
-            role="row"
-            style={{
-              display: "grid",
-              gridTemplateColumns:
-                "100px 400px 120px 300px 100px 120px 130px 160px 120px",
+              display: "block",
+              marginBottom: space.sm,
+              color: colors.textMuted,
+              fontSize: "13px",
+              fontWeight: 600,
             }}
           >
-            <div role="columnheader" style={headerStyle}>SKU</div>
-            <div role="columnheader" style={headerStyle}>Product</div>
-            <div role="columnheader" style={headerStyle}>Category</div>
-            <div role="columnheader" style={headerStyle}>Warehouse</div>
-            <div role="columnheader" style={headerStyle}>Quantity</div>
-            <div role="columnheader" style={headerStyle}>Reorder Point</div>
-            <div role="columnheader" style={headerStyle}>Days Remaining</div>
-            <div role="columnheader" style={headerStyle}>Expected Order Date</div>
-            <div role="columnheader" style={headerStyle}>Status</div>
-          </div>
-
-          <List
-            rowComponent={Row}
-            rowCount={searchedInventory.length}
-            rowHeight={52}
-            rowProps={{ items: searchedInventory }}
-            style={{ height: 400 }}
+            Search inventory items by SKU or product name
+          </label>
+          <Input
+            id="inventory-search"
+            type="text"
+            placeholder="Search SKU or product"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-[180px]"
+            style={{ borderColor: colors.border }}
           />
+          <label
+            htmlFor="low-stock"
+            style={{
+              color: colors.textMuted,
+              display: "flex",
+              alignItems: "center",
+              gap: space.sm,
+            }}
+          >
+            <Checkbox
+              id="low-stock"
+              checked={showLowStock}
+              onCheckedChange={(checked: boolean | "indeterminate") =>
+                setShowLowStock(checked === true)
+              }
+              style={{
+                border: `1px solid ${colors.border}`,
+              }}
+            />
+            Show only low stock items
+          </label>
         </div>
-      </div>
 
-      {searchedInventory.length === 0 && (
         <div
+          role="region"
+          aria-label="Inventory items"
           style={{
-            padding: space.md,
-            textAlign: "center",
-            color: colors.textMuted,
+            overflowX: "auto",
+            border: `1px solid ${colors.border}`,
+            borderRadius: radius.sm,
           }}
         >
-          SKU Number Not Available
+          <div style={{ minWidth: 1410 }}>
+            <div
+              role="table"
+              aria-label="Inventory items"
+              style={{
+                width: "100%",
+                minWidth: 1410,
+                borderCollapse: "collapse",
+              }}
+            >
+              <div role="rowgroup">
+                <div
+                  role="row"
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns:
+                      "100px 400px 120px 300px 100px 120px 130px 160px 120px",
+                  }}
+                >
+                  {[
+                    "SKU",
+                    "Product",
+                    "Category",
+                    "Warehouse",
+                    "Quantity",
+                    "Reorder Point",
+                    "Days Remaining",
+                    "Expected Order Date",
+                    "Status",
+                  ].map((heading) => (
+                    <div key={heading} role="columnheader" style={headerStyle}>
+                      {heading}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <List
+                role="rowgroup"
+                rowComponent={Row}
+                rowCount={searchedInventory.length}
+                rowHeight={52}
+                rowProps={{ items: searchedInventory }}
+                style={{
+                  height: 400,
+                  display: "block",
+                }}
+              />
+            </div>
+          </div>
         </div>
-      )}
+
+        {searchedInventory.length === 0 && (
+          <div
+            style={{
+              padding: space.md,
+              textAlign: "center",
+              color: colors.textMuted,
+            }}
+          >
+            SKU Number Not Available
+          </div>
+        )}
       </CardContent>
     </Card>
   );
 }
 
 export default memo(InventoryTable);
-

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { axe } from "vitest-axe";
 import AlertsPanel from "../components/AlertsPanel";
 import type { AlertMessage } from "../types/forecast";
 
@@ -398,5 +399,121 @@ describe("AlertsPanel", () => {
     expect(dialog).toHaveTextContent("SKU-000123");
     expect(dialog).toHaveTextContent("WH-BLR-01");
     expect(dialog).not.toHaveTextContent("undefined");
+  });
+
+  it("announces new critical alerts assertively", () => {
+    const criticalAlert: AlertMessage = {
+      ...alert,
+      id: "critical-live-1",
+      severity: "critical",
+      message: "Critical stock shortage detected.",
+    };
+
+    const { rerender } = render(
+      <AlertsPanel {...defaultProps} alerts={[]} />,
+    );
+
+    rerender(
+      <AlertsPanel {...defaultProps} alerts={[criticalAlert]} />,
+    );
+
+    const liveRegion = document.querySelector('[aria-live="assertive"]');
+
+    expect(liveRegion).toBeInTheDocument();
+    expect(liveRegion).toHaveTextContent(/Critical alert/i);
+    expect(liveRegion).toHaveTextContent(/Critical stock shortage detected/i);
+  });
+
+  it("announces warning alerts politely", () => {
+    const warningAlert: AlertMessage = {
+      ...alert,
+      id: "warning-live-1",
+      severity: "warning",
+      message: "Stock is running low.",
+    };
+
+    const { rerender } = render(
+      <AlertsPanel {...defaultProps} alerts={[]} />,
+    );
+
+    rerender(
+      <AlertsPanel {...defaultProps} alerts={[warningAlert]} />,
+    );
+
+    const liveRegion = document.querySelector('[aria-live="polite"]');
+
+    expect(liveRegion).toBeInTheDocument();
+    expect(liveRegion).toHaveTextContent(/Warning alert/i);
+    expect(liveRegion).toHaveTextContent(/Stock is running low/i);
+  });
+
+  it("throttles rapid warning announcements", () => {
+    vi.useFakeTimers();
+
+    try {
+      const firstWarning: AlertMessage = {
+        ...alert,
+        id: "warning-1",
+        severity: "warning",
+        message: "First warning.",
+      };
+
+      const secondWarning: AlertMessage = {
+        ...alert,
+        id: "warning-2",
+        severity: "warning",
+        message: "Second warning.",
+      };
+
+      const { rerender } = render(
+        <AlertsPanel {...defaultProps} alerts={[]} />,
+      );
+
+      rerender(
+        <AlertsPanel {...defaultProps} alerts={[firstWarning]} />,
+      );
+
+      const liveRegion = document.querySelector('[aria-live="polite"]');
+
+      expect(liveRegion).toHaveTextContent(/First warning/i);
+
+      rerender(
+        <AlertsPanel
+          {...defaultProps}
+          alerts={[firstWarning, secondWarning]}
+        />,
+      );
+
+      expect(liveRegion).toHaveTextContent(/First warning/i);
+      expect(liveRegion).not.toHaveTextContent(/Second warning/i);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes the alert drawer with Escape", () => {
+    render(<AlertsPanel {...defaultProps} />);
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /press enter to view details/i,
+      }),
+    );
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    fireEvent.keyDown(screen.getByRole("dialog"), {
+      key: "Escape",
+    });
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("has no accessibility violations", async () => {
+    const { container } = render(<AlertsPanel {...defaultProps} />);
+
+    const results = await axe(container);
+
+    expect(results.violations).toEqual([]);
   });
 });

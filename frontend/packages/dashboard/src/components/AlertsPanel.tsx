@@ -8,16 +8,14 @@ import {
   CheckCircle2,
   X,
 } from "lucide-react";
-import {
-  formatProductLabel,
-  formatWarehouseLabel,
-} from "../api/inventory";
+import { formatProductLabel, formatWarehouseLabel } from "../api/inventory";
 import { useEffect, useRef, useState } from "react";
 import { colors, radius, space } from "../tokens";
 import type { AlertMessage } from "../types/forecast";
 import Skeleton from "./Skeleton";
 
 const MAX_VISIBLE_ALERTS = 2;
+const ANNOUNCEMENT_THROTTLE_MS = 3000;
 interface AlertsPanelProps {
   alerts: AlertMessage[];
   connected: boolean;
@@ -264,6 +262,11 @@ export default function AlertsPanel({
   warehouseNames = {},
 }: AlertsPanelProps) {
   const [fadingAlerts, setFadingAlerts] = useState<string[]>([]);
+  const [politeAnnouncement, setPoliteAnnouncement] = useState("");
+  const [criticalAnnouncement, setCriticalAnnouncement] = useState("");
+  const announcedAlertIds = useRef(new Set(alerts.map((alert) => alert.id)));
+
+  const lastPoliteAnnouncement = useRef(0);
   const [severityFilter, setSeverityFilter] = useState<
     "all" | "critical" | "warning" | "info"
   >("all");
@@ -429,6 +432,78 @@ export default function AlertsPanel({
     return "System Status";
   };
 
+  useEffect(() => {
+    const newAlerts = alerts.filter(
+      (alert) => !announcedAlertIds.current.has(alert.id),
+    );
+
+    if (newAlerts.length === 0) return;
+
+    const criticalAlerts = newAlerts.filter(
+      (alert) => normalizeSeverity(alert.severity) === "critical",
+    );
+
+    const politeAlerts = newAlerts.filter((alert) =>
+      ["warning", "info"].includes(normalizeSeverity(alert.severity)),
+    );
+
+    const otherAlerts = newAlerts.filter(
+      (alert) =>
+        !["critical", "warning", "info"].includes(
+          normalizeSeverity(alert.severity),
+        ),
+    );
+
+    // Critical alerts are announced immediately.
+    if (criticalAlerts.length > 0) {
+      criticalAlerts.forEach((alert) =>
+        announcedAlertIds.current.add(alert.id),
+      );
+
+      setCriticalAnnouncement(
+        criticalAlerts
+          .map(
+            (alert) =>
+              `Critical alert: ${getTitle(alert)}. ${formatAlertMessage(
+                alert,
+                productNames,
+                warehouseNames,
+              )}`,
+          )
+          .join(" "),
+      );
+    }
+
+    // Warning and info announcements are throttled.
+    if (politeAlerts.length > 0) {
+      const now = Date.now();
+
+      if (now - lastPoliteAnnouncement.current >= ANNOUNCEMENT_THROTTLE_MS) {
+        lastPoliteAnnouncement.current = now;
+
+        politeAlerts.forEach((alert) =>
+          announcedAlertIds.current.add(alert.id),
+        );
+
+        setPoliteAnnouncement(
+          politeAlerts
+            .map(
+              (alert) =>
+                `${normalizeSeverity(alert.severity)} alert: ${getTitle(alert)}. ${formatAlertMessage(
+                  alert,
+                  productNames,
+                  warehouseNames,
+                )}`,
+            )
+            .join(" "),
+        );
+      }
+    }
+
+    // Mark success and any other unsupported announcement levels as handled.
+    otherAlerts.forEach((alert) => announcedAlertIds.current.add(alert.id));
+  }, [alerts, productNames, warehouseNames]);
+
   const selectedBadge = getSeverityBadge(
     normalizeSeverity(selectedAlert?.severity ?? "info"),
   );
@@ -551,6 +626,43 @@ export default function AlertsPanel({
         }
       }}
     >
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        style={{
+          position: "absolute",
+          width: "1px",
+          height: "1px",
+          padding: 0,
+          margin: "-1px",
+          overflow: "hidden",
+          clip: "rect(0, 0, 0, 0)",
+          whiteSpace: "nowrap",
+          border: 0,
+        }}
+      >
+        {politeAnnouncement}
+      </div>
+
+      <div
+        role="alert"
+        aria-live="assertive"
+        aria-atomic="true"
+        style={{
+          position: "absolute",
+          width: "1px",
+          height: "1px",
+          padding: 0,
+          margin: "-1px",
+          overflow: "hidden",
+          clip: "rect(0, 0, 0, 0)",
+          whiteSpace: "nowrap",
+          border: 0,
+        }}
+      >
+        {criticalAnnouncement}
+      </div>
       <>
         <Card aria-label="Live alerts">
           <CardHeader>
@@ -569,7 +681,7 @@ export default function AlertsPanel({
                 style={{
                   background: connected
                     ? colors.successAlpha12
-                    : colors.dangerAlpha12,
+                    : colors.dangerAlpha02,
                   color: connected ? colors.success : colors.danger,
                 }}
               >

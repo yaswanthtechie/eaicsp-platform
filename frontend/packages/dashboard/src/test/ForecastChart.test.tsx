@@ -1,3 +1,4 @@
+import { axe } from "vitest-axe";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import ForecastChart from "../components/ForecastChart";
@@ -158,5 +159,14 @@ describe("ForecastChart", () => {
     fireEvent.click(resetButton);
 
     expect(resetButton).toBeInTheDocument();
+  });
+
+  it("has no accessibility violations", async () => {
+    const { container } = render(
+      <ForecastChart {...defaultProps} />,
+    );
+
+    const results = await axe(container);
+    expect(results.violations).toEqual([]);
   });
 });

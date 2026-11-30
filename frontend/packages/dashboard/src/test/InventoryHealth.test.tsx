@@ -1,5 +1,6 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect } from "vitest";
+import { axe } from "vitest-axe";
 
 import InventoryHealth from "../components/InventoryHealth";
 
@@ -359,5 +360,15 @@ describe("InventoryHealth", () => {
     expect(
       screen.getByText("WH-BOM-01"),
     ).toBeInTheDocument();
+  });
+
+  it("has no accessibility violations", async () => {
+    const { container } = render(
+      <InventoryHealth {...defaultProps} />,
+    );
+
+    const results = await axe(container);
+
+    expect(results.violations).toEqual([]);
   });
 });

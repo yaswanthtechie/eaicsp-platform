@@ -1239,11 +1239,11 @@ npm run test:e2e
 
 Test verification completed successfully.
 
-* Vitest: 28 test files, 270/270 tests passed
+* Vitest: 28 test files, 287/287 tests passed
 * Playwright Dashboard E2E: 4/4 tests passed
 * Authentication E2E: 14/14 passed with valid credentials.
 * Live Alerts WebSocket: 1/1 test  passed.
-* Total: 289 tests passed across the four reported test groups.
+* Total: 306 tests passed across the four reported test groups.
 
 The authentication tests are run separately using
 npm run test:e2e:auth.
@@ -1748,3 +1748,89 @@ Added tests for sorting, missing delivery data, supplier risk details, and API f
 - Verified the risk endpoint for 60 suppliers; three currently returned populated risk scores.
 - Verified the performance endpoint for 60 suppliers; on-time delivery data was unavailable because no purchase orders were recorded.
 - Missing backend data is displayed as unavailable instead of using fabricated values.
+
+# R16 [C1] — Dashboard Accessibility Hardening (WCAG 2.1 AA)
+
+## Overview
+
+Improved Executive Dashboard accessibility under R16, C1 (#429), focusing on keyboard navigation, screen-reader support, visual accessibility, accessible tables, and charts.
+
+### 1. Keyboard Navigation & Focus
+
+- Verified keyboard navigation using Tab and Shift+Tab.
+- Improved logical navigation order across dashboard controls and interactive elements.
+- Added a consistent visible focus indicator using `:focus-visible`.
+- Added a focus color token in `src/tokens.ts` and corresponding CSS variable in `src/index.css`.
+- Applied a 2px focus outline with offset for better visibility.
+
+### 2. Alert Accessibility
+
+- Added screen-reader announcements based on alert severity.
+- Critical alerts use assertive announcements.
+- Warning and Info alerts use polite announcements.
+- Added a 3-second throttle to reduce excessive announcements.
+
+### 3. Alert Details Drawer
+
+- Improved keyboard accessibility and dialog behavior.
+- Supports Escape to close the drawer.
+- Traps keyboard focus inside the drawer.
+- Returns focus to the triggering alert after closing.
+- Verified drawer behavior manually using keyboard navigation and NVDA.
+
+### 4. Table Accessibility
+
+- Improved table headers and accessible table structures.
+- Added `aria-sort` for Supplier Scorecard sorting.
+- Added accessible names to sorting and expansion controls.
+- Improved virtualized Inventory Table ARIA structure.
+- Ensured interactive inventory rows are keyboard accessible.
+
+### 5. Chart Accessibility
+
+Added accessible data tables below charts to provide alternatives to visual chart data.
+
+- **Forecast Chart:** Predicted, actual, and confidence-bound values.
+- **Forecast Accuracy:** Accuracy and target values.
+- **Supplier Risk Distribution:** Supplier counts by risk level.
+
+### 6. Accessible Controls & States
+
+- Improved accessible names and control states.
+- Verified keyboard interaction for filters, KPI tiles, and interactive elements.
+- Improved accessibility of loading, empty, and error states.
+- Ensured alert severity is communicated through readable text, not just colors.
+- Made Inventory Heatmap items keyboard accessible with Enter and Space.
+
+### 7. Color Contrast Improvements
+
+Reviewed dashboard colors against WCAG contrast requirements.
+
+| Element | Before | After |
+|---|---:|---:|
+| Retry button text | 3.05:1 | 5.20:1 |
+| Border against Surface | 1.23:1 | 3.02:1 |
+
+- Improved Retry button text contrast.
+- Updated border color from `#232B3E` to `#5B6680`.
+- Reviewed success and danger badge contrast.
+
+### 8. Automated Accessibility Checks
+
+- Installed and configured `vitest-axe`.
+- Added automated axe accessibility checks to applicable dashboard component tests.
+- Covered dashboard views including Alerts, Supplier Scorecard, Inventory, Forecast Charts, Supplier Risk, and other rendered UI components.
+- Excluded API, hooks, and utility-only tests where rendered UI is not applicable.
+
+### 9. Manual Keyboard & NVDA Verification
+
+- Keyboard navigation and visible focus — verified.
+- Filter and KPI interactions — verified.
+- Alert announcements and severity — verified.
+- Drawer focus trap, Escape, and focus return — verified.
+- Supplier table headings and sorting announcements — verified.
+- Inventory table navigation — verified.
+
+### Outcome
+
+Improved keyboard accessibility, screen-reader support, contrast, table semantics, chart data accessibility, and automated accessibility coverage across the Executive Dashboard without changing business logic, API contracts, or data flows.

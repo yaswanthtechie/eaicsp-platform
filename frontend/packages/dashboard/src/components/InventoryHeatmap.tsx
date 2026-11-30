@@ -1,11 +1,14 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { formatProductLabel, formatWarehouseLabel } from "../api/inventory";
 import {
-  formatProductLabel,
-  formatWarehouseLabel,
-} from "../api/inventory";
-import { memo, useCallback, useMemo, useState, type KeyboardEvent } from "react";
+  memo,
+  useCallback,
+  useMemo,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { List, type RowComponentProps } from "react-window";
 import { colors, radius, space } from "../tokens";
 import type { InventoryItem } from "../types/forecast";
@@ -31,10 +34,7 @@ interface CategorySummary {
 interface InventoryItemRowProps {
   items: InventoryItem[];
   getStatusColor: (status: string) => string;
-  getStatus: (
-    quantity: number,
-    reorderPoint: number
-  ) => string;
+  getStatus: (quantity: number, reorderPoint: number) => string;
   hovered: string | null;
   setHovered: (sku: string | null) => void;
   productNames: Record<string, string>;
@@ -56,18 +56,15 @@ function InventoryItemRow({
     return null;
   }
 
-  const itemStatus = getStatus(
-    item.quantity_on_hand,
-    item.reorder_point
-  );
+  const itemStatus = getStatus(item.quantity_on_hand, item.reorder_point);
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if(event.key === "Enter" || event.key === " ") {
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       setHovered(item.sku_id);
     }
 
-    if(event.key === "Escape") {
+    if (event.key === "Escape") {
       event.preventDefault();
       setHovered(null);
     }
@@ -77,52 +74,49 @@ function InventoryItemRow({
     <div
       style={{
         ...style,
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "center",
         padding: `0 ${space.xs}px`,
-        fontSize: 11,
-        color:
-          hovered === item.sku_id
-            ? colors.text
-            : colors.textMuted,
-        background:
-          hovered === item.sku_id
-            ? colors.surface
-            : "transparent",
-        borderRadius: radius.sm,
-        cursor: "pointer",
         boxSizing: "border-box",
-
-        outline:
-          hovered === item.sku_id
-            ? `2px solid ${colors.primary}`
-            : "none",
-        outlineOffset: -2
       }}
-      role="button"
-      tabIndex={0}
-      aria-label={`Product ${formatProductLabel(
-        item.sku_id,
-        productNames,
-      )}, stock ${item.quantity_on_hand}, reorder point ${item.reorder_point}`}
+      role="listitem"
       onMouseEnter={() => setHovered(item.sku_id)}
       onMouseLeave={() => setHovered(null)}
-      onFocus={() => setHovered(item.sku_id)}
-      onKeyDown={handleKeyDown}
     >
-      <span>
-        {formatProductLabel(item.sku_id, productNames)}
-      </span>
-
-      <span
+      <button
+        type="button"
         style={{
-          color: getStatusColor(itemStatus),
-          fontWeight: 600,
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          width: "100%",
+          height: "100%",
+          padding: 0,
+          fontSize: 11,
+          color: hovered === item.sku_id ? colors.text : colors.textMuted,
+          background: hovered === item.sku_id ? colors.surface : "transparent",
+          border: "none",
+          borderRadius: radius.sm,
+          cursor: "pointer",
+          boxSizing: "border-box",
+          textAlign: "left",
         }}
+        aria-label={`Product ${formatProductLabel(
+          item.sku_id,
+          productNames,
+        )}, stock ${item.quantity_on_hand}, reorder point ${item.reorder_point}`}
+        onFocus={() => setHovered(item.sku_id)}
+        onKeyDown={handleKeyDown}
       >
-        {item.quantity_on_hand}
-      </span>
+        <span>{formatProductLabel(item.sku_id, productNames)}</span>
+
+        <span
+          style={{
+            color: getStatusColor(itemStatus),
+            fontWeight: 600,
+          }}
+        >
+          {item.quantity_on_hand}
+        </span>
+      </button>
     </div>
   );
 }
@@ -137,13 +131,9 @@ function InventoryHeatmap({
 }: InventoryHeatmapProps) {
   const inventoryData = data;
 
-  const [hovered, setHovered] =
-    useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
 
-  const getStatus = useCallback((
-    quantity: number,
-    reorderPoint: number
-  ) => {
+  const getStatus = useCallback((quantity: number, reorderPoint: number) => {
     if (quantity < reorderPoint) {
       return "danger";
     }
@@ -153,12 +143,9 @@ function InventoryHeatmap({
     }
 
     return "success";
-  },[]);
+  }, []);
 
-  const getStatusLabel = (
-    quantity: number,
-    reorderPoint: number
-  ) => {
+  const getStatusLabel = (quantity: number, reorderPoint: number) => {
     if (quantity < reorderPoint) {
       return "Needs Reorder";
     }
@@ -180,28 +167,18 @@ function InventoryHeatmap({
     }
 
     return colors.success;
-  },[]);
+  }, []);
 
   const warehouseSummaries = useMemo(() => {
-    const warehouseMap = new Map<
-      string,
-      Map<string, InventoryItem[]>
-    >();
+    const warehouseMap = new Map<string, Map<string, InventoryItem[]>>();
 
     inventoryData.forEach((item) => {
-      let categoryMap =
-        warehouseMap.get(item.warehouse_id);
+      let categoryMap = warehouseMap.get(item.warehouse_id);
 
       if (!categoryMap) {
-        categoryMap = new Map<
-          string,
-          InventoryItem[]
-        >();
+        categoryMap = new Map<string, InventoryItem[]>();
 
-        warehouseMap.set(
-          item.warehouse_id,
-          categoryMap
-        );
+        warehouseMap.set(item.warehouse_id, categoryMap);
       }
 
       let items = categoryMap.get(item.category);
@@ -217,41 +194,35 @@ function InventoryHeatmap({
 
     return Array.from(warehouseMap.entries()).map(
       ([warehouse, categoryMap]) => {
-        const categories: CategorySummary[] =
-          Array.from(categoryMap.entries()).map(
-            ([category, items]) => {
-              const quantity = items.reduce(
-                (total, item) =>
-                  total + item.quantity_on_hand,
-                0
-              );
-
-              const reorderPoint = items.reduce(
-                (total, item) =>
-                  total + item.reorder_point,
-                0
-              );
-
-              return {
-                category,
-                quantity,
-                reorderPoint,
-                status: getStatus(
-                  quantity,
-                  reorderPoint
-                ),
-                items,
-              };
-            }
+        const categories: CategorySummary[] = Array.from(
+          categoryMap.entries(),
+        ).map(([category, items]) => {
+          const quantity = items.reduce(
+            (total, item) => total + item.quantity_on_hand,
+            0,
           );
+
+          const reorderPoint = items.reduce(
+            (total, item) => total + item.reorder_point,
+            0,
+          );
+
+          return {
+            category,
+            quantity,
+            reorderPoint,
+            status: getStatus(quantity, reorderPoint),
+            items,
+          };
+        });
 
         return {
           warehouse,
           categories,
         };
-      }
+      },
     );
-  }, [inventoryData,getStatus]);
+  }, [inventoryData, getStatus]);
 
   if (loading) {
     return (
@@ -277,29 +248,16 @@ function InventoryHeatmap({
         <div
           style={{
             display: "grid",
-            gridTemplateColumns:
-              "repeat(auto-fit, minmax(260px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
             gap: space.md,
             marginTop: space.md,
           }}
         >
-          <Skeleton
-            width="100%"
-            height={220}
-            borderRadius={radius.md}
-          />
+          <Skeleton width="100%" height={220} borderRadius={radius.md} />
 
-          <Skeleton
-            width="100%"
-            height={220}
-            borderRadius={radius.md}
-          />
+          <Skeleton width="100%" height={220} borderRadius={radius.md} />
 
-          <Skeleton
-            width="100%"
-            height={220}
-            borderRadius={radius.md}
-          />
+          <Skeleton width="100%" height={220} borderRadius={radius.md} />
         </div>
       </div>
     );
@@ -325,10 +283,7 @@ function InventoryHeatmap({
       >
         <h3>Failed to load inventory data.</h3>
 
-        <Button
-          variant="destructive"
-          onClick={onRetry}
-        >
+        <Button variant="destructive" onClick={onRetry}>
           Retry
         </Button>
       </div>
@@ -356,24 +311,21 @@ function InventoryHeatmap({
     <Card className="w-full">
       <CardHeader>
         <CardTitle>Inventory Heatmap</CardTitle>
-      <p className = "text-sm text-muted-foreground">
-        Warehouse and category stock health
-      </p>
-    </CardHeader>
-    <CardContent>
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns:
-            "repeat(auto-fit, minmax(260px, 1fr))",
-          gap: space.md,
-        }}
-      >
-        {warehouseSummaries.map(
-          ({ warehouse, categories }) => {
+        <p className="text-sm text-muted-foreground">
+          Warehouse and category stock health
+        </p>
+      </CardHeader>
+      <CardContent>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+            gap: space.md,
+          }}
+        >
+          {warehouseSummaries.map(({ warehouse, categories }) => {
             const reorderCount = categories.filter(
-              (category) =>
-                category.status === "danger"
+              (category) => category.status === "danger",
             ).length;
 
             return (
@@ -404,42 +356,28 @@ function InventoryHeatmap({
                   </strong>
 
                   {reorderCount > 0 ? (
-                    <Badge variant="destructive">
-                      {reorderCount} Reorder
-                    </Badge>
+                    <Badge variant="destructive">{reorderCount} Reorder</Badge>
                   ) : (
-                    <Badge variant="secondary">
-                      Healthy
-                    </Badge>
+                    <Badge variant="secondary">Healthy</Badge>
                   )}
-                  </div>
+                </div>
                 {categories.map((category) => {
-                  const statusColor =
-                    getStatusColor(
-                      category.status
-                    );
+                  const statusColor = getStatusColor(category.status);
 
                   const percentage =
                     category.reorderPoint > 0
                       ? Math.min(
-                          (category.quantity /
-                            (category.reorderPoint *
-                              2)) *
+                          (category.quantity / (category.reorderPoint * 2)) *
                             100,
-                          100
+                          100,
                         )
                       : 100;
 
-                  const listHeight = Math.min(
-                    category.items.length * 32,
-                    192
-                  );
+                  const listHeight = Math.min(category.items.length * 32, 192);
 
-                  const hoveredItem =
-                    category.items.find(
-                      (item) =>
-                        item.sku_id === hovered
-                    );
+                  const hoveredItem = category.items.find(
+                    (item) => item.sku_id === hovered,
+                  );
 
                   return (
                     <div
@@ -455,8 +393,7 @@ function InventoryHeatmap({
                       <div
                         style={{
                           display: "flex",
-                          justifyContent:
-                            "space-between",
+                          justifyContent: "space-between",
                           alignItems: "center",
                           marginBottom: space.xs,
                         }}
@@ -484,8 +421,7 @@ function InventoryHeatmap({
                       <div
                         style={{
                           height: 5,
-                          background:
-                            colors.border,
+                          background: colors.border,
                           borderRadius: radius.sm,
                           overflow: "hidden",
                           marginBottom: space.xs,
@@ -504,16 +440,12 @@ function InventoryHeatmap({
                       <div
                         style={{
                           display: "flex",
-                          justifyContent:
-                            "space-between",
+                          justifyContent: "space-between",
                           fontSize: 11,
                           color: colors.textMuted,
                         }}
                       >
-                        <span>
-                          Reorder at{" "}
-                          {category.reorderPoint}
-                        </span>
+                        <span>Reorder at {category.reorderPoint}</span>
 
                         <span
                           style={{
@@ -522,7 +454,7 @@ function InventoryHeatmap({
                         >
                           {getStatusLabel(
                             category.quantity,
-                            category.reorderPoint
+                            category.reorderPoint,
                           )}
                         </span>
                       </div>
@@ -535,13 +467,9 @@ function InventoryHeatmap({
                         }}
                       >
                         <List
-                          rowCount={
-                            category.items.length
-                          }
+                          rowCount={category.items.length}
                           rowHeight={32}
-                          rowComponent={
-                            InventoryItemRow
-                          }
+                          rowComponent={InventoryItemRow}
                           rowProps={{
                             items: category.items,
                             getStatusColor,
@@ -572,41 +500,30 @@ function InventoryHeatmap({
                             role="status"
                             aria-live="polite"
                           >
-                            <div>
-                              SKU: {hoveredItem.sku_id}
-                            </div>
+                            <div>SKU: {hoveredItem.sku_id}</div>
 
                             <div>
                               Product:{" "}
-                              {formatProductLabel(hoveredItem.sku_id, productNames)}
+                              {formatProductLabel(
+                                hoveredItem.sku_id,
+                                productNames,
+                              )}
                             </div>
 
-                            <div>
-                              Category:{" "}
-                              {hoveredItem.category}
-                            </div>
+                            <div>Category: {hoveredItem.category}</div>
+
+                            <div>Stock: {hoveredItem.quantity_on_hand}</div>
 
                             <div>
-                              Stock:{" "}
-                              {
-                                hoveredItem.quantity_on_hand
-                              }
-                            </div>
-
-                            <div>
-                              Reorder Point:{" "}
-                              {
-                                hoveredItem.reorder_point
-                              }
+                              Reorder Point: {hoveredItem.reorder_point}
                             </div>
 
                             <div>
                               Days Remaining:{" "}
-                              {hoveredItem.avg_daily_demand >
-                              0
+                              {hoveredItem.avg_daily_demand > 0
                                 ? Math.ceil(
                                     hoveredItem.quantity_on_hand /
-                                      hoveredItem.avg_daily_demand
+                                      hoveredItem.avg_daily_demand,
                                   )
                                 : 0}
                             </div>
@@ -618,64 +535,63 @@ function InventoryHeatmap({
                 })}
               </div>
             );
-          }
-        )}
-      </div>
+          })}
+        </div>
 
-      <div
-        style={{
-          display: "flex",
-          gap: space.md,
-          marginTop: space.md,
-          flexWrap: "wrap",
-          fontSize: 11,
-          color: colors.textMuted,
-        }}
-      >
-        <span>
-          <span
-            style={{
-              display: "inline-block",
-              width: 8,
-              height: 8,
-              borderRadius: "50%",
-              background: colors.success,
-              marginRight: space.xs,
-            }}
-          />
-          Healthy
-        </span>
+        <div
+          style={{
+            display: "flex",
+            gap: space.md,
+            marginTop: space.md,
+            flexWrap: "wrap",
+            fontSize: 11,
+            color: colors.textMuted,
+          }}
+        >
+          <span>
+            <span
+              style={{
+                display: "inline-block",
+                width: 8,
+                height: 8,
+                borderRadius: "50%",
+                background: colors.success,
+                marginRight: space.xs,
+              }}
+            />
+            Healthy
+          </span>
 
-        <span>
-          <span
-            style={{
-              display: "inline-block",
-              width: 8,
-              height: 8,
-              borderRadius: "50%",
-              background: colors.warning,
-              marginRight: space.xs,
-            }}
-          />
-          Low Soon
-        </span>
+          <span>
+            <span
+              style={{
+                display: "inline-block",
+                width: 8,
+                height: 8,
+                borderRadius: "50%",
+                background: colors.warning,
+                marginRight: space.xs,
+              }}
+            />
+            Low Soon
+          </span>
 
-        <span>
-          <span
-            style={{
-              display: "inline-block",
-              width: 8,
-              height: 8,
-              borderRadius: "50%",
-              background: colors.danger,
-              marginRight: space.xs,
-            }}
-          />
-          Needs Reorder
-        </span>
-      </div>
-    </CardContent>
-  </Card>
+          <span>
+            <span
+              style={{
+                display: "inline-block",
+                width: 8,
+                height: 8,
+                borderRadius: "50%",
+                background: colors.danger,
+                marginRight: space.xs,
+              }}
+            />
+            Needs Reorder
+          </span>
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 

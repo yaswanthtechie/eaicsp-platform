@@ -248,6 +248,26 @@ function ForecastAccuracy({
           </LineChart>
         </ResponsiveContainer>
       </div>
+
+      <table>
+        <caption>Forecast accuracy data</caption>
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">Accuracy</th>
+            <th scope="col">Target</th>
+          </tr>
+        </thead>
+        <tbody>
+          {filteredForecastAccuracy.map((point) => (
+            <tr key={point.date}>
+              <td>{point.date}</td>
+              <td>{point.accuracy}%</td>
+              <td>{point.target}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

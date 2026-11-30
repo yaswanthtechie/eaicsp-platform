@@ -147,6 +147,24 @@ function SupplierRiskDistribution({
           </BarChart>
         </ResponsiveContainer>
       </div>
+
+      <table>
+        <caption>Supplier risk distribution data</caption>
+        <thead>
+          <tr>
+            <th scope="col">Risk Level</th>
+            <th scope="col">Number of Suppliers</th>
+          </tr>
+        </thead>
+        <tbody>
+          {distribution.map((item) => (
+            <tr key={item.risk}>
+              <td>{item.risk}</td>
+              <td>{item.count}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </CardContent>
   </Card>
   );
