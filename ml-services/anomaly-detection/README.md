@@ -2519,6 +2519,49 @@ The run is logged like the sales anomaly runs (experiment `anomaly-detection-r15
 - The thresholds are design values, not calibrated on real loss data.
 - A late-arriving receipt or a return makes the gap look like a loss until the next snapshot.
 
+# Round 16 - Festival-aware sales anomaly detection, v2 (#399)
+
+v1 compares a day with the same weekday of the previous 8 weeks, so every normal festival spike (Diwali, Pongal, year-end) is flagged. v2 keeps that baseline and adds a yearly factor and a festival lift:
+
+    expected(day) = weekday baseline x yearly factor x festival lift
+
+**Method and why (not Prophet or STL).** A plain numpy/pandas model: the weekday baseline of v1 (festival days left out of it), a yearly factor from last year's movement, and a festival lift learned from earlier occurrences of the same festival. Prophet and STL both need a heavy dependency and a fit over the whole series, which makes "each day scored with data up to that day" easy to get wrong; this model adds no dependency except PyYAML, and every number in a flag's reason can be traced. Spikes and drops are classified exactly as in v1 (`classify()`), so thresholds and severities mean the same.
+
+- **Weekly seasonality**: median of the same weekday over the previous 8 weeks, as in v1.
+- **Yearly seasonality**: last year's level around the same date divided by last year's level one lookback earlier (9-week averages, clipped to 0.7 to 1.4). It needs a year of history and a series of at least `YEARLY_MIN_LEVEL` units a day; otherwise the factor is 1.
+- **Festival lift**: sales on a festival day divided by the normal baseline, from earlier occurrences of the same festival at the same offset (median over occurrences, running median over 3 offsets so one earlier anomaly is not learned). A festival with no earlier occurrence uses the pooled lift of all finished windows; with none at all the lift is 1, which is v1 behaviour (so the first year of data still flags its festivals). Inside a window the scale also carries `LIFT_UNCERTAINTY`, because the lift is an estimate.
+- **No future data**: the baseline uses days before the day, the yearly factor uses data a year old, a lift uses only festival windows that already ended. A test checks that scoring a series cut at day t gives the same rows as scoring the full series.
+- **Limit**: a one-day festival peak is not learned as a festival (it looks like a one-day anomaly), so windows should cover the days around the date.
+
+## Festival calendar
+
+`config/festival_calendar.yaml`: one entry per festival and year (2024 to 2027), with `name`, `region`, `date`, `before` and `after` (days in the window). It has the Indian national festivals: Republic Day, Holi, Eid al-Fitr, Independence Day, Raksha Bandhan, Ganesh Chaturthi, Dussehra, Diwali and Christmas. Lunar dates are the usual national dates; check them against the business calendar each year.
+
+To add regional festivals (Pongal, Onam, ...), copy `config/festival_calendar_regional_example.yaml`, edit it, and set `SALES_ANOMALY_EXTRA_CALENDARS=path1,path2`. The same festival and date listed twice keeps the wider window. A missing or malformed file is an error, never silently ignored.
+
+## Choosing v1 or v2
+
+`SALES_ANOMALY_DETECTOR_VERSION=v2` selects v2 (`DETECTOR_VERSION` in `src/config.py`; default `v1`). `python -m src.sales_anomaly_batch ...` then scores with v2. v1 stays available and unchanged. Output has the v1 columns plus `festival`, `festival_lift` and `lift_source` (`festival`, `pooled`, `none`); the Kafka event is unchanged (no contract change).
+
+## MLflow
+
+Each version logs its own run: the batch job logs `sales-anomaly-batch` (v1) or `sales-anomaly-batch-v2`, the evaluation logs `sales-anomaly-festival-eval-v1` and `-v2`. Every run has the tag and parameter `detector_version`; v2 runs also log the calendar summary and every v2 setting. The model registry holds the v1 setup only, so v2 batch runs are tagged `setup_model_version=not registered for v2`.
+
+## v1 vs v2 on the synthetic festival set
+
+    python -m src.sales_anomaly_festival_eval
+
+Synthetic only (`src/sales_anomaly_festival_eval.py`, seed 9901): 40 series over 2024 to 2026 (2024 is history, 2025 and 2026 are scored) with weekday pattern, yearly swing, over-dispersed noise, slow sellers, and a lift in every festival window (peak on the festival date, fading to the window edges, different per festival and series). 320 real anomalies are injected (8 per series: spikes x3.5 to x6, drops to x0 to x0.15 of that day's expected sales), 3 per series inside festival windows and 5 outside. The magnitudes and seeds are fixed design values, set before the results were looked at. Both versions are scored on the same days. Output: `results/sales_anomaly_festival_eval.csv` (same columns as the other eval files, plus `version`).
+
+| | precision | recall | recall inside windows | false alarms inside windows | false alarms outside windows |
+|---|---|---|---|---|---|
+| v1 | 0.657 | 0.744 | 0.742 | 80 (23.5 per 1000 days) | 44 (1.7 per 1000) |
+| v2 | 0.751 | 0.744 | 0.742 | 26 (7.6 per 1000 days) | 53 (2.1 per 1000) |
+
+v2 cuts false alarms inside festival windows by 68% and loses 0 recall points (the limit is 5). Over seeds 1, 2, 3 and 9901 the recall loss is at most 1.8 points and festival false alarms fall from 73 to 94 down to 20 to 30. Known cost: false alarms outside windows rise from 1.7 to 2.1 per 1000 days, because v1's baseline was inflated by earlier festival days, which hid some ordinary spikes. Both are close to the 2 per 1000 budget of v1.
+
+Tests: `tests/test_sales_anomaly_v2.py` (festival spike not flagged, injected anomaly on a festival day still flagged, short series skipped, no future data, calendar, switch, MLflow run names) and `tests/test_sales_anomaly_festival_eval.py`.
+
 # Future Improvements
 
 Potential future enhancements include:
@@ -2641,7 +2684,7 @@ The validated continuous-lifecycle results are:
 ## Test suite
 
 ```text
-946 passed
+985 passed
 3 warnings
 0 failures
 ```

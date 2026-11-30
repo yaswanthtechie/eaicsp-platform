@@ -17,4 +17,5 @@ influxdb-client==1.50.0
 python-dotenv==1.2.3
 jsonschema[format-nongpl]==4.26.0
 evidently==0.7.23
+PyYAML>=6.0.1,<7
 ../eval-framework

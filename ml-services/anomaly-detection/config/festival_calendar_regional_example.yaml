@@ -1,0 +1,16 @@
+# Example regional calendar (same format as festival_calendar.yaml). It is not
+# loaded by default. To use it, set
+#   SALES_ANOMALY_EXTRA_CALENDARS=config/festival_calendar_regional_example.yaml
+# Copy it and edit it for the regions you serve. Dates for lunar festivals are
+# the usual regional dates; check them against the business calendar.
+
+festivals:
+  - {name: Pongal, region: Tamil Nadu, before: 2, after: 2, date: 2024-01-15}
+  - {name: Pongal, region: Tamil Nadu, before: 2, after: 2, date: 2025-01-14}
+  - {name: Pongal, region: Tamil Nadu, before: 2, after: 2, date: 2026-01-14}
+  - {name: Pongal, region: Tamil Nadu, before: 2, after: 2, date: 2027-01-14}
+
+  - {name: Onam, region: Kerala, before: 3, after: 2, date: 2024-09-15}
+  - {name: Onam, region: Kerala, before: 3, after: 2, date: 2025-09-05}
+  - {name: Onam, region: Kerala, before: 3, after: 2, date: 2026-08-26}
+  - {name: Onam, region: Kerala, before: 3, after: 2, date: 2027-09-12}
