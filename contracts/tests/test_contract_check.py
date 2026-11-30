@@ -241,6 +241,21 @@ def test_same_version_breaking_change_caught_via_git_against(tmp_path: Path):
     )
 
 
+def test_branch_behind_ref_reports_no_false_breaking_changes(tmp_path: Path):
+    contracts = _init_contract_repo(tmp_path)
+    _git(tmp_path, "checkout", "-b", "feature")
+
+    # develop moves on after the branch point: a new contract is added there.
+    _git(tmp_path, "checkout", "develop")
+    _write_json(contracts / "events" / "orders.order.shipped.v1.json", _base_event_schema())
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "new contract on develop")
+    _git(tmp_path, "checkout", "feature")
+
+    findings = check_breaking_changes(str(contracts), against_ref="develop")
+    assert findings == []
+
+
 # --- Event, Envelope, Naming & OpenAPI checks ---
 
 

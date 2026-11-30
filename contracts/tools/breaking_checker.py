@@ -445,13 +445,27 @@ def check_breaking_changes(contracts_dir: str, against_ref: str) -> list[Finding
             )
         ]
 
+    # Compare with the commit this branch started from, so contracts that changed
+    # on the ref after the branch point are not reported as changes in this PR.
+    base_proc = _run_git(["merge-base", against_ref, "HEAD"], cwd=repo_root)
+    if base_proc.returncode != 0:
+        return [
+            Finding(
+                file="<git>",
+                field=against_ref,
+                rule="git_error",
+                message=f"No merge-base with '{against_ref}': {base_proc.stderr.strip()}",
+            )
+        ]
+    base_ref = base_proc.stdout.strip()
+
     rel_contracts = os.path.relpath(abs_contracts, repo_root).replace("\\", "/")
     prefix = "" if rel_contracts == "." else f"{rel_contracts}/"
     git_events_dir = f"{prefix}events"
     git_openapi_dir = f"{prefix}openapi"
 
     diff_proc = _run_git(
-        ["diff", "--name-status", "--no-renames", against_ref, "--", git_events_dir, git_openapi_dir],
+        ["diff", "--name-status", "--no-renames", base_ref, "--", git_events_dir, git_openapi_dir],
         cwd=repo_root,
     )
     if diff_proc.returncode != 0:
@@ -465,7 +479,7 @@ def check_breaking_changes(contracts_dir: str, against_ref: str) -> list[Finding
         ]
 
     findings: list[Finding] = []
-    old_event_resolver = _make_event_ref_resolver_from_git(repo_root, against_ref, git_events_dir)
+    old_event_resolver = _make_event_ref_resolver_from_git(repo_root, base_ref, git_events_dir)
     new_event_resolver = _make_event_ref_resolver_from_disk(os.path.join(abs_contracts, "events"))
 
     for line in diff_proc.stdout.splitlines():
@@ -515,7 +529,7 @@ def check_breaking_changes(contracts_dir: str, against_ref: str) -> list[Finding
         if status != "M":
             continue
 
-        old_raw = _git_show_text(repo_root, against_ref, git_path)
+        old_raw = _git_show_text(repo_root, base_ref, git_path)
         new_full_path = os.path.join(repo_root, *git_path.split("/"))
         if old_raw is None or not os.path.isfile(new_full_path):
             continue
