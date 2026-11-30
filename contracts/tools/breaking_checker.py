@@ -62,7 +62,22 @@ def normalize_schema(
             norm_branch = normalize_schema(branch, ref_resolver, _visited)
             result = _merge_dict_schema(result, norm_branch)
 
-    # Merge direct keys from this node (excluding $ref and allOf)
+    # anyOf / oneOf: FastAPI writes every optional field as anyOf [X, null].
+    # Keep the non-null branch's shape and record every branch's type, so a
+    # type change inside the anyOf is still compared.
+    for key in ("anyOf", "oneOf"):
+        if key in schema and isinstance(schema[key], list):
+            branches = [normalize_schema(b, ref_resolver, _visited) for b in schema[key]]
+            non_null = [b for b in branches if _effective_types(b) != {"null"}]
+            if len(non_null) == 1:
+                result = _merge_dict_schema(result, non_null[0])
+            branch_types = [_effective_types(b) for b in branches]
+            if branches and all(branch_types):
+                result["type"] = sorted(set().union(*branch_types))
+            else:
+                result.pop("type", None)
+
+    # Merge direct keys from this node (excluding $ref, allOf, anyOf, oneOf)
     direct: dict[str, Any] = {}
     for key in ("type", "enum", "const", "required", "nullable", "format"):
         if key in schema:
@@ -213,6 +228,20 @@ def _make_openapi_resolver(spec: dict[str, Any]) -> Callable[[str], dict[str, An
 
     return _resolve
 
+def _collect_parameters(
+    path_item: dict[str, Any],
+    op: dict[str, Any],
+    resolve: Callable[[str], dict[str, Any] | None],
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """Parameters by (name, in): path level first, operation level overrides, $refs resolved."""
+    params: dict[tuple[str, str], dict[str, Any]] = {}
+    for p in [*(path_item.get("parameters") or []), *(op.get("parameters") or [])]:
+        if isinstance(p, dict) and isinstance(p.get("$ref"), str):
+            p = resolve(p["$ref"]) or {}
+        if isinstance(p, dict) and p.get("name") and p.get("in"):
+            params[(p["name"], p["in"])] = p
+    return params
+
 
 def diff_openapi(
     old_spec: dict[str, Any],
@@ -283,16 +312,8 @@ def diff_openapi(
                 continue
 
             # Compare parameters by (name, in)
-            old_params = {
-                (p.get("name"), p.get("in")): p
-                for p in (old_op.get("parameters") or [])
-                if isinstance(p, dict)
-            }
-            new_params = {
-                (p.get("name"), p.get("in")): p
-                for p in (new_op.get("parameters") or [])
-                if isinstance(p, dict)
-            }
+            old_params = _collect_parameters(old_path_item, old_op, old_res)
+            new_params = _collect_parameters(new_path_item, new_op, new_res)
             for key, new_p in new_params.items():
                 old_p = old_params.get(key)
                 if new_p.get("required") and (old_p is None or not old_p.get("required")):
@@ -334,10 +355,29 @@ def diff_openapi(
             old_resps = old_op.get("responses") or {}
             new_resps = new_op.get("responses") or {}
             for status, old_resp in old_resps.items():
-                if status not in new_resps or not isinstance(old_resp, dict) or not isinstance(new_resps[status], dict):
+                if status not in new_resps:
+                    findings.append(
+                        Finding(
+                            file=rel_file,
+                            field=f"{op_loc}.responses.{status}",
+                            rule="response_removed",
+                            message=f"Response '{status}' of '{method.upper()} {path_key}' was removed.",
+                        )
+                    )
+                    continue
+                if not isinstance(old_resp, dict) or not isinstance(new_resps[status], dict):
                     continue
                 old_content = old_resp.get("content") or {}
                 new_content = new_resps[status].get("content") or {}
+                for mime in sorted(set(old_content) - set(new_content)):
+                    findings.append(
+                        Finding(
+                            file=rel_file,
+                            field=f"{op_loc}.responses.{status}.{mime}",
+                            rule="response_removed",
+                            message=f"Media type '{mime}' of response '{status}' was removed.",
+                        )
+                    )
                 for mime, old_media in old_content.items():
                     if mime in new_content and isinstance(old_media, dict) and isinstance(new_content[mime], dict):
                         if isinstance(old_media.get("schema"), dict) and isinstance(new_content[mime].get("schema"), dict):
@@ -359,7 +399,7 @@ def _run_git(args: list[str], cwd: str) -> subprocess.CompletedProcess[str]:
         cwd=cwd,
         capture_output=True,
         text=True,
-        encoding="utf-8",
+        encoding="utf-8-sig",
     )
 
 
@@ -380,7 +420,7 @@ def _make_event_ref_resolver_from_disk(events_dir: str) -> Callable[[str], dict[
             if not os.path.isfile(fpath):
                 continue
             try:
-                with open(fpath, "r", encoding="utf-8") as f:
+                with open(fpath, "r", encoding="utf-8-sig") as f:
                     data = json.load(f)
                 if isinstance(data, dict):
                     cache[fname] = data
@@ -534,7 +574,7 @@ def check_breaking_changes(contracts_dir: str, against_ref: str) -> list[Finding
         if old_raw is None or not os.path.isfile(new_full_path):
             continue
 
-        with open(new_full_path, "r", encoding="utf-8") as f:
+        with open(new_full_path, "r", encoding="utf-8-sig") as f:
             new_raw = f.read()
 
         if is_event_schema:

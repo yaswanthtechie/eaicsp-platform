@@ -44,9 +44,9 @@ def _load_registry(events_dir: str) -> Registry:
         if not os.path.isfile(filepath):
             continue
         try:
-            with open(filepath, "r", encoding="utf-8") as f:
+            with open(filepath, "r", encoding="utf-8-sig") as f:
                 contents = json.load(f)
-        except (json.JSONDecodeError, OSError):
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
             continue
         resource = Resource.from_contents(contents)
         registry = registry.with_resource(filename, resource)
@@ -129,9 +129,9 @@ def check_events(contracts_dir: str) -> list[Finding]:
         rel_file = f"events/{filename}"
 
         try:
-            with open(filepath, "r", encoding="utf-8") as f:
+            with open(filepath, "r", encoding="utf-8-sig") as f:
                 contract = json.load(f)
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             findings.append(
                 Finding(
                     file=rel_file,
@@ -265,9 +265,9 @@ def check_events(contracts_dir: str) -> list[Finding]:
         rel_ex = f"events/examples/{ex_filename}"
 
         try:
-            with open(ex_path, "r", encoding="utf-8") as f:
+            with open(ex_path, "r", encoding="utf-8-sig") as f:
                 example_payload = json.load(f)
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             findings.append(
                 Finding(
                     file=rel_ex,

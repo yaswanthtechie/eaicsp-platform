@@ -49,5 +49,5 @@ Compared with the commit your branch started from (the merge-base), each changed
 | `enum_value_removed` | an allowed enum value was removed |
 | `field_became_required` | an optional field became required |
 | `contract_removed` / `endpoint_removed` | a schema file or an API path was deleted |
-
+| `response_removed` | an API response status or media type was deleted |
 Adding an optional field passes. To make a breaking change, add a new version file (`v2` next to `v1`), keep `v1` unchanged, and tell the consumers on their issue first.

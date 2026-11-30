@@ -5,12 +5,12 @@ import sys
 
 import pytest
 
-CONTRACTS_DIR = Path(__file__).resolve().parents[2]
+CONTRACTS_DIR = Path(__file__).resolve().parents[1]
 if str(CONTRACTS_DIR) not in sys.path:
     sys.path.insert(0, str(CONTRACTS_DIR))
 
 from contract_check import check_contracts
-from tools.breaking_checker import check_breaking_changes, diff_schemas, normalize_schema
+from tools.breaking_checker import check_breaking_changes, diff_openapi, diff_schemas, normalize_schema
 
 
 ENVELOPE_V1 = {
@@ -254,6 +254,71 @@ def test_branch_behind_ref_reports_no_false_breaking_changes(tmp_path: Path):
 
     findings = check_breaking_changes(str(contracts), against_ref="develop")
     assert findings == []
+
+def _api_spec(qty_schema: dict, param_required: bool = False, with_200: bool = True) -> dict:
+    ok = {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Stock"}}}}
+    responses = {"200": ok} if with_200 else {"404": {"description": "not found"}}
+    return {
+        "openapi": "3.1.0",
+        "info": {"title": "t", "version": "1"},
+        "paths": {
+            "/stock": {
+                "get": {
+                    "parameters": [{"$ref": "#/components/parameters/Warehouse"}],
+                    "responses": responses,
+                }
+            }
+        },
+        "components": {
+            "schemas": {"Stock": {"type": "object", "properties": {"qty": qty_schema}}},
+            "parameters": {
+                "Warehouse": {
+                    "name": "warehouse_id",
+                    "in": "query",
+                    "required": param_required,
+                    "schema": {"type": "string"},
+                }
+            },
+        },
+    }
+
+
+NULLABLE_INT = {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+
+
+def test_type_change_inside_nullable_anyof_fails():
+    new = _api_spec({"anyOf": [{"type": "string"}, {"type": "null"}]})
+    rules = [f.rule for f in diff_openapi(_api_spec(NULLABLE_INT), new, "openapi/x.yaml")]
+    assert "type_changed" in rules
+
+
+def test_unchanged_nullable_anyof_passes():
+    assert diff_openapi(_api_spec(NULLABLE_INT), _api_spec(NULLABLE_INT), "openapi/x.yaml") == []
+
+
+def test_ref_parameter_becoming_required_fails():
+    new = _api_spec(NULLABLE_INT, param_required=True)
+    rules = [f.rule for f in diff_openapi(_api_spec(NULLABLE_INT), new, "openapi/x.yaml")]
+    assert rules == ["field_became_required"]
+
+
+def test_removed_response_fails():
+    new = _api_spec(NULLABLE_INT, with_200=False)
+    rules = [f.rule for f in diff_openapi(_api_spec(NULLABLE_INT), new, "openapi/x.yaml")]
+    assert rules == ["response_removed"]
+
+
+def test_utf16_example_is_reported_not_crashed(tmp_path: Path):
+    contracts = tmp_path / "contracts"
+    _write_json(contracts / "events" / "envelope.v1.json", ENVELOPE_V1)
+    _write_json(contracts / "events" / "orders.order.created.v1.json", _base_event_schema())
+    example = contracts / "events" / "examples" / "orders.order.created.v1.json"
+    example.parent.mkdir(parents=True, exist_ok=True)
+    example.write_text(json.dumps(_valid_example()), encoding="utf-16")
+
+    findings = check_contracts(str(contracts))
+    assert any(f.rule == "json_parse_error" and f.file.endswith(example.name) for f in findings)
+
 
 
 # --- Event, Envelope, Naming & OpenAPI checks ---

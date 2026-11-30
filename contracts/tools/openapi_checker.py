@@ -300,9 +300,9 @@ def check_openapi_file(filepath: str, rel_file: str) -> list[Finding]:
     findings: list[Finding] = []
 
     try:
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(filepath, "r", encoding="utf-8-sig") as f:
             spec = yaml.safe_load(f)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, UnicodeDecodeError) as exc:
         return [
             Finding(
                 file=rel_file,
