@@ -1,3 +1,6 @@
+import os
+from pathlib import Path
+
 # Elliptic Envelope contamination rate.
 # Matches the planted anomaly rate: 20 anomalies out of 5000 samples.
 ELLIPTIC_CONTAMINATION = 0.004
@@ -78,3 +81,49 @@ SHRINK_MEDIUM_UNITS = 25
 SHRINK_MEDIUM_PCT = 0.10
 SHRINK_HIGH_UNITS = 50
 SHRINK_HIGH_PCT = 0.20
+
+
+# Festival-aware sales anomaly detection (R16-K1)
+# Which detector the batch job runs: "v1" (seasonal-naive, R15-K4) or "v2"
+# (festival-aware). Set SALES_ANOMALY_DETECTOR_VERSION to switch; v1 stays
+# the default and stays available.
+DETECTOR_VERSION = (
+    os.environ.get("SALES_ANOMALY_DETECTOR_VERSION", "v1").strip().lower()
+)
+
+# Festival calendar: the national calendar plus optional regional files.
+# Regional files have the same format; point SALES_ANOMALY_EXTRA_CALENDARS at
+# them (comma-separated paths) or add festivals to the files below.
+FESTIVAL_CALENDAR_PATH = (
+    Path(__file__).resolve().parent.parent / "config" / "festival_calendar.yaml"
+)
+FESTIVAL_EXTRA_CALENDARS = tuple(
+    Path(item.strip())
+    for item in os.environ.get("SALES_ANOMALY_EXTRA_CALENDARS", "").split(",")
+    if item.strip()
+)
+
+# A series needs this many years of history before v2 applies the yearly
+# factor: it compares last year's level around the same date with last year's
+# level one lookback earlier. The level is a 9-week average (whole weeks, so
+# every weekday counts the same); a shorter average was too noisy and raised
+# false alarms outside festival windows.
+YEARLY_LAG_DAYS = 364
+YEARLY_BASE_SHIFT_DAYS = 32  # centre of the 8 same-weekday lags (t-7 ... t-56)
+YEARLY_WINDOW_DAYS = 63
+YEARLY_MIN_PERIODS = 42
+YEARLY_MIN_LEVEL = 20.0  # units a day; below this the ratio is mostly noise
+YEARLY_RATIO_MIN = 0.7
+YEARLY_RATIO_MAX = 1.4
+
+# Festival lift: sales on a festival day divided by the normal baseline for
+# that day, learned from festival occurrences that are completely over.
+# Each occurrence is smoothed with a running median over this many offsets, so
+# one injected anomaly in an earlier year does not become "normal".
+LIFT_SMOOTHING_DAYS = 3
+LIFT_MIN = 0.2
+LIFT_MAX = 10.0
+
+# Spread of the learned lift as a share of the expected value, added to the
+# usual noise inside festival windows (the lift is an estimate, not exact).
+LIFT_UNCERTAINTY = 0.15
