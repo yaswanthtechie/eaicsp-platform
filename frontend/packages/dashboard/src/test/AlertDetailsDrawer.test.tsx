@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { axe } from "vitest-axe";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import AlertsPanel from "../components/AlertsPanel";
@@ -360,5 +361,15 @@ describe("C6 - Alert Details Drawer", () => {
     const { dialog } = openAlert({ ...base, timestamp: "not-a-date" });
 
     expect(dialog).not.toHaveTextContent("Invalid Date");
+  });
+
+  it("has no accessibility violations when the alert drawer is open", async () => {
+    const alert = getMockAlert("inventory.stock.low");
+
+    const { dialog } = openAlert(alert);
+
+    const results = await axe(dialog);
+
+    expect(results.violations).toEqual([]);
   });
 });

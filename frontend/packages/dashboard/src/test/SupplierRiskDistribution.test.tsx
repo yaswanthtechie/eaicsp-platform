@@ -1,3 +1,4 @@
+import { axe } from "vitest-axe";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import SupplierRiskDistribution from "../components/SupplierRiskDistribution";
@@ -127,5 +128,19 @@ it("has an accessible chart name", () => {
   });
   expect(chart).toBeInTheDocument();
   expect(chart).toHaveAttribute("role","img");
+  });
+
+  it("has no accessibility violations", async () => {
+    const { container } = render(
+      <SupplierRiskDistribution
+        supplierRisk={supplierRisk}
+        loading={false}
+        error={false}
+        onRetry={() => {}}
+      />,
+    );
+
+    const results = await axe(container);
+    expect(results.violations).toEqual([]);
   });
 });

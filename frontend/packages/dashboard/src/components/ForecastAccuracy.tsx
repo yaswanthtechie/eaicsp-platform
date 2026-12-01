@@ -11,6 +11,7 @@ import {
 } from "recharts";
 import { colors, radius, space } from "../tokens";
 import Skeleton from "./Skeleton";
+import { visuallyHidden } from "./visuallyHidden";
 
 export interface ForecastAccuracyPoint {
   date: string;
@@ -248,6 +249,26 @@ function ForecastAccuracy({
           </LineChart>
         </ResponsiveContainer>
       </div>
+
+      <table style={visuallyHidden}>
+        <caption>Forecast accuracy data</caption>
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">Accuracy</th>
+            <th scope="col">Target</th>
+          </tr>
+        </thead>
+        <tbody>
+          {filteredForecastAccuracy.map((point) => (
+            <tr key={point.date}>
+              <td>{point.date}</td>
+              <td>{point.accuracy}%</td>
+              <td>{point.target}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { axe } from "vitest-axe";
 import userEvent from "@testing-library/user-event";
 
 import DashboardFilters from "../components/DashboardFilters";
@@ -484,5 +485,19 @@ describe("DashboardFilters", () => {
         name: "WH-BLR-01",
       }),
     ).toBeInTheDocument();
+  });
+
+  it("has no accessibility violations", async () => {
+    const { container } = render(
+      <DashboardFilters
+        filters={defaultFilters}
+        onFilterChange={onFilterChange}
+        inventory={mockInventory}
+      />,
+    );
+
+    const results = await axe(container);
+
+    expect(results.violations).toEqual([]);
   });
 });

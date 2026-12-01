@@ -1,3 +1,4 @@
+import { axe } from "vitest-axe";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import ForecastChart from "../components/ForecastChart";
@@ -158,5 +159,22 @@ describe("ForecastChart", () => {
     fireEvent.click(resetButton);
 
     expect(resetButton).toBeInTheDocument();
+  });
+
+  it("has no accessibility violations", async () => {
+    const { container } = render(
+      <ForecastChart {...defaultProps} />,
+    );
+
+    const results = await axe(container);
+    expect(results.violations).toEqual([]);
+  });
+
+  it("keeps the data table for screen readers only", () => {
+    render(<ForecastChart {...defaultProps} />);
+
+    expect(
+      screen.getByRole("table", { name: "Sales forecast data" }),
+    ).toHaveStyle({ position: "absolute", width: "1px", height: "1px" });
   });
 });

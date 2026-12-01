@@ -1,5 +1,7 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { axe } from "vitest-axe";
 import type { WebSocketMessage } from "../types/forecast";
 import { snapshotStorageKey } from "../utils/kpiSnapshot";
 import { MemoryRouter } from "react-router-dom";
@@ -111,11 +113,7 @@ vi.mock("../components/AlertsPanel", () => ({
 }));
 
 vi.mock("../components/DashboardFilters", () => ({
-  default: ({
-    lockedWarehouse,
-  }: {
-    lockedWarehouse?: string;
-  }) => (
+  default: ({ lockedWarehouse }: { lockedWarehouse?: string }) => (
     <select
       aria-label="Warehouse filter"
       disabled={lockedWarehouse !== undefined}
@@ -130,11 +128,7 @@ vi.mock("../components/DashboardFilters", () => ({
 }));
 
 vi.mock("../components/NarrativeInsights", () => ({
-  default: ({
-    showSupplierInsight,
-  }: {
-    showSupplierInsight?: boolean;
-  }) => (
+  default: ({ showSupplierInsight }: { showSupplierInsight?: boolean }) => (
     <div>
       Narrative Insights
       {showSupplierInsight && <span>Supplier Insight</span>}
@@ -177,9 +171,7 @@ const mockDashboardData = {
   },
 };
 
-function mockQuery(
-  result: Partial<ReturnType<typeof useDashboardData>>,
-) {
+function mockQuery(result: Partial<ReturnType<typeof useDashboardData>>) {
   vi.mocked(useDashboardData).mockReturnValue({
     data: undefined,
     loading: false,
@@ -209,7 +201,6 @@ describe("App role-based views", () => {
     } as unknown as ReturnType<typeof useDashboardData>);
   });
 
-
   it("shows supplier risk and CEO KPIs for CEO", () => {
     window.history.replaceState({}, "", "/?role=ceo");
 
@@ -220,9 +211,7 @@ describe("App role-based views", () => {
     );
 
     expect(screen.getByText("Supplier Risk")).toBeInTheDocument();
-    expect(
-      screen.getByText("Supplier Risk Distribution"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Supplier Risk Distribution")).toBeInTheDocument();
     expect(screen.getByText("Supplier Insight")).toBeInTheDocument();
 
     expect(screen.getByText("SKUs")).toBeInTheDocument();
@@ -294,76 +283,72 @@ describe("App role-based views", () => {
 });
 
 describe("App KPIs and offline snapshot", () => {
-    beforeEach(() => {
-      localStorage.clear();
-      vi.restoreAllMocks();
-    });
+  beforeEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
 
-    const oneItem = (quantity: number) =>
-  ({
-    ...mockDashboardData,
-    dashboard: {
-      ...mockDashboardData.dashboard,
-      inventory: [
-        {
-          ...inventoryItem,
-          sku_id: "A",
-          warehouse_id: "WH-BLR-01",
-          quantity_on_hand: quantity,
-          needs_reorder: false,
-        },
-      ],
-    },
-  }) as unknown as ReturnType<typeof useDashboardData>["data"];
+  const oneItem = (quantity: number) =>
+    ({
+      ...mockDashboardData,
+      dashboard: {
+        ...mockDashboardData.dashboard,
+        inventory: [
+          {
+            ...inventoryItem,
+            sku_id: "A",
+            warehouse_id: "WH-BLR-01",
+            quantity_on_hand: quantity,
+            needs_reorder: false,
+          },
+        ],
+      },
+    }) as unknown as ReturnType<typeof useDashboardData>["data"];
 
-    it("offers Retry when the first load fails online and only a snapshot exists (Issue 3)", () => {
-  window.history.replaceState({}, "", "/?role=ceo");
-  localStorage.setItem(
-    snapshotStorageKey("ceo"),
-    JSON.stringify({
-      kpis: [{ title: "SKUs", value: 7 }],
-      savedAt: "2026-10-01T10:42:00.000Z",
-    }),
-  );
-  const refetch = vi.fn().mockResolvedValue({});
-  mockQuery({ error: new Error("Server error") as never, refetch });
-
-  render(
-    <MemoryRouter initialEntries={["/"]}>
-      <App />
-    </MemoryRouter>,
-  );
-
-  expect(
-    screen.getByText(/Couldn't reach the server — showing data from/),
-  ).toBeInTheDocument();
-
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-
-  expect(refetch).toHaveBeenCalledTimes(1);
-});
-
-it("does not turn panels into skeletons during a refetch (Issue 4)", () => {
-  window.history.replaceState({}, "", "/?role=ceo");
-  mockQuery({ data: oneItem(10), loading: true });
-
-  render(
-    <MemoryRouter initialEntries={["/"]}>
-      <App />
-    </MemoryRouter>,
-  );
-
-  expect(screen.getByTestId("supplier-risk")).toHaveAttribute(
-    "data-loading",
-    "false",
-  );
-});
-    it("computes KPIs from the inventory, scoped to the manager's warehouse", () => {
-     window.history.replaceState(
-      {},
-      "",
-      "/?role=warehouse_manager",
+  it("offers Retry when the first load fails online and only a snapshot exists (Issue 3)", () => {
+    window.history.replaceState({}, "", "/?role=ceo");
+    localStorage.setItem(
+      snapshotStorageKey("ceo"),
+      JSON.stringify({
+        kpis: [{ title: "SKUs", value: 7 }],
+        savedAt: "2026-10-01T10:42:00.000Z",
+      }),
     );
+    const refetch = vi.fn().mockResolvedValue({});
+    mockQuery({ error: new Error("Server error") as never, refetch });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect(
+      screen.getByText(/Couldn't reach the server — showing data from/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not turn panels into skeletons during a refetch (Issue 4)", () => {
+    window.history.replaceState({}, "", "/?role=ceo");
+    mockQuery({ data: oneItem(10), loading: true });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("supplier-risk")).toHaveAttribute(
+      "data-loading",
+      "false",
+    );
+  });
+  it("computes KPIs from the inventory, scoped to the manager's warehouse", () => {
+    window.history.replaceState({}, "", "/?role=warehouse_manager");
 
     mockQuery({
       data: {
@@ -442,9 +427,7 @@ it("does not turn panels into skeletons during a refetch (Issue 4)", () => {
       </MemoryRouter>,
     );
 
-    expect(
-      screen.getByText(/Offline — showing data from/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Offline — showing data from/)).toBeInTheDocument();
 
     expect(
       screen.getByRole("button", {
@@ -465,10 +448,7 @@ it("does not turn panels into skeletons during a refetch (Issue 4)", () => {
       savedAt: "2026-10-01T10:42:00.000Z",
     });
 
-    localStorage.setItem(
-      snapshotStorageKey("ceo"),
-      saved,
-    );
+    localStorage.setItem(snapshotStorageKey("ceo"), saved);
 
     mockQuery({
       loading: true,
@@ -480,286 +460,279 @@ it("does not turn panels into skeletons during a refetch (Issue 4)", () => {
       </MemoryRouter>,
     );
 
-    expect(
-      localStorage.getItem(snapshotStorageKey("ceo")),
-    ).toBe(saved);
+    expect(localStorage.getItem(snapshotStorageKey("ceo"))).toBe(saved);
   });
 
   it("keeps the dashboard mounted while refetching (Fix 1)", () => {
-  window.history.replaceState({}, "", "/?role=ceo");
+    window.history.replaceState({}, "", "/?role=ceo");
 
-  mockQuery({
-    data: oneItem(10),
-    loading: true,
-  });
-
-  render(
-    <MemoryRouter initialEntries={["/"]}>
-      <App />
-    </MemoryRouter>,
-  );
-
-  expect(
-    screen.queryByText("Loading dashboard data..."),
-  ).not.toBeInTheDocument();
-
-  expect(
-    screen.getByText("Inventory Table"),
-  ).toBeInTheDocument();
-});
-
-it("lets the user retry when the first load fails (Fix 2)", () => {
-  window.history.replaceState({}, "", "/?role=ceo");
-
-  const refetch = vi.fn().mockResolvedValue({});
-
-  mockQuery({
-    error: new Error("Server error") as never,
-    refetch,
-  });
-
-  render(
-    <MemoryRouter initialEntries={["/"]}>
-      <App />
-    </MemoryRouter>,
-  );
-
-  expect(
-    screen.getByText("Failed to load dashboard data."),
-  ).toBeInTheDocument();
-
-  fireEvent.click(
-    screen.getByRole("button", { name: "Retry" }),
-  );
-
-  expect(refetch).toHaveBeenCalledTimes(1);
-});
-
-it("passes live WebSocket updates to Inventory Health (Fix 3)", () => {
-  window.history.replaceState({}, "", "/?role=ceo");
-
-  mockQuery({
-    data: oneItem(10),
-  });
-
-  render(
-    <MemoryRouter initialEntries={["/"]}>
-      <App />
-    </MemoryRouter>,
-  );
-
-  expect(
-    screen.getByTestId("inventory-health"),
-  ).toHaveAttribute("data-units", "10");
-
-  act(() => {
-    ws.onMessage?.({
-      type: "inventory_update",
-      item: {
-        ...inventoryItem,
-        sku_id: "A",
-        warehouse_id: "WH-BLR-01",
-        quantity_on_hand: 3,
-        needs_reorder: true,
-      },
+    mockQuery({
+      data: oneItem(10),
+      loading: true,
     });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect(
+      screen.queryByText("Loading dashboard data..."),
+    ).not.toBeInTheDocument();
+
+    expect(screen.getByText("Inventory Table")).toBeInTheDocument();
   });
 
-  expect(
-    screen.getByTestId("inventory-health"),
-  ).toHaveAttribute("data-units", "3");
-});
+  it("lets the user retry when the first load fails (Fix 2)", () => {
+    window.history.replaceState({}, "", "/?role=ceo");
 
-it("scopes Inventory Health to the manager's warehouse (Fix 3)", () => {
-  window.history.replaceState(
-    {},
-    "",
-    "/?role=warehouse_manager",
-  );
+    const refetch = vi.fn().mockResolvedValue({});
 
-  mockQuery({
-    data: oneItem(10),
+    mockQuery({
+      error: new Error("Server error") as never,
+      refetch,
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect(
+      screen.getByText("Failed to load dashboard data."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 
-  render(
-    <MemoryRouter initialEntries={["/"]}>
-      <App />
-    </MemoryRouter>,
-  );
+  it("passes live WebSocket updates to Inventory Health (Fix 3)", () => {
+    window.history.replaceState({}, "", "/?role=ceo");
 
-  expect(
-    screen.getByTestId("inventory-health"),
-  ).toHaveAttribute("data-warehouse", "WH-BLR-01");
-});
+    mockQuery({
+      data: oneItem(10),
+    });
 
-it("never shows another role's snapshot (Fix 4)", () => {
-  window.history.replaceState(
-    {},
-    "",
-    "/?role=warehouse_manager",
-  );
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
 
-  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    expect(screen.getByTestId("inventory-health")).toHaveAttribute(
+      "data-units",
+      "10",
+    );
 
-  localStorage.setItem(
-    snapshotStorageKey("ceo"),
-    JSON.stringify({
-      kpis: [{ title: "SKUs", value: 99999 }],
-      savedAt: "2026-10-01T10:42:00.000Z",
-    }),
-  );
+    act(() => {
+      ws.onMessage?.({
+        type: "inventory_update",
+        item: {
+          ...inventoryItem,
+          sku_id: "A",
+          warehouse_id: "WH-BLR-01",
+          quantity_on_hand: 3,
+          needs_reorder: true,
+        },
+      });
+    });
 
-  mockQuery({
-    error: new Error("Failed to fetch") as never,
+    expect(screen.getByTestId("inventory-health")).toHaveAttribute(
+      "data-units",
+      "3",
+    );
   });
 
-  render(
-    <MemoryRouter initialEntries={["/"]}>
-      <App />
-    </MemoryRouter>,
-  );
+  it("scopes Inventory Health to the manager's warehouse (Fix 3)", () => {
+    window.history.replaceState({}, "", "/?role=warehouse_manager");
 
-  expect(
-    screen.queryByRole("button", {
-      name: /SKUs\s*99999/,
-    }),
-  ).not.toBeInTheDocument();
-});
+    mockQuery({
+      data: oneItem(10),
+    });
 
-it("keeps live KPIs when going offline mid-session (Fix 4)", () => {
-  window.history.replaceState({}, "", "/?role=ceo");
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
 
-  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-
-  localStorage.setItem(
-    snapshotStorageKey("ceo"),
-    JSON.stringify({
-      kpis: [{ title: "SKUs", value: 4242 }],
-      savedAt: "2026-10-01T10:42:00.000Z",
-    }),
-  );
-
-  mockQuery({
-    data: oneItem(10),
+    expect(screen.getByTestId("inventory-health")).toHaveAttribute(
+      "data-warehouse",
+      "WH-BLR-01",
+    );
   });
 
-  render(
-    <MemoryRouter initialEntries={["/"]}>
-      <App />
-    </MemoryRouter>,
-  );
+  it("never shows another role's snapshot (Fix 4)", () => {
+    window.history.replaceState({}, "", "/?role=warehouse_manager");
 
-  // Live data (1 SKU), not the stale snapshot (4242), plus the banner.
-  expect(
-    screen.getByRole("button", {
-      name: /^SKUs\s*1$/,
-    }),
-  ).toBeInTheDocument();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
 
-  expect(
-    screen.getByText(/Offline — showing data from/),
-  ).toBeInTheDocument();
-});
+    localStorage.setItem(
+      snapshotStorageKey("ceo"),
+      JSON.stringify({
+        kpis: [{ title: "SKUs", value: 99999 }],
+        savedAt: "2026-10-01T10:42:00.000Z",
+      }),
+    );
 
-it("keeps the dashboard and offers Retry when a refresh fails (Issue A)", () => {
-  window.history.replaceState({}, "", "/?role=ceo");
+    mockQuery({
+      error: new Error("Failed to fetch") as never,
+    });
 
-  localStorage.setItem(
-    snapshotStorageKey("ceo"),
-    JSON.stringify({
-      kpis: [{ title: "SKUs", value: 1 }],
-      savedAt: "2026-10-01T10:42:00.000Z",
-    }),
-  );
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
 
-  const refetch = vi.fn().mockResolvedValue({});
-
-  mockQuery({
-    data: oneItem(10),
-    error: new Error("Server error") as never,
-    refetch,
+    expect(
+      screen.queryByRole("button", {
+        name: /SKUs\s*99999/,
+      }),
+    ).not.toBeInTheDocument();
   });
 
-  render(
-    <MemoryRouter initialEntries={["/"]}>
-      <App />
-    </MemoryRouter>,
-  );
+  it("keeps live KPIs when going offline mid-session (Fix 4)", () => {
+    window.history.replaceState({}, "", "/?role=ceo");
 
-  expect(
-    screen.queryByText("Failed to load dashboard data."),
-  ).not.toBeInTheDocument();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
 
-  expect(screen.getByText("Inventory Table")).toBeInTheDocument();
+    localStorage.setItem(
+      snapshotStorageKey("ceo"),
+      JSON.stringify({
+        kpis: [{ title: "SKUs", value: 4242 }],
+        savedAt: "2026-10-01T10:42:00.000Z",
+      }),
+    );
 
-  expect(
-    screen.getByText(
-      /Couldn't reach the server — showing data from/,
-    ),
-  ).toBeInTheDocument();
+    mockQuery({
+      data: oneItem(10),
+    });
 
-  fireEvent.click(
-    screen.getByRole("button", { name: "Retry" }),
-  );
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
 
-  expect(refetch).toHaveBeenCalledTimes(1);
-});
+    // Live data (1 SKU), not the stale snapshot (4242), plus the banner.
+    expect(
+      screen.getByRole("button", {
+        name: /^SKUs\s*1$/,
+      }),
+    ).toBeInTheDocument();
 
-it("saves unfiltered totals in the snapshot, not the CEO's filtered view (Issue D)", () => {
-  window.history.replaceState(
-    {},
-    "",
-    "/?role=ceo&warehouse=WH-BLR-01",
-  );
-
-  mockQuery({
-    data: {
-      ...mockDashboardData,
-      dashboard: {
-        ...mockDashboardData.dashboard,
-        inventory: [
-          {
-            ...inventoryItem,
-            sku_id: "A",
-            warehouse_id: "WH-BLR-01",
-            quantity_on_hand: 10,
-            needs_reorder: false,
-          },
-          {
-            ...inventoryItem,
-            sku_id: "B",
-            warehouse_id: "WH-BOM-02",
-            quantity_on_hand: 5,
-            needs_reorder: true,
-          },
-        ],
-      },
-    } as unknown as ReturnType<typeof useDashboardData>["data"],
+    expect(screen.getByText(/Offline — showing data from/)).toBeInTheDocument();
   });
 
-  render(
-    <MemoryRouter initialEntries={["/"]}>
-      <App />
-    </MemoryRouter>,
-  );
+  it("keeps the dashboard and offers Retry when a refresh fails (Issue A)", () => {
+    window.history.replaceState({}, "", "/?role=ceo");
 
-  // On screen: filtered to WH001 (1 SKU).
-  expect(
-    screen.getByRole("button", {
-      name: /^SKUs\s*1$/,
-    }),
-  ).toBeInTheDocument();
+    localStorage.setItem(
+      snapshotStorageKey("ceo"),
+      JSON.stringify({
+        kpis: [{ title: "SKUs", value: 1 }],
+        savedAt: "2026-10-01T10:42:00.000Z",
+      }),
+    );
 
-  // In the snapshot: company totals (2 SKUs, 15 units).
-  const saved = JSON.parse(
-    localStorage.getItem(snapshotStorageKey("ceo")) ?? "{}",
-  );
+    const refetch = vi.fn().mockResolvedValue({});
 
-  expect(saved.kpis).toEqual(
-    expect.arrayContaining([
-      { title: "SKUs", value: 2 },
-      { title: "Total Units", value: 15 },
-    ]),
-  );
-});
+    mockQuery({
+      data: oneItem(10),
+      error: new Error("Server error") as never,
+      refetch,
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect(
+      screen.queryByText("Failed to load dashboard data."),
+    ).not.toBeInTheDocument();
+
+    expect(screen.getByText("Inventory Table")).toBeInTheDocument();
+
+    expect(
+      screen.getByText(/Couldn't reach the server — showing data from/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves unfiltered totals in the snapshot, not the CEO's filtered view (Issue D)", () => {
+    window.history.replaceState({}, "", "/?role=ceo&warehouse=WH-BLR-01");
+
+    mockQuery({
+      data: {
+        ...mockDashboardData,
+        dashboard: {
+          ...mockDashboardData.dashboard,
+          inventory: [
+            {
+              ...inventoryItem,
+              sku_id: "A",
+              warehouse_id: "WH-BLR-01",
+              quantity_on_hand: 10,
+              needs_reorder: false,
+            },
+            {
+              ...inventoryItem,
+              sku_id: "B",
+              warehouse_id: "WH-BOM-02",
+              quantity_on_hand: 5,
+              needs_reorder: true,
+            },
+          ],
+        },
+      } as unknown as ReturnType<typeof useDashboardData>["data"],
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    // On screen: filtered to WH001 (1 SKU).
+    expect(
+      screen.getByRole("button", {
+        name: /^SKUs\s*1$/,
+      }),
+    ).toBeInTheDocument();
+
+    // In the snapshot: company totals (2 SKUs, 15 units).
+    const saved = JSON.parse(
+      localStorage.getItem(snapshotStorageKey("ceo")) ?? "{}",
+    );
+
+    expect(saved.kpis).toEqual(
+      expect.arrayContaining([
+        { title: "SKUs", value: 2 },
+        { title: "Total Units", value: 15 },
+      ]),
+    );
+  });
+
+  it("has no accessibility violations in the CEO dashboard", async () => {
+    window.history.replaceState({}, "", "/?role=ceo");
+
+    const { container } = render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    const results = await axe(container);
+
+    expect(results.violations).toEqual([]);
+  });
 });
