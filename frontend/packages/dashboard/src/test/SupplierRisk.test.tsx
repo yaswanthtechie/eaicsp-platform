@@ -1,3 +1,4 @@
+import { axe } from "vitest-axe";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import SupplierRisk from "../components/SupplierRisk";
@@ -154,6 +155,13 @@ describe("SupplierRisk", () => {
     expect(
       screen.getByText("No supplier risk data available."),
     ).toBeInTheDocument();
+  });
+
+  it("has no accessibility violations", async () => {
+    const { container } = render(<SupplierRisk {...defaultProps} />);
+
+    const results = await axe(container);
+    expect(results.violations).toEqual([]);
   });
 });
 

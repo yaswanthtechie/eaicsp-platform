@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { axe } from "vitest-axe";
 import InventoryTable from "../components/InventoryTable";
 import { inventory } from "../mocks/inventory";
 
@@ -140,25 +141,21 @@ describe("InventoryTable", () => {
   it("has accessible table structure", () => {
     render(<InventoryTable data={inventory} />);
 
-    const table = screen.getByRole("table", {
-      name: "Inventory items",
-    });
-
-    expect(table).toBeInTheDocument();
-
     expect(
-      screen.getAllByRole("columnheader")
-    ).toHaveLength(9);
+      screen.getByRole("table", {
+      name: "Inventory items",
+      }),
+    ).toBeInTheDocument();
 
-    expect(screen.getAllByRole("row").length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("columnheader")).toHaveLength(9);
+
+    expect(screen.getAllByRole("row").length).toBeGreaterThan(1);
   });
 
-  it("has accessible table cells", () => {
+  it("displays inventory data in list items", () => {
     render(<InventoryTable data={inventory} />);
 
-    expect(
-      screen.getAllByRole("cell").length
-    ).toBeGreaterThan(0);
+    expect(screen.getAllByRole("cell").length).toBeGreaterThan(0);
   });
 
   it("shows accessible error state with retry button", () => {
@@ -241,6 +238,16 @@ describe("InventoryTable", () => {
     );
 
     expect(screen.getByText(item.product_name)).toBeInTheDocument();
+  });
+
+  it("has no accessibility violations", async () => {
+    const { container } = render(
+      <InventoryTable data={inventory} />,
+    );
+
+    const results = await axe(container);
+
+    expect(results.violations).toEqual([]);
   });
 });
 

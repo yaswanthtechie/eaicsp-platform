@@ -1,0 +1,11 @@
+version,part,precision,recall,f1,events,found,scored_days,flagged_days,flagged_per_1000_days
+v1,overall,0.6574585635359116,0.74375,0.6979472140762463,,,,,
+v1,recall_inside_festival_window,,0.7416666666666667,,120.0,89.0,,,
+v1,recall_outside_festival_window,,0.745,,200.0,149.0,,,
+v1,false_alarms_inside_festival_window,,,,,,3400.0,80.0,23.53
+v1,false_alarms_outside_festival_window,,,,,,25480.0,44.0,1.73
+v2,overall,0.750788643533123,0.74375,0.7472527472527472,,,,,
+v2,recall_inside_festival_window,,0.7416666666666667,,120.0,89.0,,,
+v2,recall_outside_festival_window,,0.745,,200.0,149.0,,,
+v2,false_alarms_inside_festival_window,,,,,,3400.0,26.0,7.65
+v2,false_alarms_outside_festival_window,,,,,,25480.0,53.0,2.08

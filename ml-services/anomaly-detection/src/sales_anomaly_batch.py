@@ -32,6 +32,10 @@ Run (from anywhere; the ledger path does not depend on the working directory):
     python -m src.sales_anomaly_batch --input <sales.csv> --dry-run
     python -m src.sales_anomaly_batch --input <sales.csv> --no-kafka --events-log output/sales_events.jsonl --last-days 7
 
+Detector: v1 (default) or v2 (festival-aware, R16-K1), chosen by the environment
+variable SALES_ANOMALY_DETECTOR_VERSION (see src/config.py). Each version logs
+its own MLflow run (sales-anomaly-batch, sales-anomaly-batch-v2).
+
 Kafka comes from KAFKA_BOOTSTRAP_SERVERS (default localhost:9092). The topic
 is the event type, anomaly.sales.detected, as for every other event.
 """
@@ -46,7 +50,6 @@ from pathlib import Path
 
 import pandas as pd
 
-from .sales_anomaly import detect
 from .sales_anomaly_drift import check_drift, latest_window
 from .sales_anomaly_events import (
     EVENT_TYPE,
@@ -63,6 +66,7 @@ from .sales_anomaly_tracking import (
     severity_counts,
     tracking_uri,
 )
+from .sales_anomaly_versions import detect, detector_version, tracking_params
 
 log = logging.getLogger("sales_anomaly_batch")
 
@@ -300,15 +304,20 @@ def _log_to_mlflow(args, summary):
         "outside_window": summary["outside_window"],
         "skipped_ids": summary["skipped_ids"],
     }
+    version = detector_version()
     tags = {
         "run_kind": "batch",
+        "detector_version": version,
         "drift_alert": "not checked" if drift is None else str(drift.alert).lower(),
     }
 
     if drift is not None:
         metrics.update(drift.metrics())
 
-    if tracking_uri() is not None:
+    if version != "v1":
+        # The model registry holds the v1 thresholds and code only.
+        tags["setup_model_version"] = f"not registered for {version}"
+    elif tracking_uri() is not None:
         lookup_failed = False
 
         try:
@@ -332,9 +341,11 @@ def _log_to_mlflow(args, summary):
             metrics["setup_precision"] = setup["precision"]
             metrics["setup_recall"] = setup["recall"]
 
+    # v1 keeps its run name; v2 logs as its own run, so the two never mix.
     safe_log_run(
-        "sales-anomaly-batch",
+        "sales-anomaly-batch" if version == "v1" else f"sales-anomaly-batch-{version}",
         params={
+            **tracking_params(version),
             "input": str(args.input),
             "reference": args.reference or "none",
             "last_days": args.last_days,

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen} from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { axe } from "vitest-axe";
 
 import InventoryHeatmap from "../components/InventoryHeatmap";
 import { inventory } from "../mocks/inventory";
@@ -135,15 +136,12 @@ describe("InventoryHeatmap", () => {
     render(<InventoryHeatmap data={inventory} />);
     const item = inventory[0];
 
-    const sku = screen.getByText(item.sku_id);
-    const row = sku.parentElement!;
+    const row = screen.getByRole("button", {
+      name: `Product ${item.sku_id}, stock ${item.quantity_on_hand}, reorder point ${item.reorder_point}`,
+    });
 
-    expect(row).toHaveAttribute("role", "button");
-    expect(row).toHaveAttribute("tabindex", "0");
-    expect(row).toHaveAttribute(
-      "aria-label",
-      `Product ${item.sku_id}, stock ${item.quantity_on_hand}, reorder point ${item.reorder_point}`
-    );
+    expect(row).toBeInTheDocument();
+    expect(row.tagName).toBe("BUTTON");
   });
 
   it("shows product details when an inventory item receives focus", async () => {
@@ -270,6 +268,16 @@ describe("InventoryHeatmap", () => {
     expect(
       screen.getByText("WH-BLR-01"),
     ).toBeInTheDocument();
+  });
+
+  it("has no accessibility violations", async () => {
+    const { container } = render(
+      <InventoryHeatmap data={inventory} />,
+    );
+
+    const results = await axe(container);
+
+    expect(results.violations).toEqual([]);
   });
 });
 

@@ -47,7 +47,7 @@ function OfflineBanner({ savedAt, isOnline, hasServerError = false,onRetry }: Of
           onClick={onRetry}
           style={{
             background: colors.primary,
-            color: colors.text,
+            color: colors.bg,
             border: "none",
             borderRadius: radius.sm,
             padding: `${space.xs}px ${space.sm}px`,
