@@ -29,11 +29,7 @@ def _holiday_flags(dates) -> list[int]:
 
 def fit_prophet(daily: pd.DataFrame) -> Prophet:
     """daily: columns date, quantity_sold, one row per day."""
-    model = Prophet(
-        yearly_seasonality=PROPHET_PARAMS["yearly_seasonality"],
-        weekly_seasonality=PROPHET_PARAMS["weekly_seasonality"],
-        daily_seasonality=PROPHET_PARAMS["daily_seasonality"],
-    )
+    model = Prophet(**PROPHET_PARAMS)
     model.add_regressor("is_holiday")
     model.fit(
         pd.DataFrame(

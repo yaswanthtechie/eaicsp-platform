@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = PROJECT_ROOT.parents[2]
@@ -37,7 +38,7 @@ MAX_FORECAST_DAYS = 90
 
 RANDOM_SEED = 42
 
-PROPHET_PARAMS: dict[str, bool] = {
+PROPHET_PARAMS: dict[str, Any] = {
     "yearly_seasonality": True,
     "weekly_seasonality": True,
     "daily_seasonality": False,

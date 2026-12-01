@@ -74,11 +74,7 @@ def _holiday_flags(dates: pd.DatetimeIndex) -> np.ndarray:
 
 
 def _fit_prophet(dates: pd.DatetimeIndex, y: np.ndarray) -> Prophet:
-    model = Prophet(
-        yearly_seasonality=PROPHET_PARAMS["yearly_seasonality"],
-        weekly_seasonality=PROPHET_PARAMS["weekly_seasonality"],
-        daily_seasonality=PROPHET_PARAMS["daily_seasonality"],
-    )
+    model = Prophet(**PROPHET_PARAMS)
     model.add_regressor("is_holiday")
     frame = pd.DataFrame(
         {"ds": dates, "y": y.astype(float), "is_holiday": _holiday_flags(dates)}

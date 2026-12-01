@@ -79,7 +79,7 @@ def load_xgb_model():
         )
 
     with XGB_MODEL_PATH.open("rb") as f:
-        return pickle.load(f)  # nosec B301
+        return pickle.load(f)  # nosec B301 - our own training output under models/, never user input
 
 
 def parse_ensemble_weights(weights) -> dict[str, float]:
@@ -528,7 +528,7 @@ def add_intervals(
         "80% empirical interval",
     )
 
-    for horizon in horizons.values():
+    for name, horizon in horizons.items():
         if name not in ratio_quantiles:
             raise ValueError(f"Missing calibration for horizon '{name}'.")
 
@@ -561,7 +561,7 @@ def add_intervals(
     conformal = calibration.get("conformal_intervals")
 
     if conformal:
-        for horizon in horizons.values():
+        for name, horizon in horizons.items():
             if name not in conformal:
                 raise ValueError(f"Missing conformal calibration for horizon '{name}'.")
 

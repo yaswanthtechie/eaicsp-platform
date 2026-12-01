@@ -251,7 +251,7 @@ def load_xgb_package():
             model_path,
             "rb",
         ) as file:
-            package = pickle.load(file)  # nosec B301
+            package = pickle.load(file)  # nosec B301 - our own training output under models/, never user input
 
     except Exception as exc:
         raise RuntimeError(f"Failed to load XGBoost model: {model_path}") from exc

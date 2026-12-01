@@ -20,7 +20,7 @@ def load_model(df):
         train_xgboost(df)
 
     with open(MODEL_PATH, "rb") as f:
-        model_info = pickle.load(f)  # nosec B301
+        model_info = pickle.load(f)  # nosec B301 - our own training output under models/, never user input
 
     return model_info["model"]
 
