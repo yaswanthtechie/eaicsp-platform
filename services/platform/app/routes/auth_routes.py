@@ -37,6 +37,9 @@ from app.schemas.auth import (
     VerifyResponse,
 )
 from app.services.audit_service import (
+    LOGOUT,
+    REFRESH_TOKEN_REUSE,
+    TOKEN_REFRESH,
     TOKEN_REVOKED,
     create_audit_log,
 )
@@ -50,7 +53,6 @@ from app.services.auth_service import (
     save_refresh_token,
 )
 from app.services.rate_limit_service import (
-    LOGIN_BRUTE_FORCE,
     MFA_ABUSE,
     RATE_LIMIT_EXCEEDED,
     SSO_ABUSE,
@@ -94,19 +96,14 @@ def login(
 ):
 
     client_ip = get_client_ip(request)
-
-    check_rate_limit(
-        db=db,
-        ip_address=client_ip,
-        endpoint="/api/v1/auth/login",
-        abuse_event_type=LOGIN_BRUTE_FORCE,
-    )
+    user_agent = request.headers.get("user-agent")
 
     return login_user(
         db=db,
         username=form_data.username,
         password=form_data.password,
         client_ip=client_ip,
+        user_agent=user_agent,
     )
 
 
@@ -116,7 +113,14 @@ def login(
 
 
 @router.post("/refresh", response_model=AccessTokenResponse)
-def refresh_token(body: RefreshRequest, db: Session = Depends(get_db)):
+def refresh_token(
+    request: Request,
+    body: RefreshRequest,
+    db: Session = Depends(get_db),
+):
+    client_ip = get_client_ip(request)
+    user_agent = request.headers.get("user-agent")
+
     try:
         payload = decode_token(body.refresh_token)
 
@@ -134,6 +138,37 @@ def refresh_token(body: RefreshRequest, db: Session = Depends(get_db)):
     refresh = get_refresh_token(db=db, token=body.refresh_token)
 
     if refresh is None:
+        # Check if this token was previously revoked (refresh-token reuse detection)
+        revoked = (
+            db.query(RefreshToken)
+            .filter(
+                RefreshToken.token == body.refresh_token,
+                RefreshToken.is_revoked.is_(True),
+            )
+            .first()
+        )
+        if revoked:
+            revoked_user = db.query(User).filter(User.id == revoked.user_id).first()
+            sub_claim = payload.get("sub")
+            reuse_email = (
+                revoked_user.email
+                if revoked_user is not None
+                else (sub_claim if isinstance(sub_claim, str) else None)
+            )
+            create_audit_log(
+                db=db,
+                event_type=REFRESH_TOKEN_REUSE,
+                user_id=revoked.user_id,
+                email=reuse_email,
+                actor=reuse_email,
+                target=reuse_email,
+                ip_address=client_ip,
+                user_agent=user_agent,
+                details="Revoked refresh token reuse attempted",
+                outcome="FAILURE",
+            )
+            db.commit()
+
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or revoked refresh token",
@@ -170,6 +205,19 @@ def refresh_token(body: RefreshRequest, db: Session = Depends(get_db)):
         user_id=user.id,
         token=new_refresh_token,
         expires_at=new_refresh_expires_at,
+    )
+
+    create_audit_log(
+        db=db,
+        event_type=TOKEN_REFRESH,
+        user_id=user.id,
+        email=user.email,
+        actor=user.email,
+        target=user.email,
+        ip_address=client_ip,
+        user_agent=user_agent,
+        details="Refresh token rotated and access token issued",
+        outcome="SUCCESS",
     )
 
     db.commit()
@@ -209,11 +257,15 @@ def my_permissions(user=Depends(get_current_user)):
 # ============================================================
 @router.post("/logout")
 def logout(
+    request: Request,
     body: LogoutRequest,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
     access_token: str = Depends(oauth2_scheme),
 ):
+
+    client_ip = get_client_ip(request)
+    user_agent = request.headers.get("user-agent")
 
     refresh = (
         db.query(RefreshToken).filter(RefreshToken.token == body.refresh_token).first()
@@ -259,9 +311,28 @@ def logout(
 
     create_audit_log(
         db=db,
+        event_type=LOGOUT,
+        user_id=current_user.id,
+        email=current_user.email,
+        actor=current_user.email,
+        target=current_user.email,
+        ip_address=client_ip,
+        user_agent=user_agent,
+        details="User logged out; refresh and access tokens revoked",
+        outcome="SUCCESS",
+    )
+
+    create_audit_log(
+        db=db,
         event_type=TOKEN_REVOKED,
         user_id=refresh.user_id,
+        email=current_user.email,
+        actor=current_user.email,
+        target=current_user.email,
+        ip_address=client_ip,
+        user_agent=user_agent,
         details="Refresh token and access token revoked during logout",
+        outcome="SUCCESS",
     )
 
     db.commit()

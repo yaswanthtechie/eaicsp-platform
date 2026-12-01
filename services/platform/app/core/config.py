@@ -14,6 +14,23 @@ ACCESS_TOKEN_EXPIRE_MINUTES = 15
 
 REFRESH_TOKEN_EXPIRE_DAYS = 7
 
+
+def _get_int_env(key: str, default: int) -> int:
+    val = os.getenv(key)
+    if val is None or not val.strip():
+        return default
+    try:
+        return int(val.strip())
+    except ValueError:
+        return default
+
+
+# ---- Login Lockout & Rate Limiting (RH2) ----------------
+LOGIN_LOCKOUT_THRESHOLD = _get_int_env("LOGIN_LOCKOUT_THRESHOLD", 5)
+LOGIN_LOCKOUT_WINDOW_MINUTES = _get_int_env("LOGIN_LOCKOUT_WINDOW_MINUTES", 15)
+LOGIN_LOCKOUT_DURATION_MINUTES = _get_int_env("LOGIN_LOCKOUT_DURATION_MINUTES", 15)
+LOGIN_RATE_LIMIT_PER_MINUTE = _get_int_env("LOGIN_RATE_LIMIT_PER_MINUTE", 20)
+
 # Set to true only when the service runs behind a reverse proxy / load balancer
 # that sets X-Forwarded-For itself.
 TRUST_PROXY = os.getenv("TRUST_PROXY", "false").lower() == "true"

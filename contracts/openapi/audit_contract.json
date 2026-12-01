@@ -1,0 +1,541 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Platform Security Audit API",
+    "version": "1.1.0",
+    "description": "Immutable security audit log query and export endpoints for Platform Service (RH2 Issue #406). Enforces admin-only access and append-only audit retention."
+  },
+  "paths": {
+    "/api/v1/audit": {
+      "get": {
+        "summary": "Query security audit logs",
+        "description": "Returns paginated immutable audit log entries ordered newest-first (`created_at DESC, id DESC`). Restricted strictly to platform administrators (`platform_admin`, `ceo`, `vp_operations`). In accordance with the admin-only authorization policy, the read-only `auditor` role is explicitly rejected with HTTP 403 Forbidden. Note: `outcome` filtering is not a query parameter on this endpoint; `outcome` is returned in every entry.",
+        "operationId": "getAuditLogs",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event",
+            "in": "query",
+            "required": false,
+            "description": "Filter by audit event type (case-insensitive; normalized uppercase). Common values: LOGIN_SUCCESS, LOGIN_FAILED, TOKEN_REFRESH, TOKEN_REVOKED, LOGOUT, ROLE_CHANGED, SERVICE_KEY_CREATED, SERVICE_KEY_REVOKED, ACCOUNT_LOCKED, ACCOUNT_UNLOCKED, REFRESH_TOKEN_REUSE, PASSWORD_RESET, MFA_VERIFIED, MFA_FAILED, SSO_LOGIN, SSO_REJECTED, RATE_LIMIT_EXCEEDED.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "event_type",
+            "in": "query",
+            "required": false,
+            "description": "Alias filter for audit event type (`event` takes precedence if both are supplied).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "required": false,
+            "description": "Filter by actor email or identifier (case-insensitive; matches `actor` or legacy `email`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "required": false,
+            "description": "Filter by target user or resource identifier (case-insensitive).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": false,
+            "description": "Filter records created on or after this ISO-8601 timestamp (normalized to UTC).",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": false,
+            "description": "Filter records created on or before this ISO-8601 timestamp (normalized to UTC).",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum number of audit records to return (1-1000).",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Number of audit records to skip for pagination.",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated audit logs returned successfully (ordered newest-first).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditLogPaginationResponse"
+                },
+                "examples": {
+                  "paginated_audit_response": {
+                    "summary": "Sample audit response showing login, lockout, and role change events",
+                    "value": {
+                      "items": [
+                        {
+                          "id": 102,
+                          "event_type": "ACCOUNT_LOCKED",
+                          "actor": "attacker@example.com",
+                          "target": "attacker@example.com",
+                          "outcome": "FAILURE",
+                          "ip_address": "198.51.100.45",
+                          "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                          "user_id": null,
+                          "email": "attacker@example.com",
+                          "details": "Account locked after 5 failed login attempts",
+                          "timestamp": "2026-11-26T18:00:00+00:00",
+                          "created_at": "2026-11-26T18:00:00+00:00"
+                        },
+                        {
+                          "id": 101,
+                          "event_type": "LOGIN_FAILED",
+                          "actor": "attacker@example.com",
+                          "target": "attacker@example.com",
+                          "outcome": "FAILURE",
+                          "ip_address": "198.51.100.45",
+                          "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                          "user_id": null,
+                          "email": "attacker@example.com",
+                          "details": "Invalid credentials",
+                          "timestamp": "2026-11-26T17:59:58+00:00",
+                          "created_at": "2026-11-26T17:59:58+00:00"
+                        },
+                        {
+                          "id": 100,
+                          "event_type": "LOGIN_SUCCESS",
+                          "actor": "ceo@company.com",
+                          "target": "ceo@company.com",
+                          "outcome": "SUCCESS",
+                          "ip_address": "192.168.1.10",
+                          "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+                          "user_id": 1,
+                          "email": "ceo@company.com",
+                          "details": "Login Successful",
+                          "timestamp": "2026-11-26T17:55:00+00:00",
+                          "created_at": "2026-11-26T17:55:00+00:00"
+                        }
+                      ],
+                      "total": 3,
+                      "limit": 50,
+                      "offset": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - Missing or invalid Bearer authentication token",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Not authenticated"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden - User does not possess administrative role (`platform_admin`, `ceo`, `vp_operations`). Note that the read-only `auditor` role is also denied access by policy.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Forbidden: insufficient permissions"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error - Invalid query parameter types or bounds (e.g. `limit < 1`, `limit > 1000`, `offset < 0`, invalid `from_date`/`to_date`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/audit-logs": {
+      "get": {
+        "summary": "Legacy admin audit logs query",
+        "description": "Returns up to 500 newest-first audit log entries. Restricted strictly to `platform_admin`, `ceo`, and `vp_operations` (`auditor` is denied with HTTP 403).",
+        "operationId": "getLegacyAdminAuditLogs",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "event_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of audit log entries (max 500)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LegacyAuditLogResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden - Admin-only policy"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/audit/export": {
+      "get": {
+        "summary": "Export compliance audit logs (CSV or JSON)",
+        "description": "Exports sanitized audit records ordered oldest-first (`created_at ASC`). Restricted strictly to `platform_admin`, `ceo`, and `vp_operations` (`auditor` is denied with HTTP 403).",
+        "operationId": "exportAuditLogs",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "event_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 1000,
+              "minimum": 1,
+              "maximum": 5000
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "output_format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["csv", "json"],
+              "default": "csv"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sanitized audit export in CSV or JSON format",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AuditExportEntry"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden - Admin-only policy"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AuditLogEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "event_type",
+          "outcome",
+          "timestamp",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "Sequential auto-increment primary key ID"
+          },
+          "event_type": {
+            "type": "string",
+            "description": "Type of audit event"
+          },
+          "actor": {
+            "type": ["string", "null"],
+            "description": "Identity of the actor initiating the event (email or system principal)"
+          },
+          "target": {
+            "type": ["string", "null"],
+            "description": "Target entity or user impacted by the event"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["SUCCESS", "FAILURE"],
+            "description": "Outcome status of the audited action"
+          },
+          "ip_address": {
+            "type": ["string", "null"],
+            "description": "Client IP address where the request originated"
+          },
+          "user_agent": {
+            "type": ["string", "null"],
+            "description": "HTTP User-Agent header from the client request"
+          },
+          "user_id": {
+            "type": ["integer", "null"],
+            "description": "Platform user ID associated with the record if applicable"
+          },
+          "email": {
+            "type": ["string", "null"],
+            "description": "User email address associated with the record"
+          },
+          "details": {
+            "type": ["string", "null"],
+            "description": "Sanitized JSON or text details (guaranteed free of passwords, tokens, API keys, or credentials)"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when the audit record was created (ISO-8601 UTC)"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Database insertion timestamp (ISO-8601 UTC)"
+          }
+        }
+      },
+      "AuditLogPaginationResponse": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditLogEntry"
+            },
+            "description": "List of matching audit log entries"
+          },
+          "total": {
+            "type": "integer",
+            "description": "Total count of matching records across all pages"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Number of records per page"
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Pagination offset"
+          }
+        }
+      },
+      "LegacyAuditLogResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "event_type",
+          "outcome",
+          "created_at"
+        ],
+        "properties": {
+          "id": { "type": "integer" },
+          "user_id": { "type": ["integer", "null"] },
+          "event_type": { "type": "string" },
+          "actor": { "type": ["string", "null"] },
+          "target": { "type": ["string", "null"] },
+          "outcome": { "type": "string", "enum": ["SUCCESS", "FAILURE"] },
+          "email": { "type": ["string", "null"] },
+          "ip_address": { "type": ["string", "null"] },
+          "user_agent": { "type": ["string", "null"] },
+          "details": { "type": ["string", "null"] },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AuditExportEntry": {
+        "type": "object",
+        "required": [
+          "timestamp",
+          "actor_id",
+          "actor_email",
+          "action",
+          "outcome",
+          "ip_address",
+          "details"
+        ],
+        "properties": {
+          "timestamp": { "type": "string", "format": "date-time" },
+          "actor_id": { "type": ["integer", "string"] },
+          "actor_email": { "type": "string" },
+          "action": { "type": "string" },
+          "outcome": { "type": "string", "enum": ["SUCCESS", "FAILURE"] },
+          "ip_address": { "type": "string" },
+          "details": { "type": "string" }
+        }
+      },
+      "ValidationErrorDetail": {
+        "type": "object",
+        "required": ["loc", "msg", "type"],
+        "properties": {
+          "loc": {
+            "type": "array",
+            "items": { "type": ["string", "integer"] }
+          },
+          "msg": { "type": "string" },
+          "type": { "type": "string" }
+        }
+      },
+      "HTTPValidationError": {
+        "type": "object",
+        "required": ["detail"],
+        "properties": {
+          "detail": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/ValidationErrorDetail" }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "OAuth2PasswordBearer": {
+        "type": "oauth2",
+        "flows": {
+          "password": {
+            "tokenUrl": "/api/v1/auth/login",
+            "scopes": {}
+          }
+        }
+      }
+    }
+  }
+}

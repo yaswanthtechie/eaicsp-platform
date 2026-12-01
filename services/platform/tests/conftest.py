@@ -56,6 +56,9 @@ import pytest  # noqa: E402 - Test environment setup runs before imports.
 
 from app.database import Base, engine  # noqa: E402 - Test environment setup runs before imports.
 from app.seed import seed_database  # noqa: E402 - Test environment setup runs before imports.
+from scripts.migrate_auth_audit_logs import (  # noqa: E402
+    run_migration as run_audit_migration,
+)
 
 
 # ============================================================
@@ -66,6 +69,7 @@ def setup_test_database():
 
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
+    run_audit_migration(engine)
 
     seed_database()
 
