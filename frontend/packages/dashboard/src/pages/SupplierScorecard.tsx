@@ -69,8 +69,8 @@ function getTierBadgeStyle(tier: string | null | undefined) {
   switch (tier) {
     case "Critical":
       return {
-        color: colors.danger,
-        background: colors.dangerAlpha02,
+        color: colors.dangerText,
+        background: colors.dangerAlpha12,
       };
 
     case "High":

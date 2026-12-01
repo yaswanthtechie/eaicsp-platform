@@ -15,6 +15,7 @@ import { memo, useMemo, useState } from "react";
 import { colors, space } from "../tokens";
 import type { ForecastPoint } from "../types/forecast";
 import Skeleton from "./Skeleton";
+import { visuallyHidden } from "./visuallyHidden";
 interface ForecastChartProps {
   startDate?: string;
   endDate?: string;
@@ -260,7 +261,7 @@ function ForecastChart({
         </ResponsiveContainer>
       </div>
 
-      <table>
+      <table style={visuallyHidden}>
         <caption>Sales forecast data</caption>
         <thead>
           <tr>

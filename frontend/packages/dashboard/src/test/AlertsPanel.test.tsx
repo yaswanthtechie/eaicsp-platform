@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 import AlertsPanel from "../components/AlertsPanel";
+import { ALERT_ANNOUNCE_CLEAR_MS, ALERT_ANNOUNCE_THROTTLE_MS } from "../config/alerts";
 import type { AlertMessage } from "../types/forecast";
 
 vi.mock("../components/Skeleton", () => ({
@@ -307,7 +308,7 @@ describe("AlertsPanel", () => {
     expect(alertItem).toBeInTheDocument();
   });
 
-    it("auto-dismisses the alerts on screen, not hidden ones", () => {
+  it("auto-dismisses the alerts on screen, not hidden ones", () => {
     vi.useFakeTimers();
     try {
       const onRemove = vi.fn();
@@ -401,94 +402,121 @@ describe("AlertsPanel", () => {
     expect(dialog).not.toHaveTextContent("undefined");
   });
 
-  it("announces new critical alerts assertively", () => {
-    const criticalAlert: AlertMessage = {
-      ...alert,
-      id: "critical-live-1",
-      severity: "critical",
-      message: "Critical stock shortage detected.",
-    };
+  describe("live announcements", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
 
-    const { rerender } = render(
-      <AlertsPanel {...defaultProps} alerts={[]} />,
-    );
-
-    rerender(
-      <AlertsPanel {...defaultProps} alerts={[criticalAlert]} />,
-    );
-
-    const liveRegion = document.querySelector('[aria-live="assertive"]');
-
-    expect(liveRegion).toBeInTheDocument();
-    expect(liveRegion).toHaveTextContent(/Critical alert/i);
-    expect(liveRegion).toHaveTextContent(/Critical stock shortage detected/i);
-  });
-
-  it("announces warning alerts politely", () => {
-    const warningAlert: AlertMessage = {
-      ...alert,
-      id: "warning-live-1",
-      severity: "warning",
-      message: "Stock is running low.",
-    };
-
-    const { rerender } = render(
-      <AlertsPanel {...defaultProps} alerts={[]} />,
-    );
-
-    rerender(
-      <AlertsPanel {...defaultProps} alerts={[warningAlert]} />,
-    );
-
-    const liveRegion = document.querySelector('[aria-live="polite"]');
-
-    expect(liveRegion).toBeInTheDocument();
-    expect(liveRegion).toHaveTextContent(/Warning alert/i);
-    expect(liveRegion).toHaveTextContent(/Stock is running low/i);
-  });
-
-  it("throttles rapid warning announcements", () => {
-    vi.useFakeTimers();
-
-    try {
-      const firstWarning: AlertMessage = {
-        ...alert,
-        id: "warning-1",
-        severity: "warning",
-        message: "First warning.",
-      };
-
-      const secondWarning: AlertMessage = {
-        ...alert,
-        id: "warning-2",
-        severity: "warning",
-        message: "Second warning.",
-      };
-
-      const { rerender } = render(
-        <AlertsPanel {...defaultProps} alerts={[]} />,
-      );
-
-      rerender(
-        <AlertsPanel {...defaultProps} alerts={[firstWarning]} />,
-      );
-
-      const liveRegion = document.querySelector('[aria-live="polite"]');
-
-      expect(liveRegion).toHaveTextContent(/First warning/i);
-
-      rerender(
-        <AlertsPanel
-          {...defaultProps}
-          alerts={[firstWarning, secondWarning]}
-        />,
-      );
-
-      expect(liveRegion).toHaveTextContent(/First warning/i);
-      expect(liveRegion).not.toHaveTextContent(/Second warning/i);
-    } finally {
+    afterEach(() => {
       vi.useRealTimers();
+    });
+
+    function liveAlert(
+      i: number,
+      severity: AlertMessage["severity"] = "warning",
+      message = `${severity} message ${i}.`,
+    ): AlertMessage {
+      return { ...alert, id: `live-${severity}-${i}`, severity, message };
     }
+
+    function liveRegion(level: "polite" | "assertive"): HTMLElement {
+      const region = document.querySelector<HTMLElement>(
+        `[aria-live="${level}"][aria-atomic="true"]`,
+      );
+
+      if (!region) {
+        throw new Error(`No ${level} live region`);
+      }
+
+      return region;
+    }
+
+    function waitForAnnouncement(ms = ALERT_ANNOUNCE_CLEAR_MS) {
+      act(() => {
+        vi.advanceTimersByTime(ms);
+      });
+    }
+
+    it("keeps the live regions mounted with no alerts and announces the first critical alert", () => {
+      const { rerender } = render(
+        <AlertsPanel {...defaultProps} isConnecting={true} alerts={[]} />,
+      );
+
+      const region = liveRegion("assertive");
+
+      rerender(<AlertsPanel {...defaultProps} alerts={[]} />);
+      rerender(
+        <AlertsPanel {...defaultProps} alerts={[liveAlert(1, "critical")]} />,
+      );
+      waitForAnnouncement();
+
+      expect(liveRegion("assertive")).toBe(region);
+      expect(region).toHaveTextContent(/critical alert/i);
+      expect(region).toHaveTextContent("critical message 1.");
+    });
+
+    it("announces warning alerts politely", () => {
+      const { rerender } = render(<AlertsPanel {...defaultProps} alerts={[]} />);
+
+      rerender(<AlertsPanel {...defaultProps} alerts={[liveAlert(1)]} />);
+      waitForAnnouncement();
+
+      expect(liveRegion("polite")).toHaveTextContent(/warning alert/i);
+      expect(liveRegion("polite")).toHaveTextContent("warning message 1.");
+    });
+
+    it("sums up a burst of warnings in one announcement", () => {
+      const { rerender } = render(<AlertsPanel {...defaultProps} alerts={[]} />);
+
+      let list: AlertMessage[] = [];
+
+      for (let i = 1; i <= 31; i += 1) {
+        list = [liveAlert(i), ...list];
+        rerender(<AlertsPanel {...defaultProps} alerts={list} />);
+        waitForAnnouncement(50);
+      }
+
+      waitForAnnouncement(ALERT_ANNOUNCE_THROTTLE_MS);
+
+      const text = liveRegion("polite").textContent ?? "";
+
+      expect(text).toMatch(/^30 new alerts\. Latest: warning alert: .*warning message 31\.$/);
+      expect(text.match(/alert:/g)).toHaveLength(1);
+    });
+
+    it("announces a throttled warning later without waiting for another alert", () => {
+      const { rerender } = render(<AlertsPanel {...defaultProps} alerts={[]} />);
+
+      rerender(<AlertsPanel {...defaultProps} alerts={[liveAlert(1)]} />);
+      waitForAnnouncement(1000);
+      rerender(
+        <AlertsPanel {...defaultProps} alerts={[liveAlert(2), liveAlert(1)]} />,
+      );
+      waitForAnnouncement();
+
+      expect(liveRegion("polite")).toHaveTextContent("warning message 1.");
+
+      waitForAnnouncement(ALERT_ANNOUNCE_THROTTLE_MS);
+
+      expect(liveRegion("polite")).toHaveTextContent("warning message 2.");
+    });
+
+    it("reads a second alert with the same text again", () => {
+      const first = liveAlert(1, "critical", "Cold chain breach.");
+      const second = liveAlert(2, "critical", "Cold chain breach.");
+      const { rerender } = render(<AlertsPanel {...defaultProps} alerts={[]} />);
+
+      rerender(<AlertsPanel {...defaultProps} alerts={[first]} />);
+      waitForAnnouncement();
+      rerender(<AlertsPanel {...defaultProps} alerts={[second, first]} />);
+      waitForAnnouncement(0);
+
+      expect(liveRegion("assertive")).toBeEmptyDOMElement();
+
+      waitForAnnouncement();
+
+      expect(liveRegion("assertive")).toHaveTextContent("Cold chain breach.");
+    });
   });
 
   it("closes the alert drawer with Escape", () => {

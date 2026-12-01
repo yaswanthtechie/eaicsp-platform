@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle} from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { colors, radius, space } from "../tokens";
 import Skeleton from "./Skeleton";
+import { visuallyHidden } from "./visuallyHidden";
 
 interface SupplierRiskDistributionProps {
   supplierRisk: { risk_score: number }[];
@@ -148,7 +149,7 @@ function SupplierRiskDistribution({
         </ResponsiveContainer>
       </div>
 
-      <table>
+      <table style={visuallyHidden}>
         <caption>Supplier risk distribution data</caption>
         <thead>
           <tr>

@@ -14,7 +14,8 @@ export const colors = {
   warning: "#F59E0B", // low stock, delayed
 
   danger: "#EF4444", // out of stock, critical
-  dangerAlpha02: "rgba(239, 68, 68, 0.02)",
+  dangerAlpha12: "rgba(239, 68, 68, 0.12)",
+  dangerText: "#F87171", // danger text on dangerAlpha12: 5.6:1 on surface, 6.3:1 on bg
 
   overlayBlack30: "rgba(0, 0, 0, 0.3)",
 };

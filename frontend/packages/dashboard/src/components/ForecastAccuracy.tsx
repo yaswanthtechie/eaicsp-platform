@@ -11,6 +11,7 @@ import {
 } from "recharts";
 import { colors, radius, space } from "../tokens";
 import Skeleton from "./Skeleton";
+import { visuallyHidden } from "./visuallyHidden";
 
 export interface ForecastAccuracyPoint {
   date: string;
@@ -249,7 +250,7 @@ function ForecastAccuracy({
         </ResponsiveContainer>
       </div>
 
-      <table>
+      <table style={visuallyHidden}>
         <caption>Forecast accuracy data</caption>
         <thead>
           <tr>

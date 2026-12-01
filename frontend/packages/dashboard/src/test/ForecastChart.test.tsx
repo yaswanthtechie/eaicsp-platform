@@ -169,4 +169,12 @@ describe("ForecastChart", () => {
     const results = await axe(container);
     expect(results.violations).toEqual([]);
   });
+
+  it("keeps the data table for screen readers only", () => {
+    render(<ForecastChart {...defaultProps} />);
+
+    expect(
+      screen.getByRole("table", { name: "Sales forecast data" }),
+    ).toHaveStyle({ position: "absolute", width: "1px", height: "1px" });
+  });
 });

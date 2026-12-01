@@ -301,7 +301,8 @@ function InventoryTable({
 
         <div
           role="region"
-          aria-label="Inventory items"
+          aria-label="Inventory table, scrollable"
+          tabIndex={0}
           style={{
             overflowX: "auto",
             border: `1px solid ${colors.border}`,

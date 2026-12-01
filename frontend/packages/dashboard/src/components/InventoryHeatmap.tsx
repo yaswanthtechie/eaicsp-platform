@@ -98,6 +98,7 @@ function InventoryItemRow({
           cursor: "pointer",
           boxSizing: "border-box",
           textAlign: "left",
+          outlineOffset: -2,
         }}
         aria-label={`Product ${formatProductLabel(
           item.sku_id,

@@ -825,6 +825,12 @@ The profiler results show the measured dashboard components and their actual ren
 
 These measurements were captured directly using React DevTools Profiler and provide a baseline for future performance monitoring and optimization.
 
+### Accessibility testing with keyboard and NVDA
+
+During the accessibility hardening, I tested dashboard navigation using the keyboard and NVDA screen reader. I checked the alert announcements, severity levels, focus indicators, drawer navigation, and table accessibility. Critical alerts were correctly announced by NVDA, and keyboard interactions such as opening and closing the alert drawer, Escape handling, and focus navigation worked as expected. I also checked that the inventory table could be reached using the keyboard and that chart data remained accessible to screen readers.
+
+These checks helped confirm that the accessibility improvements were working correctly during manual testing.
+
 
 # 10. TypeScript Strict Mode
 
@@ -1239,11 +1245,11 @@ npm run test:e2e
 
 Test verification completed successfully.
 
-* Vitest: 28 test files, 287/287 tests passed
+* Vitest: 28 test files, 290/290 tests passed
 * Playwright Dashboard E2E: 4/4 tests passed
 * Authentication E2E: 14/14 passed with valid credentials.
 * Live Alerts WebSocket: 1/1 test  passed.
-* Total: 306 tests passed across the four reported test groups.
+* Total: 309 tests passed across the four reported test groups.
 
 The authentication tests are run separately using
 npm run test:e2e:auth.
