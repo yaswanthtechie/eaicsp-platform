@@ -11,12 +11,11 @@ existing SKUs that share the same category and region.
 
 from __future__ import annotations
 
-from typing import Iterable
 import warnings
+from collections.abc import Iterable
 
 import numpy as np
 import pandas as pd
-
 
 REQUIRED_COLUMNS = {
     "date",
@@ -34,9 +33,7 @@ def _validate_dataframe(df: pd.DataFrame) -> None:
 
     missing_columns = REQUIRED_COLUMNS - set(df.columns)
     if missing_columns:
-        raise ValueError(
-            f"Missing required columns: {sorted(missing_columns)}"
-        )
+        raise ValueError(f"Missing required columns: {sorted(missing_columns)}")
 
     if df["sku_id"].isna().any():
         raise ValueError("sku_id cannot contain missing values.")
@@ -69,10 +66,7 @@ def find_similar_skus(
     """
     _validate_dataframe(df)
 
-    matches = df[
-        (df["category"] == category)
-        & (df["region"] == region)
-    ]
+    matches = df[(df["category"] == category) & (df["region"] == region)]
 
     if exclude_sku_id is not None:
         matches = matches[matches["sku_id"] != exclude_sku_id]
@@ -103,17 +97,15 @@ def category_region_average_forecast(
     )
 
     if not similar_skus:
-        raise ValueError(
-            "No similar SKUs found for the requested category and region."
-        )
+        raise ValueError("No similar SKUs found for the requested category and region.")
 
     similar_history = df[df["sku_id"].isin(similar_skus)]
 
-    average_demand = float(
-        similar_history["quantity_sold"].mean()
-    )
+    average_demand = float(similar_history["quantity_sold"].mean())
 
     return [average_demand] * horizon
+
+
 def mean_absolute_error(
     actual: Iterable[float],
     forecast: Iterable[float],
@@ -126,9 +118,7 @@ def mean_absolute_error(
         raise ValueError("Actual values cannot be empty.")
 
     if actual_values.size != forecast_values.size:
-        raise ValueError(
-            "Actual and forecast lengths must match."
-        )
+        raise ValueError("Actual and forecast lengths must match.")
 
     if np.any(~np.isfinite(actual_values)):
         raise ValueError("Actual values contain non-finite values.")
@@ -136,9 +126,7 @@ def mean_absolute_error(
     if np.any(~np.isfinite(forecast_values)):
         raise ValueError("Forecast values contain non-finite values.")
 
-    return float(
-        np.mean(np.abs(actual_values - forecast_values))
-    )
+    return float(np.mean(np.abs(actual_values - forecast_values)))
 
 
 def root_mean_squared_error(
@@ -153,9 +141,7 @@ def root_mean_squared_error(
         raise ValueError("Actual values cannot be empty.")
 
     if actual_values.size != forecast_values.size:
-        raise ValueError(
-            "Actual and forecast lengths must match."
-        )
+        raise ValueError("Actual and forecast lengths must match.")
 
     if np.any(~np.isfinite(actual_values)):
         raise ValueError("Actual values contain non-finite values.")
@@ -163,13 +149,7 @@ def root_mean_squared_error(
     if np.any(~np.isfinite(forecast_values)):
         raise ValueError("Forecast values contain non-finite values.")
 
-    return float(
-        np.sqrt(
-            np.mean(
-                (actual_values - forecast_values) ** 2
-            )
-        )
-    )
+    return float(np.sqrt(np.mean((actual_values - forecast_values) ** 2)))
 
 
 def category_average_forecast(
@@ -195,9 +175,7 @@ def category_average_forecast(
         matches = matches[matches["sku_id"] != exclude_sku_id]
 
     if matches.empty:
-        raise ValueError(
-            "No SKUs found for the requested category."
-        )
+        raise ValueError("No SKUs found for the requested category.")
 
     average_demand = float(matches["quantity_sold"].mean())
 
@@ -228,16 +206,10 @@ def evaluate_cold_start(
         raise ValueError(f"SKU not found: {sku_id}")
 
     sku_history["date"] = pd.to_datetime(sku_history["date"])
-    sku_history = (
-        sku_history
-        .sort_values("date")
-        .reset_index(drop=True)
-    )
+    sku_history = sku_history.sort_values("date").reset_index(drop=True)
 
     if len(sku_history) <= hidden_periods:
-        raise ValueError(
-            "Not enough SKU history for the requested hidden period."
-        )
+        raise ValueError("Not enough SKU history for the requested hidden period.")
 
     hidden_actuals = sku_history.iloc[-hidden_periods:].copy()
     hidden_start = hidden_actuals["date"].min()
@@ -247,15 +219,10 @@ def evaluate_cold_start(
     # during the hidden/launch months.
     peer_dates = pd.to_datetime(df["date"])
 
-    reference_data = df[
-        (df["sku_id"] != sku_id)
-        & (peer_dates < hidden_start)
-    ].copy()
+    reference_data = df[(df["sku_id"] != sku_id) & (peer_dates < hidden_start)].copy()
 
     if reference_data.empty:
-        raise ValueError(
-            "No peer history available before the hidden window."
-        )
+        raise ValueError("No peer history available before the hidden window.")
 
     category = str(sku_history["category"].iloc[0])
     region = str(sku_history["region"].iloc[0])
@@ -286,11 +253,7 @@ def evaluate_cold_start(
         horizon=hidden_periods,
     )
 
-    actuals = (
-        hidden_actuals["quantity_sold"]
-        .astype(float)
-        .tolist()
-    )
+    actuals = hidden_actuals["quantity_sold"].astype(float).tolist()
 
     cold_start_mae = mean_absolute_error(
         actuals,
@@ -352,14 +315,12 @@ def evaluate_all_skus(
             skipped.append(f"{sku_id}: {exc}")
 
     if skipped:
-        warnings.warn(
-            f"Skipped {len(skipped)} SKUs: " + "; ".join(skipped)
-        )
+        warnings.warn(f"Skipped {len(skipped)} SKUs: " + "; ".join(skipped))
 
     return results
-if __name__ == "__main__":
-    
 
+
+if __name__ == "__main__":
     from src.cold_start import evaluate_all_skus
 
     data_path = "data/hierarchy_sales.csv"
@@ -389,13 +350,14 @@ if __name__ == "__main__":
                 "cold_start_mae",
                 "category_baseline_mae",
             ]
-        ].mean().to_string()
+        ]
+        .mean()
+        .to_string()
     )
     print()
 
     results_df["cold_start_wins"] = (
-        results_df["cold_start_mae"]
-        < results_df["category_baseline_mae"]
+        results_df["cold_start_mae"] < results_df["category_baseline_mae"]
     )
 
     print("Cold-start vs category baseline:")

@@ -8,7 +8,7 @@ Convention:
 from __future__ import annotations
 
 import logging
-from typing import Iterable
+from collections.abc import Iterable
 
 import holidays
 import numpy as np
@@ -40,17 +40,22 @@ _US_HOLIDAYS = holidays.US()
 # Naive baselines (use only y[0..o])
 # ---------------------------------------------------------------------------
 
-def naive_weekly_forecasts(y: np.ndarray, origins: np.ndarray, horizon: int) -> np.ndarray:
+
+def naive_weekly_forecasts(
+    y: np.ndarray, origins: np.ndarray, horizon: int
+) -> np.ndarray:
     """Same weekday, most recent observed week (seasonal naive, season = 7)."""
     out = np.full((len(y), horizon), np.nan)
     for k in range(1, horizon + 1):
-        back = 7 * int(np.ceil(k / 7))   # latest same-weekday day that is <= o
+        back = 7 * int(np.ceil(k / 7))  # latest same-weekday day that is <= o
         src = origins + k - back
         out[origins, k - 1] = y[src]
     return out
 
 
-def naive_ma_forecasts(y: np.ndarray, origins: np.ndarray, horizon: int, window: int = 28) -> np.ndarray:
+def naive_ma_forecasts(
+    y: np.ndarray, origins: np.ndarray, horizon: int, window: int = 28
+) -> np.ndarray:
     """Flat forecast: mean of the last `window` observed days."""
     csum = np.concatenate([[0.0], np.cumsum(y, dtype=float)])
     means = (csum[origins + 1] - csum[origins + 1 - window]) / window
@@ -63,26 +68,36 @@ def naive_ma_forecasts(y: np.ndarray, origins: np.ndarray, horizon: int, window:
 # Prophet
 # ---------------------------------------------------------------------------
 
+
 def _holiday_flags(dates: pd.DatetimeIndex) -> np.ndarray:
     return np.array([int(d.date() in _US_HOLIDAYS) for d in dates], dtype=int)
 
 
 def _fit_prophet(dates: pd.DatetimeIndex, y: np.ndarray) -> Prophet:
-    model = Prophet(**PROPHET_PARAMS)
+    model = Prophet(
+        yearly_seasonality=PROPHET_PARAMS["yearly_seasonality"],
+        weekly_seasonality=PROPHET_PARAMS["weekly_seasonality"],
+        daily_seasonality=PROPHET_PARAMS["daily_seasonality"],
+    )
     model.add_regressor("is_holiday")
-    frame = pd.DataFrame({"ds": dates, "y": y.astype(float), "is_holiday": _holiday_flags(dates)})
+    frame = pd.DataFrame(
+        {"ds": dates, "y": y.astype(float), "is_holiday": _holiday_flags(dates)}
+    )
     model.fit(frame)
     return model
 
 
 def _prophet_predict(model: Prophet, future_dates: pd.DatetimeIndex) -> np.ndarray:
-    future = pd.DataFrame({"ds": future_dates, "is_holiday": _holiday_flags(future_dates)})
+    future = pd.DataFrame(
+        {"ds": future_dates, "is_holiday": _holiday_flags(future_dates)}
+    )
     return np.maximum(0.0, model.predict(future)["yhat"].to_numpy(dtype=float))
 
 
 # ---------------------------------------------------------------------------
 # XGBoost (fast vectorised version of the repo's recursive forecast)
 # ---------------------------------------------------------------------------
+
 
 def _fit_xgb(dates: pd.DatetimeIndex, y: np.ndarray) -> XGBRegressor:
     frame = create_daily_features(
@@ -104,7 +119,7 @@ def _xgb_recursive(model, y, origins, calendar, horizon) -> np.ndarray:
     n = len(origins)
     buf = np.empty((n, w + horizon))
     for i, o in enumerate(origins):
-        buf[i, :w] = y[o - w + 1 : o + 1]      # last 30 ACTUAL days up to the origin
+        buf[i, :w] = y[o - w + 1 : o + 1]  # last 30 ACTUAL days up to the origin
     out = np.empty((n, horizon))
     for j in range(horizon):
         day = origins + 1 + j
@@ -126,7 +141,7 @@ def _xgb_recursive(model, y, origins, calendar, horizon) -> np.ndarray:
         )[FEATURES]
         pred = np.round(np.maximum(0.0, model.predict(feats)), 2)
         out[:, j] = pred
-        buf[:, w + j] = pred                   # feed prediction back in
+        buf[:, w + j] = pred  # feed prediction back in
     return out
 
 
@@ -142,9 +157,11 @@ def _calendar(dates: pd.DatetimeIndex, horizon: int) -> pd.DataFrame:
         }
     )
 
+
 # ---------------------------------------------------------------------------
 # Ensemble weights, chosen walk-forward (never from the evaluation period)
 # ---------------------------------------------------------------------------
+
 
 def walk_forward_prophet_weights(
     y: np.ndarray,
@@ -184,9 +201,12 @@ def walk_forward_prophet_weights(
             best = float(grid[int(np.argmin(errors))])
         weights[block] = best
     return weights
+
+
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
+
 
 def build_walk_forward_forecasts(
     dates: pd.DatetimeIndex,
@@ -212,16 +232,17 @@ def build_walk_forward_forecasts(
     need_prophet = any(
         a in approaches for a in ("prophet", "ensemble", "ensemble_50_50")
     )
-    need_xgb = any(
-        a in approaches for a in ("xgboost", "ensemble", "ensemble_50_50")
-    )
+    need_xgb = any(a in approaches for a in ("xgboost", "ensemble", "ensemble_50_50"))
     prophet_f = np.full((n, horizon), np.nan)
     xgb_f = np.full((n, horizon), np.nan)
     calendar = _calendar(dates, horizon) if need_xgb else None
 
     for start in range(first_origin, n - 1, refit_every):
         block = np.arange(start, min(start + refit_every, n - 1))
-        train_dates, train_y = dates[: start + 1], y[: start + 1]   # data through day `start` ONLY
+        train_dates, train_y = (
+            dates[: start + 1],
+            y[: start + 1],
+        )  # data through day `start` ONLY
         if need_prophet:
             model = _fit_prophet(train_dates, train_y)
             span = pd.date_range(
@@ -241,13 +262,10 @@ def build_walk_forward_forecasts(
     if "xgboost" in approaches:
         result["xgboost"] = xgb_f
     if "ensemble" in approaches:
-        w = walk_forward_prophet_weights(
-            y, prophet_f, xgb_f, first_origin, refit_every
-        )
+        w = walk_forward_prophet_weights(y, prophet_f, xgb_f, first_origin, refit_every)
         result["ensemble"] = np.maximum(
             0.0,
-            w[:, None] * prophet_f
-            + (1 - w[:, None]) * xgb_f,
+            w[:, None] * prophet_f + (1 - w[:, None]) * xgb_f,
         )
         result["_prophet_weight"] = w
 

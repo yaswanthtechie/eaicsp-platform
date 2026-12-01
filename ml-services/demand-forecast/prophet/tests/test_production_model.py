@@ -37,9 +37,7 @@ def test_load_requires_tracking_uri(monkeypatch, tmp_path):
         model.load()
 
 
-def test_load_fails_when_production_alias_is_missing(
-    monkeypatch, tmp_path
-):
+def test_load_fails_when_production_alias_is_missing(monkeypatch, tmp_path):
     configure_model(monkeypatch, tmp_path)
 
     class FakeClient:
@@ -66,9 +64,7 @@ def test_load_fails_when_production_alias_is_missing(
     assert model.load_status == "unhealthy"
 
 
-def test_load_uses_production_alias_and_reload_gets_new_version(
-    monkeypatch, tmp_path
-):
+def test_load_uses_production_alias_and_reload_gets_new_version(monkeypatch, tmp_path):
     configure_model(monkeypatch, tmp_path)
 
     versions = iter(["1", "2"])
@@ -139,9 +135,7 @@ def test_load_uses_production_alias_and_reload_gets_new_version(
     assert [Path(uri).name for uri in loaded_uris] == ["1", "2"]
 
 
-def test_load_uses_cached_model_when_mlflow_is_unavailable(
-    monkeypatch, tmp_path
-):
+def test_load_uses_cached_model_when_mlflow_is_unavailable(monkeypatch, tmp_path):
     configure_model(monkeypatch, tmp_path)
 
     cache_dir = tmp_path / "demand_forecast" / "7"
@@ -211,20 +205,22 @@ def test_predict_returns_contract_daily_points():
             assert frame.iloc[0]["warehouse_id"] == "WH-BLR-01"
             assert frame.iloc[0]["horizon"] == 2
 
-            return pd.DataFrame([
-                {
-                    "date": "2026-10-28",
-                    "predicted": 10,
-                    "lower_bound": 8,
-                    "upper_bound": 12,
-                },
-                {
-                    "date": "2026-10-29",
-                    "predicted": 11,
-                    "lower_bound": 9,
-                    "upper_bound": 13,
-                },
-            ])
+            return pd.DataFrame(
+                [
+                    {
+                        "date": "2026-10-28",
+                        "predicted": 10,
+                        "lower_bound": 8,
+                        "upper_bound": 12,
+                    },
+                    {
+                        "date": "2026-10-29",
+                        "predicted": 11,
+                        "lower_bound": 9,
+                        "upper_bound": 13,
+                    },
+                ]
+            )
 
     model.model = FakePyfuncModel()
 
@@ -243,12 +239,14 @@ def test_predict_rejects_invalid_forecast_bounds():
 
     class FakePyfuncModel:
         def predict(self, frame):
-            return [{
-                "date": "2026-10-28",
-                "predicted": 10,
-                "lower_bound": 12,
-                "upper_bound": 14,
-            }]
+            return [
+                {
+                    "date": "2026-10-28",
+                    "predicted": 10,
+                    "lower_bound": 12,
+                    "upper_bound": 14,
+                }
+            ]
 
     model.model = FakePyfuncModel()
 
@@ -256,9 +254,7 @@ def test_predict_rejects_invalid_forecast_bounds():
         model.predict("SKU-000123", "WH-BLR-01", 1)
 
 
-def test_cached_version_is_reused_without_artifact_download(
-    monkeypatch, tmp_path
-):
+def test_cached_version_is_reused_without_artifact_download(monkeypatch, tmp_path):
     configure_model(monkeypatch, tmp_path)
 
     cache_dir = tmp_path / "demand_forecast" / "7"
@@ -302,9 +298,7 @@ def test_cached_version_is_reused_without_artifact_download(
     assert downloads == []
 
 
-def test_forecasts_continue_while_model_reload_downloads(
-    monkeypatch, tmp_path
-):
+def test_forecasts_continue_while_model_reload_downloads(monkeypatch, tmp_path):
     from threading import Event, Thread
 
     configure_model(monkeypatch, tmp_path)
@@ -315,12 +309,14 @@ def test_forecasts_continue_while_model_reload_downloads(
 
     class ExistingModel:
         def predict(self, frame):
-            return [{
-                "date": "2026-11-20",
-                "predicted": 10,
-                "lower_bound": 8,
-                "upper_bound": 12,
-            }]
+            return [
+                {
+                    "date": "2026-11-20",
+                    "predicted": 10,
+                    "lower_bound": 8,
+                    "upper_bound": 12,
+                }
+            ]
 
     class FakeClient:
         def __init__(self, **kwargs):
@@ -363,7 +359,7 @@ def test_forecasts_continue_while_model_reload_downloads(
     def reload_model():
         try:
             model.load()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - capture thread failures for the test assertion
             reload_errors.append(exc)
 
     worker = Thread(target=reload_model, daemon=True)

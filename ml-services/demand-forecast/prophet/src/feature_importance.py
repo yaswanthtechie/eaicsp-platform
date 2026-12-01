@@ -1,13 +1,11 @@
-import os
-import pickle
+import pickle  # nosec B403
 from pathlib import Path
 
-import pandas as pd
 import matplotlib.pyplot as plt
+import pandas as pd
 
 from src.data import load_sales_data
 from src.train_xgboost import FEATURES, train_xgboost
-
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -17,15 +15,12 @@ OUTPUT_DIR = PROJECT_ROOT / "output"
 
 def load_model(df):
     if not MODEL_PATH.exists():
-        print(
-            "\nXGBoost model not found."
-            "\nTraining XGBoost model..."
-        )
+        print("\nXGBoost model not found.\nTraining XGBoost model...")
 
         train_xgboost(df)
 
     with open(MODEL_PATH, "rb") as f:
-        model_info = pickle.load(f)
+        model_info = pickle.load(f)  # nosec B301
 
     return model_info["model"]
 
@@ -33,15 +28,9 @@ def load_model(df):
 def extract_feature_importance(model):
     importance = model.feature_importances_
 
-    result = pd.DataFrame({
-        "feature": FEATURES,
-        "importance": importance
-    })
+    result = pd.DataFrame({"feature": FEATURES, "importance": importance})
 
-    result = result.sort_values(
-        "importance",
-        ascending=False
-    ).reset_index(drop=True)
+    result = result.sort_values("importance", ascending=False).reset_index(drop=True)
 
     return result
 
@@ -54,37 +43,20 @@ def sanity_check(result):
 
     top_feature = result.iloc[0]
 
-    print(
-        f"\nTop feature: {top_feature['feature']}"
-    )
+    print(f"\nTop feature: {top_feature['feature']}")
 
-    print(
-        f"Top importance: "
-        f"{top_feature['importance']:.4f}"
-    )
+    print(f"Top importance: {top_feature['importance']:.4f}")
 
     total_importance = result["importance"].sum()
 
-    top_share = (
-        top_feature["importance"]
-        / total_importance
-    )
+    top_share = top_feature["importance"] / total_importance
 
-    print(
-        f"Top feature share: "
-        f"{top_share:.2%}"
-    )
+    print(f"Top feature share: {top_share:.2%}")
 
     if top_share > 0.80:
-        print(
-            "WARNING: One feature dominates "
-            "more than 80% of total importance."
-        )
+        print("WARNING: One feature dominates more than 80% of total importance.")
     else:
-        print(
-            "Sanity check passed: "
-            "no single feature dominates the model."
-        )
+        print("Sanity check passed: no single feature dominates the model.")
 
     temporal_features = [
         "lag_1",
@@ -96,63 +68,39 @@ def sanity_check(result):
         "day_of_week",
         "month",
         "quarter",
-        "year"
+        "year",
     ]
 
-    temporal_importance = result[
-        result["feature"].isin(temporal_features)
-    ]["importance"].sum()
+    temporal_importance = result[result["feature"].isin(temporal_features)][
+        "importance"
+    ].sum()
 
-    print(
-        f"\nTemporal feature importance: "
-        f"{temporal_importance:.4f}"
-    )
+    print(f"\nTemporal feature importance: {temporal_importance:.4f}")
 
     if temporal_importance > 0:
-        print(
-            "Temporal features have measurable "
-            "influence on the forecast."
-        )
+        print("Temporal features have measurable influence on the forecast.")
     else:
-        print(
-            "WARNING: Temporal features have "
-            "zero total importance."
-        )
+        print("WARNING: Temporal features have zero total importance.")
 
 
 def save_results(result):
 
-    OUTPUT_DIR.mkdir(
-        parents=True,
-        exist_ok=True
-    )
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     output_file = OUTPUT_DIR / "feature_importance.csv"
 
-    result.to_csv(
-        output_file,
-        index=False
-    )
+    result.to_csv(output_file, index=False)
 
-    print(
-        f"\nFeature importance saved: "
-        f"{output_file}"
-    )
+    print(f"\nFeature importance saved: {output_file}")
 
 
 def create_plot(result):
 
-    OUTPUT_DIR.mkdir(
-        parents=True,
-        exist_ok=True
-    )
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     plt.figure(figsize=(10, 6))
 
-    plt.barh(
-        result["feature"],
-        result["importance"]
-    )
+    plt.barh(result["feature"], result["importance"])
 
     plt.xlabel("Importance")
     plt.ylabel("Feature")
@@ -164,24 +112,16 @@ def create_plot(result):
 
     output_file = OUTPUT_DIR / "feature_importance.png"
 
-    plt.savefig(
-        output_file,
-        dpi=150
-    )
+    plt.savefig(output_file, dpi=150)
 
     plt.close()
 
-    print(
-        f"Feature importance plot saved: "
-        f"{output_file}"
-    )
+    print(f"Feature importance plot saved: {output_file}")
 
 
 def main():
 
-    print(
-        "========== XGBoost Feature Importance =========="
-    )
+    print("========== XGBoost Feature Importance ==========")
 
     # train_xgboost() / create_features() expect the Prophet-style
     # frame (ds / y), the same shape main.py builds.
@@ -194,9 +134,7 @@ def main():
 
     model = load_model(df)
 
-    result = extract_feature_importance(
-        model
-    )
+    result = extract_feature_importance(model)
 
     sanity_check(result)
 

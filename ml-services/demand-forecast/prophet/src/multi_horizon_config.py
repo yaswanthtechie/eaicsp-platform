@@ -3,7 +3,6 @@
 import os
 from pathlib import Path
 
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = PROJECT_ROOT.parents[2]
 
@@ -11,10 +10,12 @@ DATA_PATH = PROJECT_ROOT / "data" / "m5_daily_sales.csv"
 
 # R15 seed: one row per date x canonical SKU x canonical warehouse.
 # Written by `make seed` (data-platform/out/sales_daily.csv).
-SEED_SALES_PATH = Path(os.getenv(
-    "SEED_SALES_PATH",
-    REPO_ROOT / "data-platform" / "out" / "sales_daily.csv",
-))
+SEED_SALES_PATH = Path(
+    os.getenv(
+        "SEED_SALES_PATH",
+        REPO_ROOT / "data-platform" / "out" / "sales_daily.csv",
+    )
+)
 RAW_DATA_DIR = PROJECT_ROOT / "data" / "raw"
 
 MODEL_DIR = PROJECT_ROOT / "models" / "multi_horizon"
@@ -36,7 +37,7 @@ MAX_FORECAST_DAYS = 90
 
 RANDOM_SEED = 42
 
-PROPHET_PARAMS = {
+PROPHET_PARAMS: dict[str, bool] = {
     "yearly_seasonality": True,
     "weekly_seasonality": True,
     "daily_seasonality": False,

@@ -1,5 +1,5 @@
-from sklearn.metrics import mean_squared_error
 import numpy as np
+from sklearn.metrics import mean_squared_error
 
 
 def mape(actual, predicted):
@@ -19,7 +19,4 @@ def evaluate(actual, predicted):
     print(f"MAPE : {mape_score:.2f}%")
     print(f"RMSE : {rmse:.2f}")
 
-    return {
-        "MAPE": float(round(mape_score, 2)),
-        "RMSE": float(round(rmse, 2))
-    }
+    return {"MAPE": float(round(mape_score, 2)), "RMSE": float(round(rmse, 2))}

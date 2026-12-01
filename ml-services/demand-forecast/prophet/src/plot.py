@@ -1,4 +1,5 @@
 import os
+
 import matplotlib.pyplot as plt
 
 
@@ -16,11 +17,7 @@ def save_forecast_plot(test_df, forecast_df):
     # Actual Sales
     # -----------------------------------
     plt.plot(
-        test_df["ds"],
-        test_df["y"],
-        label="Actual Sales",
-        linewidth=2,
-        color="blue"
+        test_df["ds"], test_df["y"], label="Actual Sales", linewidth=2, color="blue"
     )
 
     # -----------------------------------
@@ -31,7 +28,7 @@ def save_forecast_plot(test_df, forecast_df):
         forecast_df["yhat"],
         label="Prophet Forecast",
         linewidth=2,
-        color="red"
+        color="red",
     )
 
     # -----------------------------------
@@ -43,7 +40,7 @@ def save_forecast_plot(test_df, forecast_df):
         forecast_df["yhat_upper"],
         alpha=0.25,
         color="red",
-        label="Prediction Interval"
+        label="Prediction Interval",
     )
 
     # -----------------------------------

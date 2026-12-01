@@ -12,7 +12,8 @@ Prediction code must never import training code.
 from __future__ import annotations
 
 import json
-import pickle
+import pickle  # nosec B403
+from itertools import pairwise
 
 import holidays
 import numpy as np
@@ -30,7 +31,6 @@ from src.multi_horizon_config import (
 )
 from src.multi_horizon_data import load_daily_data
 from src.multi_horizon_inference import predict_future_xgboost
-
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -51,6 +51,7 @@ _US_HOLIDAYS = holidays.US()
 # ---------------------------------------------------------------------------
 # Model loading
 # ---------------------------------------------------------------------------
+
 
 def load_prophet_model():
     """Load the promoted daily Prophet model."""
@@ -78,7 +79,8 @@ def load_xgb_model():
         )
 
     with XGB_MODEL_PATH.open("rb") as f:
-        return pickle.load(f)
+        return pickle.load(f)  # nosec B301
+
 
 def parse_ensemble_weights(weights) -> dict[str, float]:
     """
@@ -91,9 +93,7 @@ def parse_ensemble_weights(weights) -> dict[str, float]:
     """
 
     if not isinstance(weights, dict):
-        raise ValueError(
-            "Ensemble weights must be a dictionary."
-        )
+        raise TypeError("Ensemble weights must be a dictionary.")
 
     if "prophet" in weights and "xgb" in weights:
         prophet_weight = float(weights["prophet"])
@@ -108,24 +108,17 @@ def parse_ensemble_weights(weights) -> dict[str, float]:
         )
 
     if not (np.isfinite(prophet_weight) and np.isfinite(xgb_weight)):
-        raise ValueError(
-            "Ensemble weights must be finite."
-        )
+        raise ValueError("Ensemble weights must be finite.")
 
     if prophet_weight < 0 or xgb_weight < 0:
-        raise ValueError(
-            "Ensemble weights cannot be negative."
-        )
+        raise ValueError("Ensemble weights cannot be negative.")
 
     if not np.isclose(
         prophet_weight + xgb_weight,
         1.0,
         atol=1e-6,
     ):
-        raise ValueError(
-            "Prophet and XGBoost ensemble weights "
-            "must sum to 1.0."
-        )
+        raise ValueError("Prophet and XGBoost ensemble weights must sum to 1.0.")
 
     return {
         "prophet": prophet_weight,
@@ -137,9 +130,7 @@ def load_ensemble_weights() -> dict[str, float]:
     """Load promoted Prophet/XGBoost ensemble weights (either format)."""
 
     if not WEIGHTS_PATH.exists():
-        raise FileNotFoundError(
-            f"Ensemble weights not found: {WEIGHTS_PATH}."
-        )
+        raise FileNotFoundError(f"Ensemble weights not found: {WEIGHTS_PATH}.")
 
     with WEIGHTS_PATH.open(
         "r",
@@ -147,9 +138,11 @@ def load_ensemble_weights() -> dict[str, float]:
     ) as f:
         return parse_ensemble_weights(json.load(f))
 
+
 # ---------------------------------------------------------------------------
 # History preparation
 # ---------------------------------------------------------------------------
+
 
 def prepare_history(
     history_df: pd.DataFrame,
@@ -173,16 +166,11 @@ def prepare_history(
         history_df,
         pd.DataFrame,
     ):
-        raise TypeError(
-            "history_df must be a pandas DataFrame."
-        )
+        raise TypeError("history_df must be a pandas DataFrame.")
 
     history = history_df.copy()
 
-    if (
-        "date" in history.columns
-        and "quantity_sold" in history.columns
-    ):
+    if "date" in history.columns and "quantity_sold" in history.columns:
         history = history.rename(
             columns={
                 "date": "ds",
@@ -190,10 +178,7 @@ def prepare_history(
             }
         )
 
-    elif (
-        "ds" in history.columns
-        and "y" in history.columns
-    ):
+    elif "ds" in history.columns and "y" in history.columns:
         history = history.copy()
 
     else:
@@ -214,46 +199,28 @@ def prepare_history(
     )
 
     if history["ds"].isna().any():
-        raise ValueError(
-            "History contains invalid dates."
-        )
+        raise ValueError("History contains invalid dates.")
 
     if history["y"].isna().any():
-        raise ValueError(
-            "History contains missing/non-numeric demand values."
-        )
+        raise ValueError("History contains missing/non-numeric demand values.")
 
-    if not np.isfinite(
-        history["y"].to_numpy(dtype=float)
-    ).all():
-        raise ValueError(
-            "History contains non-finite demand values."
-        )
+    if not np.isfinite(history["y"].to_numpy(dtype=float)).all():
+        raise ValueError("History contains non-finite demand values.")
 
     if (history["y"] < 0).any():
-        raise ValueError(
-            "History contains negative demand values."
-        )
+        raise ValueError("History contains negative demand values.")
 
-    history = (
-        history.sort_values("ds")
-        .reset_index(drop=True)
-    )
+    history = history.sort_values("ds").reset_index(drop=True)
 
     if history["ds"].duplicated().any():
-        raise ValueError(
-            "History contains duplicate dates."
-        )
+        raise ValueError("History contains duplicate dates.")
 
     if len(history) < 31:
         raise ValueError(
-            "At least 31 daily observations are required "
-            "for lag_30 features."
+            "At least 31 daily observations are required for lag_30 features."
         )
 
-    return history[
-        ["ds", "y"]
-    ].copy()
+    return history[["ds", "y"]].copy()
 
 
 def validate_history(
@@ -265,56 +232,35 @@ def validate_history(
         history_df,
         pd.DataFrame,
     ):
-        raise TypeError(
-            "history_df must be a pandas DataFrame."
-        )
+        raise TypeError("history_df must be a pandas DataFrame.")
 
     required_columns = {
         "ds",
         "y",
     }
 
-    missing = (
-        required_columns
-        - set(history_df.columns)
-    )
+    missing = required_columns - set(history_df.columns)
 
     if missing:
-        raise ValueError(
-            f"History missing columns: {sorted(missing)}"
-        )
+        raise ValueError(f"History missing columns: {sorted(missing)}")
 
     if history_df.empty:
-        raise ValueError(
-            "History cannot be empty."
-        )
+        raise ValueError("History cannot be empty.")
 
     if history_df["ds"].isna().any():
-        raise ValueError(
-            "History contains invalid dates."
-        )
+        raise ValueError("History contains invalid dates.")
 
     if history_df["y"].isna().any():
-        raise ValueError(
-            "History contains missing demand values."
-        )
+        raise ValueError("History contains missing demand values.")
 
-    if not np.isfinite(
-        history_df["y"].to_numpy(dtype=float)
-    ).all():
-        raise ValueError(
-            "History contains non-finite demand values."
-        )
+    if not np.isfinite(history_df["y"].to_numpy(dtype=float)).all():
+        raise ValueError("History contains non-finite demand values.")
 
     if (history_df["y"] < 0).any():
-        raise ValueError(
-            "History contains negative demand values."
-        )
+        raise ValueError("History contains negative demand values.")
 
     if history_df["ds"].duplicated().any():
-        raise ValueError(
-            "History contains duplicate dates."
-        )
+        raise ValueError("History contains duplicate dates.")
 
     expected_dates = pd.date_range(
         start=history_df["ds"].min(),
@@ -322,21 +268,16 @@ def validate_history(
         freq="D",
     )
 
-    actual_dates = pd.DatetimeIndex(
-        history_df["ds"]
-    )
+    actual_dates = pd.DatetimeIndex(history_df["ds"])
 
-    if not actual_dates.equals(
-        expected_dates
-    ):
-        raise ValueError(
-            "History must contain continuous daily dates."
-        )
+    if not actual_dates.equals(expected_dates):
+        raise ValueError("History must contain continuous daily dates.")
 
 
 # ---------------------------------------------------------------------------
 # Model/history compatibility
 # ---------------------------------------------------------------------------
+
 
 def check_history_matches_model(
     prophet_model,
@@ -349,13 +290,9 @@ def check_history_matches_model(
     the saved model's training window.
     """
 
-    trained_until = pd.Timestamp(
-        prophet_model.history["ds"].max()
-    )
+    trained_until = pd.Timestamp(prophet_model.history["ds"].max())
 
-    history_end = pd.Timestamp(
-        history["ds"].max()
-    )
+    history_end = pd.Timestamp(history["ds"].max())
 
     if history_end != trained_until:
         raise ValueError(
@@ -369,6 +306,7 @@ def check_history_matches_model(
 # ---------------------------------------------------------------------------
 # Horizon interval calibration
 # ---------------------------------------------------------------------------
+
 
 def load_interval_calibration() -> dict:
     """
@@ -393,25 +331,15 @@ def load_interval_calibration() -> dict:
         calibration,
         dict,
     ):
-        raise ValueError(
-            "Interval calibration must be a dictionary."
-        )
+        raise TypeError("Interval calibration must be a dictionary.")
 
     if "ratio_quantiles" not in calibration:
-        raise ValueError(
-            "Interval calibration missing 'ratio_quantiles'."
-        )
+        raise ValueError("Interval calibration missing 'ratio_quantiles'.")
 
-    missing = (
-        set(HORIZONS)
-        - set(calibration["ratio_quantiles"])
-    )
+    missing = set(HORIZONS) - set(calibration["ratio_quantiles"])
 
     if missing:
-        raise ValueError(
-            "Interval calibration missing horizons: "
-            f"{sorted(missing)}"
-        )
+        raise ValueError(f"Interval calibration missing horizons: {sorted(missing)}")
 
     return calibration
 
@@ -419,6 +347,7 @@ def load_interval_calibration() -> dict:
 # ---------------------------------------------------------------------------
 # Prophet forecasting
 # ---------------------------------------------------------------------------
+
 
 def prophet_daily_forecast(
     model,
@@ -433,14 +362,10 @@ def prophet_daily_forecast(
     """
 
     if not 0 < horizon_days <= MAX_FORECAST_DAYS:
-        raise ValueError(
-            f"horizon_days must be between "
-            f"1 and {MAX_FORECAST_DAYS}."
-        )
+        raise ValueError(f"horizon_days must be between 1 and {MAX_FORECAST_DAYS}.")
 
     future_dates = pd.date_range(
-        start=history_df["ds"].max()
-        + pd.Timedelta(days=1),
+        start=history_df["ds"].max() + pd.Timedelta(days=1),
         periods=horizon_days,
         freq="D",
     )
@@ -451,25 +376,13 @@ def prophet_daily_forecast(
         }
     )
 
-    future["is_holiday"] = (
-        future["ds"]
-        .dt.date
-        .map(
-            lambda d: int(
-                d in _US_HOLIDAYS
-            )
-        )
-    )
+    future["is_holiday"] = future["ds"].dt.date.map(lambda d: int(d in _US_HOLIDAYS))
 
-    forecast = model.predict(
-        future
-    )
+    forecast = model.predict(future)
 
     return [
         {
-            "date": row["ds"].strftime(
-                "%Y-%m-%d"
-            ),
+            "date": row["ds"].strftime("%Y-%m-%d"),
             "prediction": max(
                 0.0,
                 float(row["yhat"]),
@@ -487,6 +400,7 @@ def prophet_daily_forecast(
 # ---------------------------------------------------------------------------
 # Common daily forecast path
 # ---------------------------------------------------------------------------
+
 
 def forecast_daily_path(
     prophet_model,
@@ -516,8 +430,7 @@ def forecast_daily_path(
 
     if len(prophet_rows) != len(xgb_rows):
         raise ValueError(
-            "Prophet and XGBoost returned different "
-            "numbers of forecast rows."
+            "Prophet and XGBoost returned different numbers of forecast rows."
         )
 
     path: list[dict] = []
@@ -528,10 +441,7 @@ def forecast_daily_path(
         strict=True,
     ):
         if p["date"] != x["date"]:
-            raise ValueError(
-                "Prophet and XGBoost forecast dates "
-                "are not aligned."
-            )
+            raise ValueError("Prophet and XGBoost forecast dates are not aligned.")
 
         prediction = weighted_ensemble(
             p["prediction"],
@@ -547,12 +457,8 @@ def forecast_daily_path(
                     0.0,
                     float(prediction),
                 ),
-                "prophet_components": (
-                    p["components"]
-                ),
-                "xgb_contributions": (
-                    x["contributions"]
-                ),
+                "prophet_components": (p["components"]),
+                "xgb_contributions": (x["contributions"]),
             }
         )
 
@@ -562,6 +468,7 @@ def forecast_daily_path(
 # ---------------------------------------------------------------------------
 # Horizon reconciliation
 # ---------------------------------------------------------------------------
+
 
 def reconcile_horizons(
     daily_path: list[dict],
@@ -574,8 +481,7 @@ def reconcile_horizons(
 
     if len(daily_path) < MAX_FORECAST_DAYS:
         raise ValueError(
-            f"Expected {MAX_FORECAST_DAYS} daily rows, "
-            f"got {len(daily_path)}."
+            f"Expected {MAX_FORECAST_DAYS} daily rows, got {len(daily_path)}."
         )
 
     horizons: dict = {}
@@ -584,23 +490,17 @@ def reconcile_horizons(
         rows = daily_path[:days]
 
         if not rows:
-            raise ValueError(
-                f"No daily forecast rows available for {name}."
-            )
+            raise ValueError(f"No daily forecast rows available for {name}.")
 
         horizons[name] = {
             "start_date": rows[0]["date"],
             "end_date": rows[-1]["date"],
             "days": days,
             "predicted": round(
-                sum(
-                    r["prediction"]
-                    for r in rows
-                ),
+                sum(r["prediction"] for r in rows),
                 2,
             ),
         }
-   
 
     return horizons
 
@@ -608,6 +508,7 @@ def reconcile_horizons(
 # ---------------------------------------------------------------------------
 # Horizon intervals
 # ---------------------------------------------------------------------------
+
 
 def add_intervals(
     horizons: dict,
@@ -620,20 +521,16 @@ def add_intervals(
     Daily bounds are NOT summed.
     """
 
-    ratio_quantiles = calibration[
-        "ratio_quantiles"
-    ]
+    ratio_quantiles = calibration["ratio_quantiles"]
 
     interval_label = calibration.get(
         "interval_label",
         "80% empirical interval",
     )
 
-    for name, horizon in horizons.items():
+    for horizon in horizons.values():
         if name not in ratio_quantiles:
-            raise ValueError(
-                f"Missing calibration for horizon '{name}'."
-            )
+            raise ValueError(f"Missing calibration for horizon '{name}'.")
 
         q = ratio_quantiles[name]
 
@@ -641,19 +538,13 @@ def add_intervals(
         high = float(q["high"])
 
         if not np.isfinite(low):
-            raise ValueError(
-                f"{name}: lower calibration is not finite."
-            )
+            raise ValueError(f"{name}: lower calibration is not finite.")
 
         if not np.isfinite(high):
-            raise ValueError(
-                f"{name}: upper calibration is not finite."
-            )
+            raise ValueError(f"{name}: upper calibration is not finite.")
 
         if low > high:
-            raise ValueError(
-                f"{name}: lower calibration exceeds upper calibration."
-            )
+            raise ValueError(f"{name}: lower calibration exceeds upper calibration.")
 
         horizon["lower"] = round(
             horizon["predicted"] * low,
@@ -670,11 +561,9 @@ def add_intervals(
     conformal = calibration.get("conformal_intervals")
 
     if conformal:
-        for name, horizon in horizons.items():
+        for horizon in horizons.values():
             if name not in conformal:
-                raise ValueError(
-                    f"Missing conformal calibration for horizon '{name}'."
-                )
+                raise ValueError(f"Missing conformal calibration for horizon '{name}'.")
 
             horizon["intervals"] = {
                 label: {
@@ -697,6 +586,7 @@ def add_intervals(
 # Horizon explanations
 # ---------------------------------------------------------------------------
 
+
 def explain_horizons(
     daily_path: list[dict],
     horizons: dict,
@@ -711,53 +601,31 @@ def explain_horizons(
     """
 
     if top_n <= 0:
-        raise ValueError(
-            "top_n must be greater than zero."
-        )
+        raise ValueError("top_n must be greater than zero.")
 
-    for name, horizon in horizons.items():
+    for horizon in horizons.values():
         drivers: dict[str, float] = {}
 
-        for row in daily_path[
-            :horizon["days"]
-        ]:
-            for key, value in row[
-                "prophet_components"
-            ].items():
-                driver_name = (
-                    f"prophet.{key}"
-                )
+        for row in daily_path[: horizon["days"]]:
+            for key, value in row["prophet_components"].items():
+                driver_name = f"prophet.{key}"
 
-                drivers[driver_name] = (
-                    drivers.get(
-                        driver_name,
-                        0.0,
-                    )
-                    + weights["prophet"]
-                    * float(value)
-                )
+                drivers[driver_name] = drivers.get(
+                    driver_name,
+                    0.0,
+                ) + weights["prophet"] * float(value)
 
-            for key, value in row[
-                "xgb_contributions"
-            ].items():
-                driver_name = (
-                    f"xgb.{key}"
-                )
+            for key, value in row["xgb_contributions"].items():
+                driver_name = f"xgb.{key}"
 
-                drivers[driver_name] = (
-                    drivers.get(
-                        driver_name,
-                        0.0,
-                    )
-                    + weights["xgb"]
-                    * float(value)
-                )
+                drivers[driver_name] = drivers.get(
+                    driver_name,
+                    0.0,
+                ) + weights["xgb"] * float(value)
 
         top = sorted(
             drivers.items(),
-            key=lambda item: abs(
-                item[1]
-            ),
+            key=lambda item: abs(item[1]),
             reverse=True,
         )[:top_n]
 
@@ -781,6 +649,7 @@ def explain_horizons(
 # Reconciliation validation
 # ---------------------------------------------------------------------------
 
+
 def validate_reconciliation(
     horizons: dict,
     daily_path: list[dict],
@@ -795,16 +664,11 @@ def validate_reconciliation(
     # First validate that each horizon total matches the common path.
     for name, days in HORIZONS.items():
         if name not in horizons:
-            raise ValueError(
-                f"Missing horizon '{name}'."
-            )
+            raise ValueError(f"Missing horizon '{name}'.")
 
         horizon = horizons[name]
 
-        expected = sum(
-            row["prediction"]
-            for row in daily_path[:days]
-        )
+        expected = sum(row["prediction"] for row in daily_path[:days])
 
         if not np.isclose(
             horizon["predicted"],
@@ -819,22 +683,11 @@ def validate_reconciliation(
             )
 
     # Check interval widths BEFORE individual bound checks.
-    widths = [
-        horizons[name]["upper"]
-        - horizons[name]["lower"]
-        for name in HORIZONS
-    ]
+    widths = [horizons[name]["upper"] - horizons[name]["lower"] for name in HORIZONS]
 
-    if any(
-        later < earlier
-        for earlier, later in zip(
-            widths,
-            widths[1:],
-        )
-    ):
+    if any(later < earlier for earlier, later in pairwise(widths)):
         raise ValueError(
-            "Interval width shrinks as the horizon grows, "
-            "recalibrate intervals."
+            "Interval width shrinks as the horizon grows, recalibrate intervals."
         )
 
     # Validate individual interval bounds.
@@ -842,24 +695,19 @@ def validate_reconciliation(
         horizon = horizons[name]
 
         if horizon["lower"] > horizon["upper"]:
-            raise ValueError(
-                f"{name}: lower bound above upper bound."
-            )
+            raise ValueError(f"{name}: lower bound above upper bound.")
 
         if horizon["lower"] > horizon["predicted"]:
-            raise ValueError(
-                f"{name}: lower bound exceeds prediction."
-            )
+            raise ValueError(f"{name}: lower bound exceeds prediction.")
 
         if horizon["upper"] < horizon["predicted"]:
-            raise ValueError(
-                f"{name}: upper bound below prediction."
-            )
+            raise ValueError(f"{name}: upper bound below prediction.")
 
 
 # ---------------------------------------------------------------------------
 # Public prediction API
 # ---------------------------------------------------------------------------
+
 
 def predict(
     history_df: pd.DataFrame | None = None,
@@ -872,17 +720,11 @@ def predict(
     """
 
     if history_df is None:
-        history = prepare_history(
-            load_daily_data()
-        )
+        history = prepare_history(load_daily_data())
     else:
-        history = prepare_history(
-            history_df
-        )
+        history = prepare_history(history_df)
 
-    validate_history(
-        history
-    )
+    validate_history(history)
 
     prophet_model = load_prophet_model()
 
@@ -905,9 +747,7 @@ def predict(
         days=MAX_FORECAST_DAYS,
     )
 
-    horizons = reconcile_horizons(
-        daily_path
-    )
+    horizons = reconcile_horizons(daily_path)
 
     horizons = add_intervals(
         horizons,
@@ -926,11 +766,7 @@ def predict(
     )
 
     return {
-        "trained_until": str(
-            pd.Timestamp(
-                prophet_model.history["ds"].max()
-            ).date()
-        ),
+        "trained_until": str(pd.Timestamp(prophet_model.history["ds"].max()).date()),
         "forecast": [
             {
                 "date": row["date"],
@@ -958,28 +794,17 @@ if __name__ == "__main__":
     print("Multi-horizon forecast")
     print("=" * 60)
 
-    print(
-        f"Trained until: "
-        f"{result['trained_until']}"
-    )
+    print(f"Trained until: {result['trained_until']}")
 
     print()
     print("Ensemble weights:")
-    print(
-        f"  Prophet: "
-        f"{result['weights']['prophet']}"
-    )
-    print(
-        f"  XGBoost: "
-        f"{result['weights']['xgb']}"
-    )
+    print(f"  Prophet: {result['weights']['prophet']}")
+    print(f"  XGBoost: {result['weights']['xgb']}")
 
     print()
     print("Horizons:")
 
-    for name, horizon in result[
-        "horizons"
-    ].items():
+    for name, horizon in result["horizons"].items():
         print(
             f"  {name}: "
             f"{horizon['predicted']:.2f}"
@@ -988,29 +813,14 @@ if __name__ == "__main__":
             f"{horizon['upper']:.2f}]"
         )
 
-        print(
-            f"    Dates: "
-            f"{horizon['start_date']} "
-            f"to "
-            f"{horizon['end_date']}"
-        )
+        print(f"    Dates: {horizon['start_date']} to {horizon['end_date']}")
 
-        print(
-            "    Top drivers:"
-        )
+        print("    Top drivers:")
 
-        for driver in horizon[
-            "explanation"
-        ]["top_drivers"]:
-            print(
-                f"      {driver['driver']}: "
-                f"{driver['contribution']:.2f}"
-            )
+        for driver in horizon["explanation"]["top_drivers"]:
+            print(f"      {driver['driver']}: {driver['contribution']:.2f}")
 
     print()
-    print(
-        f"Daily forecast rows: "
-        f"{len(result['forecast'])}"
-    )
+    print(f"Daily forecast rows: {len(result['forecast'])}")
 
     print("=" * 60)
