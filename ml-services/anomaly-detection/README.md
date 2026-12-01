@@ -2562,6 +2562,55 @@ v2 cuts false alarms inside festival windows by 68% and loses 0 recall points (t
 
 Tests: `tests/test_sales_anomaly_v2.py` (festival spike not flagged, injected anomaly on a festival day still flagged, short series skipped, no future data, calendar, switch, MLflow run names) and `tests/test_sales_anomaly_festival_eval.py`.
 
+# Round 16 - Stockout-driven vs demand-driven sales drops (#400)
+
+A sales drop means one of two things: customers stopped buying, or there was nothing on the shelf. For each sales DROP anomaly the cause is set from the on-hand of the same product and warehouse, so planners fix the right problem. Spikes get no cause.
+
+## The rule
+
+The on-hand values come from the inventory snapshots (the client-format `inventory_snapshot.csv`, read with the same cleaning as the stock shrinkage check in `src/stock_shrinkage.py`). The window is the drop day and the `STOCKOUT_WINDOW_DAYS` days before it (default 1: the day before is the stock the day started with, the drop day is the stock it ended with, as a snapshot is end-of-day).
+
+| cause | when |
+|---|---|
+| `stockout_driven` | the on-hand was at or below `STOCKOUT_ON_HAND_FLOOR` (default 0) on any snapshot day of the window |
+| `demand_driven` | every day of the window has a snapshot, and all of them are above the floor: stock was available |
+| `unknown` | some day of the window has no usable snapshot and none of the others was at the floor: nothing proves stock was there |
+
+- A duplicate row or an invalid quantity for a day is not guessed: that day counts as missing.
+- Product and warehouse codes in the inventory file must be the same codes as in the sales file.
+- The floor and the window are in `src/config.py`, not in the code.
+- Without `--inventory` no cause is set at all (the job behaves as before).
+
+## What is stored with each anomaly result
+
+Every drop result has `cause`, `on_hand_min` (the lowest on-hand in the window) and `on_hand_used` (the values used, for example `2026-03-09=30;2026-03-10=0`). Spikes have an empty cause. They are in the scores frame (`src/sales_anomaly_cause.py`), in the file given with `--results-out` and in the command output below.
+
+The `anomaly.sales.detected` event gets an optional `cause` field (`stockout_driven`, `demand_driven`, `unknown`); it is left out for spikes and when no inventory file is given. Only a field was added, so the event stays v1; `contracts/events/anomaly.sales.detected.v1.json` and its example are updated, and old consumers that ignore unknown fields keep working.
+
+## Run it
+
+    python -m src.sales_anomaly_cause --sales <sales.csv> --inventory <inventory_snapshot.csv>
+    python -m src.sales_anomaly_batch --input <sales.csv> --inventory <inventory_snapshot.csv> --results-out output/sales_incidents.csv --last-days 7
+
+The first writes the drops with their cause to `output/sales_anomaly_causes.csv` (`--out` changes it); the exit code is 2 when a file or column is wrong. The batch job with `--inventory` adds the cause to each event and logs `cause_stockout_driven`, `cause_demand_driven` and `cause_unknown` to MLflow.
+
+## Evaluation on planted stockouts
+
+    python -m src.sales_anomaly_cause_eval
+
+Synthetic only (seed 4242): 30 series over 300 days with a daily inventory snapshot, and 6 planted events per series: 2 stockouts (on-hand 0 for 3 days), 2 demand drops (healthy stock), 1 drop with the snapshot rows missing and 1 spike; also 2% of all snapshot rows missing at random. Output: `results/sales_anomaly_cause_eval.csv`.
+
+| planted event | planted | found by the sales detector | labelled correctly |
+|---|---|---|---|
+| stockout drops | 60 | 60 | **60** (all stockout_driven) |
+| demand drops | 60 | 60 | 59 (1 unknown: a random missing snapshot) |
+| drops with no snapshot | 30 | 30 | 30 (all unknown) |
+| spikes | 30 | 27 | 27 (none has a cause) |
+
+On seeds 1, 2 and 3 the stockout drops were labelled correctly 58, 60 and 58 of 60; the misses are unknown, from a snapshot lost at random, never demand_driven. A planted drop the sales detector does not flag is not labelled (a sales detector miss, not a cause error).
+
+Tests: `tests/test_sales_anomaly_cause.py` (zero stock gives stockout_driven, stock available gives demand_driven, missing snapshot gives unknown, spikes get no cause, the event and the contract, the batch job) and `tests/test_sales_anomaly_cause_eval.py`.
+
 # Future Improvements
 
 Potential future enhancements include:
@@ -2684,7 +2733,7 @@ The validated continuous-lifecycle results are:
 ## Test suite
 
 ```text
-985 passed
+1020 passed
 3 warnings
 0 failures
 ```
