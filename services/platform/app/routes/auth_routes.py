@@ -505,4 +505,3 @@ def sso_login(
         assertion=body.assertion,
         client_ip=client_ip,
     )
- 

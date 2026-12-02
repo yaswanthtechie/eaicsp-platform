@@ -1330,9 +1330,7 @@ def reset_password(
     new_password: str,
 ):
     reset_token = (
-        db.query(PasswordResetToken)
-        .filter(PasswordResetToken.token == token)
-        .first()
+        db.query(PasswordResetToken).filter(PasswordResetToken.token == token).first()
     )
 
     if reset_token is None:
