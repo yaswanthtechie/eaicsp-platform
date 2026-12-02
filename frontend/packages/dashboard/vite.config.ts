@@ -72,7 +72,6 @@ export default defineConfig({
             handler: "NetworkFirst",
             options: {
               cacheName: "dashboard-api-cache",
-              networkTimeoutSeconds: 3,
               expiration: {
                 maxEntries: 100,
                 maxAgeSeconds: 60 * 60 * 24,
@@ -80,6 +79,11 @@ export default defineConfig({
               cacheableResponse: {
                 statuses: [200],
               },
+              plugins: [
+                {
+                  cacheKeyWillBeUsed: async ({ request }) => request.url,
+                },
+              ],
             },
           },
         ],

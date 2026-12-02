@@ -30,10 +30,11 @@ export default function PWAUpdatePrompt() {
       <span>Update available, reload</span>
 
       <button
+        type="button"
         onClick={() => updateServiceWorker(true)}
         style={{
           background: colors.primary,
-          color: "#FFFFFF",
+          color: colors.bg,
           border: "none",
           padding: `${space.sm}px ${space.md}px`,
           borderRadius: radius.sm,

@@ -111,6 +111,25 @@ function getScoreDisplay(score: number | null | undefined): string {
   return score == null ? "Unavailable" : score.toFixed(1);
 }
 
+function shouldUseSnapshot(error: unknown): boolean {
+  if (error instanceof TypeError) {
+    return true;
+  }
+
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+
+  const err = error as {
+    status?: number;
+    response?: { status?: number };
+  };
+
+  const status = err.status ?? err.response?.status;
+
+  return typeof status === "number" && status >= 500 && status <= 599;
+}
+
 const tableCellStyle: CSSProperties = {
   padding: `${space.md}px`,
   borderBottom: `1px solid ${colors.border}`,
@@ -165,16 +184,26 @@ export default function SupplierScorecard({
       setCurrentPage(1);
       setExpandedSupplier(null);
     } catch (err) {
-      const snapshot = getSupplierScorecardSnapshot();
+      if (shouldUseSnapshot(err)) {
+        const snapshot = getSupplierScorecardSnapshot();
 
-      if (snapshot) {
-        setRows(snapshot.rows);
-        setSavedAt(snapshot.savedAt);
-        setShowingCachedData(true);
-        setError(null);
+        if (snapshot) {
+          setRows(snapshot.rows);
+          setSavedAt(snapshot.savedAt);
+          setShowingCachedData(true);
+          setError(null);
+        } else {
+          setShowingCachedData(false);
+          setError(
+            err instanceof Error ? err.message : "Unable to load supplier data.",
+          );
+        }
       } else {
+        setShowingCachedData(false);
         setError(
-          err instanceof Error ? err.message : "Unable to load supplier data.",
+          err instanceof Error
+            ? err.message
+            : "Unable to load supplier data.",
         );
       }
     } finally {
@@ -198,14 +227,24 @@ export default function SupplierScorecard({
         }
       } catch (err) {
         if (!cancelled) {
-          const snapshot = getSupplierScorecardSnapshot();
+          if (shouldUseSnapshot(err)) {
+            const snapshot = getSupplierScorecardSnapshot();
 
-          if (snapshot) {
-            setRows(snapshot.rows);
-            setSavedAt(snapshot.savedAt);
-            setShowingCachedData(true);
-            setError(null);
+            if (snapshot) {
+              setRows(snapshot.rows);
+              setSavedAt(snapshot.savedAt);
+              setShowingCachedData(true);
+              setError(null);
+            } else {
+              setShowingCachedData(false);
+              setError(
+                err instanceof Error
+                  ? err.message
+                  : "Unable to load supplier data.",
+              );
+            }
           } else {
+            setShowingCachedData(false);
             setError(
               err instanceof Error
                 ? err.message

@@ -14,7 +14,7 @@ frontend/
             |    ├── auth.ts
             |    ├── kpis.ts
             |    ├── inventory.ts
-            |    ├── supplierScoreCard.ts
+            |    ├── supplierScorecard.ts
             |    └── dashboardGraphql.ts
             ├── components/
             │   ├── AlertsPanel.tsx
@@ -34,6 +34,7 @@ frontend/
             |   ├── KpiGrid.tsx
             |   ├── OfflineBanner.tsx
             │   ├── Skeleton.tsx
+            |   ├── visuallyHidden.ts
             |   ├── Login.tsx
             |   ├── export/
             │   |   ├── ExportCsvButton.tsx
@@ -84,6 +85,7 @@ frontend/
             |   ├── AnalyticsKpiPanel.test.tsx
             |   ├── App.role.test.tsx
             |   ├── authRefresh.test.ts
+            |   ├── clearUserData.test.ts
             |   ├── ExportCsv.test.tsx
             |   ├── ExportCsvButton.test.tsx
             |   ├── ExportPdf.test.tsx
@@ -99,6 +101,7 @@ frontend/
             |   ├── kpis.test.ts
             |   ├── mergeAlerts.test.ts
             |   ├── OfflineBanner.test.tsx
+            |   ├── PWAUpdatePrompt.test.tsx
             |   ├── setup.ts
             |   ├── SupplierRiskDistribution.test.tsx
             │   ├── SupplierRisk.test.tsx
@@ -109,6 +112,7 @@ frontend/
             |   ├── useOnlineStatus.test.tsx
             |   └── useWebSocket.test.ts
             ├── utils/
+            |   ├── clearUserData.ts
             │   ├── exportCsv.ts
             |   ├── exportPdf.ts
             |   ├── insights.ts
@@ -532,9 +536,18 @@ The dashboard refreshes the access token before it expires using the Platform re
 
 A minimum interval between token refresh attempts prevents repeated refresh requests when the client clock is inaccurate.
 
-During logout, the local authentication session is cleared before the Platform logout request is sent.
+During logout:
+
+1. Clears the local user data and authentication session.
+
+2. Sends the logout request to the Platform service.
+
+3. Returns the user to the login screen.
+
+If the Platform logout request fails, the local logout remains complete.
 
 If a token refresh finishes after logout, its result is ignored to prevent restoring the logged-out session.
+
 Logout:
 
 1. Calls the Platform logout endpoint.
@@ -1011,7 +1024,7 @@ The browser will show the PWA install option when the application meets the brow
 > **Note:** `npm run dev` is used for normal development, but PWA installation and service-worker behavior should be verified using the production build with `npm run preview`.
 
 
-### Lighthouse Audit
+### Lighthouse Audit - Mobile
 
 A Lighthouse audit was run against the production preview of the dashboard using Lighthouse **13.5.0** with mobile emulation.
 
@@ -1251,11 +1264,11 @@ npm run test:e2e
 
 Test verification completed successfully.
 
-* Vitest: 30 test files, 298/298 tests passed
+* Vitest: 32 test files, 306/306 tests passed
 * Playwright Dashboard E2E: 4/4 tests passed
 * Authentication E2E: 14/14 passed with valid credentials.
 * Live Alerts WebSocket: 1/1 test  passed.
-* Total: 317 tests passed across the four reported test groups.
+* Total: 325 tests passed across the four reported test groups.
 
 The authentication tests are run separately using
 npm run test:e2e:auth.
@@ -1871,12 +1884,11 @@ Configured Workbox `NetworkFirst` caching for:
 | Setting | Value |
 |---|---|
 | Cache name | `dashboard-api-cache` |
-| Network timeout | 3 seconds |
 | Maximum entries | 100 |
 | Cache expiry | 24 hours |
 | Cached responses | HTTP 200 only |
 
-Fresh network responses are preferred. Cached responses are used as a fallback when the network is unavailable or times out.
+Fresh network responses are preferred. Cached responses are used as a fallback when the network is unavailable.
 
 ### 3. Offline Data
 
@@ -1887,6 +1899,8 @@ The dashboard preserves the latest successful data for:
 - Product and warehouse names.
 
 An offline banner displays the saved data timestamp. Live alerts display **Live updates paused** when disconnected.
+
+The Supplier Scorecard uses its saved snapshot when a network request fails or the server returns an HTTP 5xx error. Authentication errors such as HTTP 401 and 403 are displayed as errors instead of showing potentially outdated supplier data.
 
 ### 4. Reconnection
 
@@ -1941,17 +1955,19 @@ Using Chrome DevTools:
 5. Restore the connection and verify data refresh and WebSocket reconnection.
 6. Log out and verify that the runtime API cache and local data snapshots are cleared.
 
-### Lighthouse Results
+### Lighthouse Results - Desktop
 
 Lighthouse 13.5.0 — Desktop:
 
 | Category | Score |
 |---|---:|
-| Performance | **79** |
+| Performance | **77** |
 | Accessibility | **99** |
 | Best Practices | **96** |
 | SEO | **82** |
 
-Performance improved from previous 41 to 79 after lazy-loading Supplier Scorecard and Supplier Risk Distribution.
+Performance is 77 after lazy-loading Supplier Scorecard and Supplier Risk Distribution.
 
 PWA installability and service-worker activation were verified separately in Chrome DevTools.
+
+The Workbox cache uses URL-only cache keys through `cacheKeyWillBeUsed`. This prevents the original request's Authorization header from being retained in cached request entries. Verified using Chrome DevTools Cache Storage: cached requests had no Authorization header.

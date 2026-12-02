@@ -19,9 +19,6 @@ import {
   type AuthSession,
 } from "./api/auth";
 import { Link, Routes, Route, Navigate } from "react-router-dom";
-const SupplierScorecard = lazy(
-  () => import("./pages/SupplierScorecard"),
-);
 import { useDashboardData } from "./api/dashboardGraphql";
 import Login from "./components/Login";
 import { Button } from "@/components/ui/button";
@@ -34,9 +31,6 @@ import InventoryTable from "./components/InventoryTable";
 import NarrativeInsights from "./components/NarrativeInsights";
 import ShipmentStatus from "./components/ShipmentStatus";
 import SupplierRisk from "./components/SupplierRisk";
-const SupplierRiskDistribution = lazy(
-  () => import("./components/SupplierRiskDistribution"),
-);
 import ExportCsvButton from "./components/export/ExportCsvButton";
 import ExportPdfButton from "./components/export/ExportPdfButton";
 import Skeleton from "./components/Skeleton";
@@ -46,7 +40,6 @@ import { mergeAlert } from "./utils/mergeAlert";
 import AnalyticsKpiPanel from "./components/AnalyticsKpiPanel";
 import {
   fetchInventoryNames,
-  clearCachedInventoryNames,
   type InventoryNameMaps,
 } from "./api/inventory";
 import { useOnlineStatus } from "./hooks/useOnlineStatus";
@@ -59,14 +52,15 @@ import type {
   InventoryItem,
   WebSocketMessage,
 } from "./types/forecast";
-import { getKpiSnapshot, saveKpiSnapshot, clearKpiSnapshots, } from "./utils/kpiSnapshot";
-import { clearAnalyticsKpiSnapshot } from "./utils/analyticsKpiSnapshot";
-import { clearSupplierScorecardSnapshot } from "./utils/supplierScorecardSnapshot";
+import { getKpiSnapshot, saveKpiSnapshot } from "./utils/kpiSnapshot";
+import { clearUserData } from "./utils/clearUserData";
 import PWAUpdatePrompt from "./components/PWAUpdatePrompt";
 
 
 const ForecastChart = lazy(() => import("./components/ForecastChart"));
 const ForecastAccuracy = lazy(() => import("./components/ForecastAccuracy"));
+const SupplierScorecard = lazy(() => import("./pages/SupplierScorecard"));
+const SupplierRiskDistribution = lazy(() => import("./components/SupplierRiskDistribution"));
 const USE_MOCK_AUTH = import.meta.env.VITE_USE_MOCK_AUTH === "true";
 // Refresh this long before the access token expires.
 const REFRESH_BEFORE_EXPIRY_MS = 60_000;
@@ -960,6 +954,7 @@ function App() {
           scheduleRefresh(REFRESH_RETRY_MS);
           return;
         }
+        void clearUserData();
         clearAuthSession();
         setAuthSession(null);
         setAuthError("Your session has expired. Please sign in again.");
@@ -989,28 +984,7 @@ function App() {
 
     authOperationId.current += 1;
 
-    // Clear all locally cached dashboard data.
-    clearKpiSnapshots();
-    clearAnalyticsKpiSnapshot();
-    clearCachedInventoryNames();
-    clearSupplierScorecardSnapshot();
-
-    // Clear the service worker's runtime caches.
-    if ("caches" in window) {
-      try {
-        const cacheNames = await caches.keys();
-
-        const runtimeCaches = cacheNames.filter(
-          (cacheName) => cacheName === "dashboard-api-cache",
-        );
-
-        await Promise.all(
-          runtimeCaches.map((cacheName) => caches.delete(cacheName)),
-        );
-      } catch {
-        // Ignore cache cleanup errors.
-      }
-    }
+    await clearUserData();
     clearAuthSession();
     setAuthSession(null);
     setAuthError("");
