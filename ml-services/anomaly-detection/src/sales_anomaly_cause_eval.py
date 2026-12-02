@@ -1,8 +1,8 @@
 """
 How well are sales drops labelled stockout_driven or demand_driven? (R16-K2)
 
-Synthetic only. 30 series of daily sales over 300 days with a daily inventory
-snapshot each. Six events are planted per series, at least 21 days apart:
+Synthetic only. 30 series of daily sales over 420 days with a daily inventory
+snapshot each. Nine events are planted per series, at least 21 days apart:
 
     2 planted stockouts   on-hand 0 for 3 days (it was positive the day before),
                           sales fall to 0 to 10% of normal
@@ -10,6 +10,14 @@ snapshot each. Six events are planted per series, at least 21 days apart:
     1 drop, no snapshot   the same fall, but the snapshot rows of the drop day
                           and the day before are missing
     1 spike               sales x4 to x6 of normal, on-hand is healthy
+
+and three patterns the rule was not built around:
+
+    near_empty            on-hand 1 to 5 units for 3 days (not zero)
+    overnight_restock     on-hand 0 the day before, full on the drop day
+    late_stockout         a demand drop on day D, then on-hand 0 from D+1 for 2
+                          days (the drop continues); the incident should end up
+                          stockout_driven
 
 On top of that 2% of all snapshot rows are missing at random, so a few planted
 stockouts lose their evidence and are honestly labelled unknown.
@@ -28,12 +36,21 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .sales_anomaly_cause import DEMAND, STOCKOUT, UNKNOWN, attach_cause, load_on_hand
+from . import config
+from .sales_anomaly_cause import (
+    DEMAND,
+    STOCKOUT,
+    UNKNOWN,
+    add_incident_cause,
+    attach_cause,
+    load_on_hand,
+)
+from .sales_anomaly_tracking import safe_log_run
 from .sales_anomaly_versions import detect
 
 EVAL_SEED = 4242
 N_SERIES = 30
-DAYS = 300
+DAYS = 420
 START = "2026-01-01"
 WAREHOUSES = ["WH-BLR-01", "WH-BOM-01", "WH-DEL-01", "WH-HYD-01", "WH-MAA-01"]
 
@@ -49,7 +66,21 @@ DROP_RANGE = (0.0, 0.10)
 SPIKE_RANGE = (4.0, 6.0)
 SNAPSHOT_GAP_SHARE = 0.02
 
-KINDS = ["stockout", "stockout", "demand", "demand", "no_snapshot", "spike"]
+KINDS = [
+    "stockout",
+    "stockout",
+    "demand",
+    "demand",
+    "no_snapshot",
+    "spike",
+    "near_empty",
+    "overnight_restock",
+    "late_stockout",
+]
+NEAR_EMPTY_RANGE = (1, 5)
+LATE_STOCKOUT_DAYS = 2
+# The floor tried on the near-empty pattern (the default floor is 0).
+NEAR_EMPTY_FLOOR = 5
 
 project_root = Path(__file__).resolve().parent.parent
 results_dir = project_root / "results"
@@ -88,14 +119,27 @@ def make_data(seed=EVAL_SEED):
                 qty[d] = round(lam[d] * rng.uniform(*SPIKE_RANGE))
                 truth = ""
             else:
-                run = STOCKOUT_DAYS if kind == "stockout" else 1
+                run = {
+                    "stockout": STOCKOUT_DAYS,
+                    "near_empty": STOCKOUT_DAYS,
+                    "late_stockout": 1 + LATE_STOCKOUT_DAYS,
+                }.get(kind, 1)
 
                 for k in range(run):
                     qty[d + k] = round(lam[d + k] * rng.uniform(*DROP_RANGE))
 
+                truth = STOCKOUT
+
                 if kind == "stockout":
                     on_hand[d : d + STOCKOUT_DAYS] = 0
-                    truth = STOCKOUT
+                elif kind == "near_empty":
+                    on_hand[d : d + STOCKOUT_DAYS] = rng.integers(
+                        NEAR_EMPTY_RANGE[0], NEAR_EMPTY_RANGE[1] + 1, size=STOCKOUT_DAYS
+                    )
+                elif kind == "overnight_restock":
+                    on_hand[d - 1] = 0
+                elif kind == "late_stockout":
+                    on_hand[d + 1 : d + 1 + LATE_STOCKOUT_DAYS] = 0
                 elif kind == "demand":
                     truth = DEMAND
                 else:
@@ -134,17 +178,37 @@ def make_data(seed=EVAL_SEED):
     )
 
 
-def report(seed=EVAL_SEED):
-    """Return (report frame, planted events with what the detector did)."""
+def _row(part, sub, label):
+    """One report row: the planted events of one kind and how they were labelled."""
 
-    sales, inventory, planted = make_data(seed)
-    scores, _ = detect(sales, version="v1")
-    labelled = attach_cause(
-        scores, load_on_hand(inventory.astype(str).replace("nan", ""))
-    )
+    hit = sub[sub["flagged_drop"]]
+
+    return {
+        "part": part,
+        "planted": len(sub),
+        "detected": len(hit),
+        "labelled_correctly": int((hit[label] == hit["truth"]).sum()),
+        "labelled_stockout_driven": int((hit[label] == STOCKOUT).sum()),
+        "labelled_demand_driven": int((hit[label] == DEMAND).sum()),
+        "labelled_unknown": int((hit[label] == UNKNOWN).sum()),
+    }
+
+
+def _first_day(planted, labelled):
+    """The planted events with what the detector said on the first day of each."""
 
     found = planted.merge(
-        labelled[["product", "warehouse", "date", "is_anomaly", "direction", "cause"]],
+        labelled[
+            [
+                "product",
+                "warehouse",
+                "date",
+                "is_anomaly",
+                "direction",
+                "cause",
+                "incident_cause",
+            ]
+        ],
         on=["product", "warehouse", "date"],
         how="left",
     )
@@ -152,34 +216,55 @@ def report(seed=EVAL_SEED):
     found["flagged_drop"] = found["is_anomaly"] & (found["direction"] == "drop")
     found["flagged_spike"] = found["is_anomaly"] & (found["direction"] == "spike")
 
-    rows = []
+    return found
 
-    for kind in ("stockout", "demand", "no_snapshot"):
-        sub = found[found["kind"] == kind]
-        hit = sub[sub["flagged_drop"]]
-        rows.append(
-            {
-                "part": f"{kind}_drops",
-                "planted": len(sub),
-                "detected": len(hit),
-                "labelled_correctly": int((hit["cause"] == hit["truth"]).sum()),
-                "labelled_stockout_driven": int((hit["cause"] == STOCKOUT).sum()),
-                "labelled_demand_driven": int((hit["cause"] == DEMAND).sum()),
-                "labelled_unknown": int((hit["cause"] == UNKNOWN).sum()),
-            }
-        )
 
-    spikes = found[found["kind"] == "spike"]
+def report(seed=EVAL_SEED, log_mlflow=False):
+    """Return (report frame, planted events with what the detector did)."""
+
+    sales, inventory, planted = make_data(seed)
+    scores, _ = detect(sales, version="v1")
+    on_hand = load_on_hand(inventory.astype(str).replace("nan", ""))
+
+    default = add_incident_cause(attach_cause(scores, on_hand))
+    high_floor = add_incident_cause(
+        attach_cause(scores, on_hand, floor=NEAR_EMPTY_FLOOR)
+    )
+    found = _first_day(planted, default)
+    found_high = _first_day(planted, high_floor)
+
+    def of(frame, kind):
+        return frame[frame["kind"] == kind]
+
+    rows = [
+        _row("stockout_drops", of(found, "stockout"), "incident_cause"),
+        _row("demand_drops", of(found, "demand"), "incident_cause"),
+        _row("no_snapshot_drops", of(found, "no_snapshot"), "incident_cause"),
+        _row("near_empty_drops", of(found, "near_empty"), "incident_cause"),
+        _row(
+            f"near_empty_drops_floor_{NEAR_EMPTY_FLOOR}",
+            of(found_high, "near_empty"),
+            "incident_cause",
+        ),
+        _row(
+            "overnight_restock_drops", of(found, "overnight_restock"), "incident_cause"
+        ),
+        _row("late_stockout_drops", of(found, "late_stockout"), "incident_cause"),
+    ]
+
+    # Spikes never get a cause. This is a check of that rule, not an accuracy:
+    # a non-drop always has an empty cause.
+    spikes = of(found, "spike")
     hit = spikes[spikes["flagged_spike"]]
     rows.append(
         {
-            "part": "spikes",
+            "part": "spikes_no_cause_check",
             "planted": len(spikes),
             "detected": len(hit),
-            "labelled_correctly": int((hit["cause"] == "").sum()),
-            "labelled_stockout_driven": int((hit["cause"] == STOCKOUT).sum()),
-            "labelled_demand_driven": int((hit["cause"] == DEMAND).sum()),
-            "labelled_unknown": int((hit["cause"] == UNKNOWN).sum()),
+            "labelled_correctly": int((hit["incident_cause"] == "").sum()),
+            "labelled_stockout_driven": int((hit["incident_cause"] == STOCKOUT).sum()),
+            "labelled_demand_driven": int((hit["incident_cause"] == DEMAND).sum()),
+            "labelled_unknown": int((hit["incident_cause"] == UNKNOWN).sum()),
         }
     )
 
@@ -187,8 +272,45 @@ def report(seed=EVAL_SEED):
     result["correct_share_of_detected"] = (
         result["labelled_correctly"] / result["detected"].where(result["detected"] > 0)
     ).round(4)
+    result.loc[
+        result["part"] == "spikes_no_cause_check", "correct_share_of_detected"
+    ] = None
+
+    if log_mlflow:
+        _log(result, seed)
 
     return result, found
+
+
+def _log(result, seed):
+    """Log the evaluation as an MLflow run: settings, counts per part and the CSV."""
+
+    metrics = {}
+
+    for _, row in result.iterrows():
+        for column in (
+            "planted",
+            "detected",
+            "labelled_correctly",
+            "labelled_unknown",
+        ):
+            metrics[f"{row['part']}_{column}"] = int(row[column])
+
+    safe_log_run(
+        "sales-anomaly-cause-eval",
+        params={
+            "eval_seed": seed,
+            "n_series": N_SERIES,
+            "days": DAYS,
+            "stockout_on_hand_floor": config.STOCKOUT_ON_HAND_FLOOR,
+            "stockout_window_days": config.STOCKOUT_WINDOW_DAYS,
+            "near_empty_floor_tried": NEAR_EMPTY_FLOOR,
+            "snapshot_gap_share": SNAPSHOT_GAP_SHARE,
+        },
+        metrics=metrics,
+        texts={"sales_anomaly_cause_eval.csv": result.to_csv(index=False)},
+        tags={"run_kind": "cause_evaluation"},
+    )
 
 
 def main(argv=None):
@@ -198,7 +320,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     results_dir.mkdir(parents=True, exist_ok=True)
-    result, _ = report(args.seed)
+    result, _ = report(args.seed, log_mlflow=True)
 
     print(result.to_string(index=False))
     result.to_csv(results_dir / "sales_anomaly_cause_eval.csv", index=False)

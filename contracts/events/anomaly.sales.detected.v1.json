@@ -51,7 +51,7 @@
             "cause": {
               "type": "string",
               "enum": ["stockout_driven", "demand_driven", "unknown"],
-              "description": "Optional. Why a sales DROP happened, from the inventory snapshots of the same SKU and warehouse: stockout_driven (on-hand was zero or below the configured floor), demand_driven (stock was available) or unknown (no snapshot covers that period). Present only on drops, and only when the producer has inventory data; never on spikes. Absent means no cause was determined."
+              "description": "Optional. Why a sales DROP happened, from the end-of-day inventory snapshots of the same SKU and warehouse on the drop day and the day before (the window is producer config): stockout_driven (on-hand at or below the configured floor on any day of the window, or on any day of the incident so far), demand_driven (every day had a snapshot above the floor) or unknown (a day of the window had no usable snapshot and none was at the floor). Present only on drops, and only when the producer has inventory data; never on spikes. Absent means no cause was determined."
             }
           },
           "required": [

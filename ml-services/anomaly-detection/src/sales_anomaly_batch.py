@@ -50,7 +50,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from .sales_anomaly_cause import CAUSE_COLUMNS, CAUSES, attach_cause, load_on_hand
+from .sales_anomaly_cause import (
+    CAUSE_COLUMNS,
+    CAUSES,
+    add_incident_cause,
+    attach_cause,
+    load_on_hand,
+)
 from .sales_anomaly_drift import check_drift, latest_window
 from .sales_anomaly_events import (
     EVENT_TYPE,
@@ -384,9 +390,10 @@ def run(
 
     on_hand is the inventory lookup from load_on_hand(). When given, every DROP
     gets a cause (stockout_driven, demand_driven or unknown, R16-K2), sent as
-    the optional cause field of the event; causes counts the incidents by cause
-    and results is the frame of incidents with the cause and the on-hand values
-    used. Without it nothing changes.
+    the optional cause field of the event (the incident's cause, see
+    src/sales_anomaly_cause.py); causes counts the incidents by cause and
+    results has every anomaly day with its own cause, the incident's cause and
+    the on-hand values used. Without it nothing changes.
 
     reference is a sales frame of the setup window. The drift check only warns;
     nothing in it can stop events from being published.
@@ -395,7 +402,7 @@ def run(
     scores, _ = detect(sales)
 
     if on_hand is not None:
-        scores = attach_cause(scores, on_hand)
+        scores = add_incident_cause(attach_cause(scores, on_hand))
 
     anomalies = scores[scores["is_anomaly"].astype(bool)]
     incidents = anomalies[anomalies["run_start"].astype(bool)]
@@ -412,10 +419,11 @@ def run(
         "data_end": data_end,
         "severity_counts": severity_counts(anomalies),
         "drift": None,
-        "causes": {c: int((incidents.get("cause") == c).sum()) for c in CAUSES}
+        "causes": {c: int((incidents["incident_cause"] == c).sum()) for c in CAUSES}
         if on_hand is not None
         else {},
-        "results": incidents[
+        # Every anomaly day, not only the first day of each incident.
+        "results": anomalies[
             [
                 "product",
                 "warehouse",
@@ -425,9 +433,9 @@ def run(
                 "score",
                 "severity",
                 "direction",
-                *(CAUSE_COLUMNS if on_hand is not None else []),
+                *([*CAUSE_COLUMNS, "incident_cause"] if on_hand is not None else []),
             ]
-        ].copy(),
+        ].assign(incident_start=anomalies["run_start"].astype(bool)),
     }
 
     if reference is not None:
@@ -482,7 +490,7 @@ def run(
             # A replay after a crash re-sends the same event_id, so consumers
             # de-duplicate on event_id as the blueprint says.
             event_id=ledger.pending_event_id(key),
-            cause=getattr(row, "cause", None),
+            cause=getattr(row, "incident_cause", None),
         )
 
         if not dry_run:
@@ -534,7 +542,7 @@ def main(argv=None):
     parser.add_argument(
         "--results-out",
         default=None,
-        help="Write the incidents found, with cause and on-hand values used, to this CSV.",
+        help="Write every anomaly day found, with cause and on-hand values used, to this CSV.",
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--no-kafka", action="store_true")

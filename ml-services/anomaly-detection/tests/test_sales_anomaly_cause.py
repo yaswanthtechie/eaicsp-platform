@@ -15,8 +15,10 @@ from src.sales_anomaly_cause import (
     DEMAND,
     STOCKOUT,
     UNKNOWN,
+    add_incident_cause,
     attach_cause,
     cause_of_drop,
+    incident_cause,
     load_on_hand,
     main,
 )
@@ -480,3 +482,159 @@ def test_the_cause_command_exits_2_on_a_bad_file(tmp_path, capsys):
 
     assert main(["--sales", str(tmp_path / "x.csv"), "--inventory", "y.csv"]) == 2
     assert "error:" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------
+# review fixes: seed columns, every anomaly day stored, incident cause
+# ---------------------------------------------------------------------
+
+
+def test_a_seed_format_snapshot_with_sku_id_and_warehouse_id_loads():
+
+    seed = inventory(("2026-03-09", "30"), ("2026-03-10", "0")).rename(
+        columns={"product_code": "sku_id", "warehouse_code": "warehouse_id"}
+    )
+
+    assert cause_of_drop(load_on_hand(seed), SKU, WH, DAY)[0] == STOCKOUT
+
+
+def test_duplicate_snapshots_that_agree_still_count():
+
+    on_hand = load_on_hand(
+        inventory(("2026-03-09", "30"), ("2026-03-10", "0"), ("2026-03-10", "0"))
+    )
+
+    assert cause_of_drop(on_hand, SKU, WH, DAY)[0] == STOCKOUT
+
+
+def test_every_drop_day_is_stored_and_the_incident_takes_the_strongest_cause(
+    tmp_path,
+):
+
+    sales, first = drop_sales()
+    sales.loc[61, "quantity_sold"] = "0.0"
+    sales.loc[62, "quantity_sold"] = "0.0"
+    days = [first + pd.Timedelta(days=k) for k in (-1, 0, 1, 2)]
+    on_hand = load_on_hand(
+        inventory(*[(f"{d:%Y-%m-%d}", q) for d, q in zip(days, ["40", "40", "0", "0"])])
+    )
+    out = Collect()
+    ledger = PublishedLedger(tmp_path / "ledger.jsonl")
+
+    summary = run(sales, out, ledger, on_hand=on_hand)
+    ledger.close()
+
+    results = summary["results"]
+
+    assert list(results["cause"]) == [DEMAND, STOCKOUT, STOCKOUT]
+    assert list(results["incident_start"]) == [True, False, False]
+    assert set(results["incident_cause"]) == {STOCKOUT}
+    assert [e["payload"]["cause"] for e in out.events] == [STOCKOUT]
+    assert summary["causes"] == {STOCKOUT: 1, DEMAND: 0, UNKNOWN: 0}
+
+
+def test_the_batch_runs_on_the_seed_files(tmp_path):
+
+    seed = Path(__file__).resolve().parents[3] / "data-platform" / "seed" / "samples"
+
+    if not (seed / "current_stock.csv").exists():
+        pytest.skip("seed samples not in this checkout")
+
+    batch.main(
+        [
+            "--input",
+            str(seed / "sales_daily.csv"),
+            "--inventory",
+            str(seed / "current_stock.csv"),
+            "--results-out",
+            str(tmp_path / "results.csv"),
+            "--ledger",
+            str(tmp_path / "ledger.jsonl"),
+            "--events-log",
+            str(tmp_path / "events.jsonl"),
+            "--no-kafka",
+            "--dry-run",
+        ]
+    )
+
+    assert (tmp_path / "results.csv").exists()
+
+
+@pytest.mark.parametrize(
+    "causes, expected",
+    [
+        ([], ""),
+        (["", ""], ""),
+        ([DEMAND, DEMAND], DEMAND),
+        ([DEMAND, STOCKOUT], STOCKOUT),
+        ([STOCKOUT, UNKNOWN], STOCKOUT),
+        ([DEMAND, UNKNOWN], UNKNOWN),
+        ([UNKNOWN], UNKNOWN),
+    ],
+)
+def test_an_incident_takes_stockout_over_unknown_over_demand(causes, expected):
+
+    assert incident_cause(causes) == expected
+
+
+def test_two_incidents_of_one_series_are_labelled_separately():
+
+    days = pd.date_range("2026-03-01", periods=30, freq="D")
+    frame = pd.DataFrame(
+        {
+            "product": SKU,
+            "warehouse": WH,
+            "date": days,
+            "is_anomaly": [d.day in (2, 3, 20) for d in days],
+            "direction": ["drop" if d.day in (2, 3, 20) else "" for d in days],
+            "run_start": [d.day in (2, 20) for d in days],
+            "cause": [
+                {2: DEMAND, 3: STOCKOUT, 20: DEMAND}.get(d.day, "") for d in days
+            ],
+        }
+    )
+
+    out = add_incident_cause(frame).set_index(days.day)
+
+    assert out.loc[2, "incident_cause"] == STOCKOUT
+    assert out.loc[3, "incident_cause"] == STOCKOUT
+    assert out.loc[20, "incident_cause"] == DEMAND
+    assert out.loc[10, "incident_cause"] == ""
+
+
+def test_a_spike_between_drops_has_no_incident_cause():
+
+    days = pd.date_range("2026-03-01", periods=5, freq="D")
+    frame = pd.DataFrame(
+        {
+            "product": SKU,
+            "warehouse": WH,
+            "date": days,
+            "is_anomaly": [True, True, True, False, False],
+            "direction": ["drop", "spike", "drop", "", ""],
+            "run_start": [True, True, True, False, False],
+            "cause": [STOCKOUT, "", DEMAND, "", ""],
+        }
+    )
+
+    out = add_incident_cause(frame)
+
+    assert list(out["incident_cause"]) == [STOCKOUT, "", DEMAND, "", ""]
+
+
+def test_add_incident_cause_without_drops_is_empty():
+
+    frame = scores("spike")
+    frame["cause"] = ""
+    frame["run_start"] = [True, False]
+
+    assert (add_incident_cause(frame)["incident_cause"] == "").all()
+
+
+def test_a_stockout_seen_at_the_start_of_the_day_counts_even_if_restocked():
+
+    result, lowest, used = cause(("2026-03-09", "0"), ("2026-03-10", "500"))
+
+    assert result == STOCKOUT
+    assert lowest == 0
+    assert used == "2026-03-09=0;2026-03-10=500"
