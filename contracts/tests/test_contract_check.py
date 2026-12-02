@@ -320,6 +320,88 @@ def test_utf16_example_is_reported_not_crashed(tmp_path: Path):
     assert any(f.rule == "json_parse_error" and f.file.endswith(example.name) for f in findings)
 
 
+def _body_spec(where: str, required: list[str]) -> dict:
+    schema = {
+        "type": "object",
+        "required": required,
+        "properties": {"sku": {"type": "string"}, "qty": {"type": "integer"}},
+    }
+    media = {"application/json": {"schema": schema}}
+    op: dict = {"responses": {"200": {"description": "ok"}}}
+    if where == "request":
+        op["requestBody"] = {"content": media}
+    else:
+        op["responses"]["200"]["content"] = media
+    return {"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "paths": {"/stock": {"post": op}}}
+
+
+def _rules(old: dict, new: dict) -> list[str]:
+    return [f.rule for f in diff_openapi(old, new, "openapi/x.yaml")]
+
+
+def test_response_gaining_a_required_field_passes():
+    assert _rules(_body_spec("response", ["sku"]), _body_spec("response", ["sku", "qty"])) == []
+
+
+def test_response_field_no_longer_required_fails():
+    assert _rules(_body_spec("response", ["sku", "qty"]), _body_spec("response", ["sku"])) == ["required_field_removed"]
+
+
+def test_request_field_no_longer_required_passes():
+    assert _rules(_body_spec("request", ["sku", "qty"]), _body_spec("request", ["sku"])) == []
+
+
+def test_request_field_becoming_required_fails():
+    assert _rules(_body_spec("request", ["sku"]), _body_spec("request", ["sku", "qty"])) == ["field_became_required"]
+
+
+def test_component_change_is_reported_once():
+    assert _rules(_api_spec({"type": "integer"}), _api_spec({"type": "string"})) == ["type_changed"]
+
+
+def test_unquoted_yaml_date_example_passes(tmp_path: Path):
+    contracts = tmp_path / "contracts"
+    _write_json(contracts / "events" / "envelope.v1.json", ENVELOPE_V1)
+    openapi_dir = contracts / "openapi"
+    openapi_dir.mkdir(parents=True)
+    (openapi_dir / "stock.yaml").write_text(
+        """
+openapi: 3.0.3
+info:
+  title: Stock API
+  version: 1.0.0
+paths:
+  /stock:
+    get:
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  as_of:
+                    type: string
+                    format: date
+              example:
+                as_of: 2026-10-15
+""".strip(),
+        encoding="utf-8",
+    )
+
+    findings = check_contracts(str(contracts))
+    assert [f for f in findings if f.file.startswith("openapi/")] == []
+
+
+def test_utf16_schema_with_against_is_reported_not_crashed(tmp_path: Path):
+    contracts = _init_contract_repo(tmp_path)
+    schema = contracts / "events" / "orders.order.created.v1.json"
+    schema.write_text(json.dumps(_base_event_schema()), encoding="utf-16")
+
+    findings = check_contracts(str(contracts), against="develop")
+    assert any(f.file == "events/orders.order.created.v1.json" for f in findings)
+
 
 # --- Event, Envelope, Naming & OpenAPI checks ---
 

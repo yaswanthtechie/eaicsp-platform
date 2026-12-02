@@ -7,6 +7,7 @@ from typing import Any, Callable
 import yaml
 
 from tools.models import Finding
+from tools.yaml_loader import load_yaml
 
 IGNORED_EVENT_DIFF_FILES = {"_template.v1.json"}
 HTTP_METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
@@ -113,8 +114,14 @@ def diff_schemas(
     new_schema: dict[str, Any],
     rel_file: str,
     field_prefix: str = "",
+    direction: str = "both",
 ) -> list[Finding]:
-    """Detect breaking changes between two normalized schemas of the same version."""
+    """Detect breaking changes between two normalized schemas of the same version.
+
+    direction: "request" (clients send it), "response" (clients receive it) or
+    "both" (event schemas). A request field that stops being required and a
+    response field that becomes required are safe, so they are not reported.
+    """
     findings: list[Finding] = []
     current_field = field_prefix or "<root>"
 
@@ -178,7 +185,7 @@ def diff_schemas(
                     message=f"Required field '{prop_path}' was removed or renamed.",
                 )
             )
-        elif prop not in new_req:
+        elif prop not in new_req and direction != "request":
             findings.append(
                 Finding(
                     file=rel_file,
@@ -187,27 +194,27 @@ def diff_schemas(
                     message=f"Required field '{prop_path}' is no longer required.",
                 )
             )
-
-    for prop in sorted(new_req - old_req):
-        prop_path = f"{field_prefix}.{prop}" if field_prefix else prop
-        findings.append(
-            Finding(
-                file=rel_file,
-                field=prop_path,
-                rule="field_became_required",
-                message=f"Field '{prop_path}' became required in the same version.",
+    if direction != "response":
+        for prop in sorted(new_req - old_req):
+            prop_path = f"{field_prefix}.{prop}" if field_prefix else prop
+            findings.append(
+                Finding(
+                    file=rel_file,
+                    field=prop_path,
+                    rule="field_became_required",
+                    message=f"Field '{prop_path}' became required in the same version.",
+                )
             )
-        )
 
     # 4. Recurse into shared properties and array items
     for prop in sorted(set(old_props) & set(new_props)):
         prop_path = f"{field_prefix}.{prop}" if field_prefix else prop
-        findings.extend(diff_schemas(old_props[prop], new_props[prop], rel_file, prop_path))
+        findings.extend(diff_schemas(old_props[prop], new_props[prop], rel_file, prop_path, direction))
 
     if isinstance(old_schema.get("items"), dict) and isinstance(new_schema.get("items"), dict):
         items_path = f"{field_prefix}[]" if field_prefix else "[]"
         findings.extend(
-            diff_schemas(old_schema["items"], new_schema["items"], rel_file, items_path)
+            diff_schemas(old_schema["items"], new_schema["items"], rel_file, items_path, direction)
         )
 
     return findings
@@ -253,28 +260,21 @@ def diff_openapi(
     old_res = _make_openapi_resolver(old_spec)
     new_res = _make_openapi_resolver(new_spec)
 
-    # 1. Compare components.schemas
+    # 1. Removed components.schemas. Field changes are compared in the paths
+    # below, where each schema is known to be a request or a response.
+    # Comparing them here as well reported every change twice, without direction.
     old_schemas = (old_spec.get("components") or {}).get("schemas") or {}
     new_schemas = (new_spec.get("components") or {}).get("schemas") or {}
-    for name, old_s in sorted(old_schemas.items()):
+    for name in sorted(old_schemas):
         if name not in new_schemas:
             findings.append(
                 Finding(
                     file=rel_file,
                     field=f"components.schemas.{name}",
-                    rule="required_field_removed",
+                    rule="schema_removed",
                     message=f"Component schema '{name}' was removed.",
                 )
             )
-            continue
-        findings.extend(
-            diff_schemas(
-                normalize_schema(old_s, old_res),
-                normalize_schema(new_schemas[name], new_res),
-                rel_file,
-                f"components.schemas.{name}",
-            )
-        )
 
     # 2. Compare paths, methods, request/response schemas, and parameters
     old_paths = old_spec.get("paths") or {}
@@ -333,6 +333,7 @@ def diff_openapi(
                             normalize_schema(new_params[key]["schema"], new_res),
                             rel_file,
                             f"{op_loc}.parameters.{key[0]}",
+                            direction="request",
                         )
                     )
 
@@ -348,6 +349,7 @@ def diff_openapi(
                                 normalize_schema(new_rb[mime]["schema"], new_res),
                                 rel_file,
                                 f"{op_loc}.requestBody.{mime}",
+                                direction="request",
                             )
                         )
 
@@ -387,6 +389,7 @@ def diff_openapi(
                                     normalize_schema(new_content[mime]["schema"], new_res),
                                     rel_file,
                                     f"{op_loc}.responses.{status}.{mime}",
+                                    direction="response",
                                 )
                             )
 
@@ -400,6 +403,7 @@ def _run_git(args: list[str], cwd: str) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         encoding="utf-8-sig",
+        errors="replace"
     )
 
 
@@ -426,7 +430,7 @@ def _make_event_ref_resolver_from_disk(events_dir: str) -> Callable[[str], dict[
                     cache[fname] = data
                     if "$id" in data:
                         cache[data["$id"]] = data
-            except (json.JSONDecodeError, OSError):
+            except (json.JSONDecodeError, UnicodeDecodeError, OSError):
                 continue
 
     return lambda ref: cache.get(ref)
@@ -574,8 +578,12 @@ def check_breaking_changes(contracts_dir: str, against_ref: str) -> list[Finding
         if old_raw is None or not os.path.isfile(new_full_path):
             continue
 
-        with open(new_full_path, "r", encoding="utf-8-sig") as f:
-            new_raw = f.read()
+        try:
+            with open(new_full_path, "r", encoding="utf-8-sig") as f:
+                new_raw = f.read()
+        except UnicodeDecodeError:
+            # check_events / check_openapi_dir already report this file as a parse error.
+            continue
 
         if is_event_schema:
             try:
@@ -589,8 +597,8 @@ def check_breaking_changes(contracts_dir: str, against_ref: str) -> list[Finding
 
         elif is_openapi_yaml:
             try:
-                old_spec = yaml.safe_load(old_raw)
-                new_spec = yaml.safe_load(new_raw)
+                old_spec = load_yaml(old_raw)
+                new_spec = load_yaml(new_raw)
             except yaml.YAMLError:
                 continue
             if isinstance(old_spec, dict) and isinstance(new_spec, dict):

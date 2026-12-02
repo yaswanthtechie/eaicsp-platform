@@ -10,6 +10,7 @@ import yaml
 
 from tools.formats import build_format_checker
 from tools.models import Finding
+from tools.yaml_loader import load_yaml
 
 try:
     from openapi_spec_validator import validate as validate_openapi_spec
@@ -301,7 +302,7 @@ def check_openapi_file(filepath: str, rel_file: str) -> list[Finding]:
 
     try:
         with open(filepath, "r", encoding="utf-8-sig") as f:
-            spec = yaml.safe_load(f)
+            spec = load_yaml(f)
     except (yaml.YAMLError, UnicodeDecodeError) as exc:
         return [
             Finding(
