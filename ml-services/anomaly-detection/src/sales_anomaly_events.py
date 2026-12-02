@@ -21,6 +21,9 @@ EVENT_VERSION = 1
 
 SEVERITY_VALUES = ("low", "medium", "high")
 
+# Optional payload field (R16-K2): why a sales DROP happened. Never set on a spike.
+CAUSE_VALUES = ("stockout_driven", "demand_driven", "unknown")
+
 # Same patterns as the contract: only canonical ids are published.
 SKU_PATTERN = re.compile(r"SKU-\d{6}")
 WAREHOUSE_PATTERN = re.compile(r"WH-[A-Z]{3}-[0-9]{2}")
@@ -75,12 +78,17 @@ def build_sales_anomaly_event(
     severity,
     event_id=None,
     occurred_at=None,
+    cause=None,
 ):
     """
     Build one anomaly.sales.detected event.
 
     event_id and occurred_at can be passed in so tests are deterministic.
     In production leave them as None.
+
+    cause is optional (stockout_driven, demand_driven or unknown, set only for
+    drops). When it is None or empty the field is left out, so events from
+    before R16-K2 and events without inventory data look the same as before.
     """
 
     if not SKU_PATTERN.fullmatch(str(sku_id)):
@@ -105,6 +113,12 @@ def build_sales_anomaly_event(
         "score": round(_finite_number("score", score), 3),
         "severity": severity,
     }
+
+    if cause:
+        if cause not in CAUSE_VALUES:
+            raise ValueError(f"cause must be one of {CAUSE_VALUES}.")
+
+        payload["cause"] = cause
 
     return {
         "event_id": event_id or str(uuid.uuid4()),

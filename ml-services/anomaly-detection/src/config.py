@@ -127,3 +127,13 @@ LIFT_MAX = 10.0
 # Spread of the learned lift as a share of the expected value, added to the
 # usual noise inside festival windows (the lift is an estimate, not exact).
 LIFT_UNCERTAINTY = 0.15
+
+
+# Stockout-driven vs demand-driven sales drops (R16-K2)
+# For a sales DROP, the on-hand of the same product and warehouse is read from
+# the inventory snapshots on the drop day and on each of the STOCKOUT_WINDOW_DAYS
+# days before it (1 = the day before, which is the stock the day started with,
+# and the day itself, which is the stock it ended with).
+# A snapshot value at or below the floor means the shelf was empty (or nearly).
+STOCKOUT_ON_HAND_FLOOR = 0
+STOCKOUT_WINDOW_DAYS = 1

@@ -9,8 +9,9 @@
     "warehouse_id": "WH-BLR-01",
     "date": "2026-11-14",
     "expected_quantity": 52.0,
-    "actual_quantity": 214.0,
-    "score": 8.2,
-    "severity": "medium"
+    "actual_quantity": 0.0,
+    "score": -3.1,
+    "severity": "high",
+    "cause": "stockout_driven"
   }
 }
