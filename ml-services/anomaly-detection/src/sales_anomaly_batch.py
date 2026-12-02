@@ -391,7 +391,8 @@ def run(
     on_hand is the inventory lookup from load_on_hand(). When given, every DROP
     gets a cause (stockout_driven, demand_driven or unknown, R16-K2), sent as
     the optional cause field of the event (the incident's cause, see
-    src/sales_anomaly_cause.py); causes counts the incidents by cause and
+    src/sales_anomaly_cause.py); causes counts the incidents published (or that would be, in a dry run) by
+    cause, and
     results has every anomaly day with its own cause, the incident's cause and
     the on-hand values used. Without it nothing changes.
 
@@ -419,9 +420,8 @@ def run(
         "data_end": data_end,
         "severity_counts": severity_counts(anomalies),
         "drift": None,
-        "causes": {c: int((incidents["incident_cause"] == c).sum()) for c in CAUSES}
-        if on_hand is not None
-        else {},
+        # Counted below over the incidents actually sent, not the whole input.
+        "causes": {c: 0 for c in CAUSES} if on_hand is not None else {},
         # Every anomaly day, not only the first day of each incident.
         "results": anomalies[
             [
@@ -499,6 +499,11 @@ def run(
             ledger.add(key, event["event_id"])
 
         summary["new"] += 1
+
+        cause = event["payload"].get("cause")
+
+        if cause in summary["causes"]:
+            summary["causes"][cause] += 1
 
     return summary
 

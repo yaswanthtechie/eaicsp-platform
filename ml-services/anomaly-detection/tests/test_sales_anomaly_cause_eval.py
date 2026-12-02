@@ -119,7 +119,7 @@ def test_a_shelf_empty_at_the_start_of_the_day_is_a_stockout(outcome):
 def test_a_stockout_that_starts_the_day_after_makes_the_incident_a_stockout(outcome):
 
     result, _ = outcome
-    row = part(result, "late_stockout_drops")
+    row = part(result, "late_stockout_drops_results_file")
 
     assert row["detected"] > 0
     assert row["labelled_correctly"] == row["detected"]

@@ -638,3 +638,33 @@ def test_a_stockout_seen_at_the_start_of_the_day_counts_even_if_restocked():
     assert result == STOCKOUT
     assert lowest == 0
     assert used == "2026-03-09=0;2026-03-10=500"
+
+
+def test_a_staged_snapshot_with_both_code_formats_uses_the_canonical_ids():
+
+    staged = inventory(("2026-03-09", "30"), ("2026-03-10", "0"))
+    staged["sku_id"] = SKU
+    staged["warehouse_id"] = WH
+    staged["product_code"] = "PRD-10482"
+    staged["warehouse_code"] = "BLR-01"
+
+    assert cause_of_drop(load_on_hand(staged), SKU, WH, DAY)[0] == STOCKOUT
+
+
+def test_batch_cause_counts_only_the_incidents_published(tmp_path):
+
+    drop = pd.Timestamp("2026-01-01") + pd.Timedelta(days=60)
+    prev = drop - pd.Timedelta(days=1)
+    on_hand = load_on_hand(
+        inventory((f"{prev:%Y-%m-%d}", "20"), (f"{drop:%Y-%m-%d}", "0"))
+    )
+    sales, _ = drop_sales()
+    out = Collect()
+    ledger = PublishedLedger(tmp_path / "ledger.jsonl")
+    summary = run(sales, out, ledger, on_hand=on_hand, last_days=7)
+    ledger.close()
+
+    # The drop is 29 days before the end of the data: outside the window.
+    assert out.events == []
+    assert summary["outside_window"] == 1
+    assert summary["causes"] == {STOCKOUT: 0, DEMAND: 0, UNKNOWN: 0}

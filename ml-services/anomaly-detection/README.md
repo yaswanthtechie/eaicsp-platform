@@ -2586,7 +2586,7 @@ The on-hand values come from the inventory snapshots, read with the same cleanin
 
 A run of drop days is one incident (as for the events). The incident gets one `incident_cause` over its days found so far: `stockout_driven` if any day was, `demand_driven` only if every day was, otherwise `unknown`. This is the cause sent on the event.
 
-**Limit:** the daily batch publishes an incident the first time it sees it, usually on day D. A stockout that starts on D+1 cannot change an event that is already out, so it only shows in the results file. If planners need it on the event, that is a follow-up for an update event.
+**Limit:** the daily batch publishes an incident the first time it sees it, usually on day D. A stockout that starts on D+1 cannot change an event that is already out, so it only shows in the results file (the `late_stockout_drops_results_file` row of the evaluation scores that file, not what a day-D run publishes). A backfill over D to D+3 sees the later stockout and publishes `stockout_driven` for the same incident, so the cause on an event depends on the run window; the contract description says so. If planners need it on the event, that is a follow-up for an update event.
 
 ## What is stored with each anomaly result
 
@@ -2599,7 +2599,7 @@ The `anomaly.sales.detected` event gets an optional `cause` field (`stockout_dri
     python -m src.sales_anomaly_cause --sales <sales.csv> --inventory <inventory_snapshot.csv>
     python -m src.sales_anomaly_batch --input <sales.csv> --inventory <inventory_snapshot.csv> --results-out output/sales_incidents.csv --last-days 7
 
-The first writes the drops with their cause to `output/sales_anomaly_causes.csv` (`--out` changes it); the exit code is 2 when a file or column is wrong. The batch job with `--inventory` adds the cause to each event and logs `cause_stockout_driven`, `cause_demand_driven` and `cause_unknown` (incidents by cause) to MLflow.
+The first writes the drops with their cause to `output/sales_anomaly_causes.csv` (`--out` changes it); the exit code is 2 when a file or column is wrong. The batch job with `--inventory` adds the cause to each event and logs `cause_stockout_driven`, `cause_demand_driven` and `cause_unknown` (the incidents published in that run, or that would be in a dry run, by cause; incidents outside `--last-days`, already published or skipped are not counted) to MLflow.
 
 ## Evaluation on planted stockouts
 

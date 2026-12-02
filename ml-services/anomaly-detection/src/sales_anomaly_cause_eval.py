@@ -249,7 +249,11 @@ def report(seed=EVAL_SEED, log_mlflow=False):
         _row(
             "overnight_restock_drops", of(found, "overnight_restock"), "incident_cause"
         ),
-        _row("late_stockout_drops", of(found, "late_stockout"), "incident_cause"),
+        _row(
+            "late_stockout_drops_results_file",
+            of(found, "late_stockout"),
+            "incident_cause",
+        ),
     ]
 
     # Spikes never get a cause. This is a check of that rule, not an accuracy:

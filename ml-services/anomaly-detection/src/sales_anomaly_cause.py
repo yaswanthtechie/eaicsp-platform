@@ -74,13 +74,13 @@ def load_on_hand(inventory):
     without a code or a valid date are left out.
     """
 
-    inventory = inventory.rename(
-        columns={
-            alias: name
-            for alias, name in COLUMN_ALIASES.items()
-            if alias in inventory.columns and name not in inventory.columns
-        }
-    )
+    # Canonical columns win, as in the sales loader: staged rows carry both.
+    for alias, name in COLUMN_ALIASES.items():
+        if alias in inventory.columns:
+            inventory = inventory.drop(columns=[name], errors="ignore").rename(
+                columns={alias: name}
+            )
+
     snap = _prepare(inventory, "inventory", "snapshot_date", "quantity_on_hand")
     snap = snap[snap["has_codes"] & snap["day"].notna()]
     on_hand = {}
