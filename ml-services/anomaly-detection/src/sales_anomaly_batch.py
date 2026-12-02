@@ -32,6 +32,10 @@ Run (from anywhere; the ledger path does not depend on the working directory):
     python -m src.sales_anomaly_batch --input <sales.csv> --dry-run
     python -m src.sales_anomaly_batch --input <sales.csv> --no-kafka --events-log output/sales_events.jsonl --last-days 7
 
+Detector: v1 (default) or v2 (festival-aware, R16-K1), chosen by the environment
+variable SALES_ANOMALY_DETECTOR_VERSION (see src/config.py). Each version logs
+its own MLflow run (sales-anomaly-batch, sales-anomaly-batch-v2).
+
 Kafka comes from KAFKA_BOOTSTRAP_SERVERS (default localhost:9092). The topic
 is the event type, anomaly.sales.detected, as for every other event.
 """
@@ -46,7 +50,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from .sales_anomaly import detect
+from .sales_anomaly_cause import (
+    CAUSE_COLUMNS,
+    CAUSES,
+    add_incident_cause,
+    attach_cause,
+    load_on_hand,
+)
 from .sales_anomaly_drift import check_drift, latest_window
 from .sales_anomaly_events import (
     EVENT_TYPE,
@@ -63,6 +73,7 @@ from .sales_anomaly_tracking import (
     severity_counts,
     tracking_uri,
 )
+from .sales_anomaly_versions import detect, detector_version, tracking_params
 
 log = logging.getLogger("sales_anomaly_batch")
 
@@ -299,16 +310,22 @@ def _log_to_mlflow(args, summary):
         "already_published": summary["already_published"],
         "outside_window": summary["outside_window"],
         "skipped_ids": summary["skipped_ids"],
+        **{f"cause_{name}": count for name, count in summary["causes"].items()},
     }
+    version = detector_version()
     tags = {
         "run_kind": "batch",
+        "detector_version": version,
         "drift_alert": "not checked" if drift is None else str(drift.alert).lower(),
     }
 
     if drift is not None:
         metrics.update(drift.metrics())
 
-    if tracking_uri() is not None:
+    if version != "v1":
+        # The model registry holds the v1 thresholds and code only.
+        tags["setup_model_version"] = f"not registered for {version}"
+    elif tracking_uri() is not None:
         lookup_failed = False
 
         try:
@@ -332,13 +349,16 @@ def _log_to_mlflow(args, summary):
             metrics["setup_precision"] = setup["precision"]
             metrics["setup_recall"] = setup["recall"]
 
+    # v1 keeps its run name; v2 logs as its own run, so the two never mix.
     safe_log_run(
-        "sales-anomaly-batch",
+        "sales-anomaly-batch" if version == "v1" else f"sales-anomaly-batch-{version}",
         params={
+            **tracking_params(version),
             "input": str(args.input),
             "reference": args.reference or "none",
             "last_days": args.last_days,
             "publish_all": args.publish_all,
+            "inventory": str(args.inventory) if args.inventory else "none",
         },
         data_start=summary["data_start"],
         data_end=summary["data_end"],
@@ -349,7 +369,15 @@ def _log_to_mlflow(args, summary):
     )
 
 
-def run(sales, publisher, ledger, last_days=None, dry_run=False, reference=None):
+def run(
+    sales,
+    publisher,
+    ledger,
+    last_days=None,
+    dry_run=False,
+    reference=None,
+    on_hand=None,
+):
     """
     Detect anomalies in sales and publish the new ones.
 
@@ -360,11 +388,23 @@ def run(sales, publisher, ledger, last_days=None, dry_run=False, reference=None)
     days by severity) and drift (a DriftResult, or None when there is no
     reference or the check could not run).
 
+    on_hand is the inventory lookup from load_on_hand(). When given, every DROP
+    gets a cause (stockout_driven, demand_driven or unknown, R16-K2), sent as
+    the optional cause field of the event (the incident's cause, see
+    src/sales_anomaly_cause.py); causes counts the incidents published (or that would be, in a dry run) by
+    cause, and
+    results has every anomaly day with its own cause, the incident's cause and
+    the on-hand values used. Without it nothing changes.
+
     reference is a sales frame of the setup window. The drift check only warns;
     nothing in it can stop events from being published.
     """
 
     scores, _ = detect(sales)
+
+    if on_hand is not None:
+        scores = add_incident_cause(attach_cause(scores, on_hand))
+
     anomalies = scores[scores["is_anomaly"].astype(bool)]
     incidents = anomalies[anomalies["run_start"].astype(bool)]
 
@@ -380,6 +420,22 @@ def run(sales, publisher, ledger, last_days=None, dry_run=False, reference=None)
         "data_end": data_end,
         "severity_counts": severity_counts(anomalies),
         "drift": None,
+        # Counted below over the incidents actually sent, not the whole input.
+        "causes": {c: 0 for c in CAUSES} if on_hand is not None else {},
+        # Every anomaly day, not only the first day of each incident.
+        "results": anomalies[
+            [
+                "product",
+                "warehouse",
+                "date",
+                "quantity",
+                "expected",
+                "score",
+                "severity",
+                "direction",
+                *([*CAUSE_COLUMNS, "incident_cause"] if on_hand is not None else []),
+            ]
+        ].assign(incident_start=anomalies["run_start"].astype(bool)),
     }
 
     if reference is not None:
@@ -434,6 +490,7 @@ def run(sales, publisher, ledger, last_days=None, dry_run=False, reference=None)
             # A replay after a crash re-sends the same event_id, so consumers
             # de-duplicate on event_id as the blueprint says.
             event_id=ledger.pending_event_id(key),
+            cause=getattr(row, "incident_cause", None),
         )
 
         if not dry_run:
@@ -442,6 +499,11 @@ def run(sales, publisher, ledger, last_days=None, dry_run=False, reference=None)
             ledger.add(key, event["event_id"])
 
         summary["new"] += 1
+
+        cause = event["payload"].get("cause")
+
+        if cause in summary["causes"]:
+            summary["causes"][cause] += 1
 
     return summary
 
@@ -475,6 +537,18 @@ def main(argv=None):
         "thresholds were calibrated on). Enables the drift check against the "
         "latest 28 days of --input.",
     )
+    parser.add_argument(
+        "--inventory",
+        default=None,
+        help="inventory_snapshot.csv (client format). Gives every sales DROP a "
+        "cause (stockout_driven, demand_driven, unknown) from the on-hand of "
+        "the same product and warehouse; without it no cause is set.",
+    )
+    parser.add_argument(
+        "--results-out",
+        default=None,
+        help="Write every anomaly day found, with cause and on-hand values used, to this CSV.",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--no-kafka", action="store_true")
     parser.add_argument("--events-log", default=None)
@@ -504,6 +578,14 @@ def main(argv=None):
 
         if not publishers:
             parser.error("Nothing to publish to: drop --no-kafka or set --events-log.")
+
+    on_hand = None
+
+    if args.inventory:
+        try:
+            on_hand = load_on_hand(pd.read_csv(args.inventory, dtype=str))
+        except (OSError, ValueError) as error:
+            parser.error(f"Cannot read --inventory: {error}")
 
     ledger = PublishedLedger(args.ledger)
 
@@ -537,11 +619,16 @@ def main(argv=None):
             last_days=args.last_days,
             dry_run=args.dry_run,
             reference=reference,
+            on_hand=on_hand,
         )
     finally:
         ledger.close()
         for publisher in publishers:
             publisher.close()
+
+    if args.results_out:
+        Path(args.results_out).parent.mkdir(parents=True, exist_ok=True)
+        summary["results"].to_csv(args.results_out, index=False)
 
     if not args.dry_run:
         _log_to_mlflow(args, summary)
@@ -559,6 +646,11 @@ def main(argv=None):
         f"older than --last-days: {summary['outside_window']}  "
         f"not canonical ids: {summary['skipped_ids']}  "
         f"drift: {drift_label}"
+        + (
+            "  causes: " + ", ".join(f"{n} {c}" for n, c in summary["causes"].items())
+            if summary["causes"]
+            else ""
+        )
     )
 
 

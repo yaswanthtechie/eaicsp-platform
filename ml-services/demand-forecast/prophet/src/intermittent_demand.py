@@ -1,4 +1,3 @@
-
 """
 Intermittent demand classification using ADI and CV².
 
@@ -13,13 +12,13 @@ Classification:
 """
 
 from __future__ import annotations
-import warnings
+
 import math
-from typing import Iterable
+import warnings
+from collections.abc import Iterable
 
 import numpy as np
 import pandas as pd
-
 
 ADI_THRESHOLD = 1.32
 CV2_THRESHOLD = 0.49
@@ -158,9 +157,7 @@ def classify_sku_demand(df):
     missing = required_columns - set(df.columns)
 
     if missing:
-        raise ValueError(
-            f"Missing required columns: {sorted(missing)}"
-        )
+        raise ValueError(f"Missing required columns: {sorted(missing)}")
 
     results = []
 
@@ -226,15 +223,9 @@ def croston_forecast(
 
         interval = index - previous_demand_index
 
-        demand_estimate = (
-            alpha * current_demand
-            + (1 - alpha) * demand_estimate
-        )
+        demand_estimate = alpha * current_demand + (1 - alpha) * demand_estimate
 
-        interval_estimate = (
-            alpha * interval
-            + (1 - alpha) * interval_estimate
-        )
+        interval_estimate = alpha * interval + (1 - alpha) * interval_estimate
 
         previous_demand_index = index
 
@@ -268,24 +259,16 @@ def split_sku_history(
     missing = required_columns - set(sku_df.columns)
 
     if missing:
-        raise ValueError(
-            f"Missing required columns: {sorted(missing)}"
-        )
+        raise ValueError(f"Missing required columns: {sorted(missing)}")
 
     data = sku_df.copy()
 
     data["date"] = pd.to_datetime(data["date"])
 
-    data = (
-        data
-        .sort_values("date")
-        .reset_index(drop=True)
-    )
+    data = data.sort_values("date").reset_index(drop=True)
 
     if len(data) <= test_periods:
-        raise ValueError(
-            "Not enough observations for the requested test period."
-        )
+        raise ValueError("Not enough observations for the requested test period.")
 
     train = data.iloc[:-test_periods].copy()
     test = data.iloc[-test_periods:].copy()
@@ -313,51 +296,34 @@ def mase(
         raise ValueError("Actual values cannot be empty.")
 
     if actual_values.size != forecast_values.size:
-        raise ValueError(
-            "Actual and forecast lengths must match."
-        )
+        raise ValueError("Actual and forecast lengths must match.")
 
     if np.any(~np.isfinite(actual_values)):
-        raise ValueError(
-            "Actual values contain non-finite values."
-        )
+        raise ValueError("Actual values contain non-finite values.")
 
     if np.any(~np.isfinite(forecast_values)):
-        raise ValueError(
-            "Forecast values contain non-finite values."
-        )
+        raise ValueError("Forecast values contain non-finite values.")
 
     if np.any(~np.isfinite(train_values)):
-        raise ValueError(
-            "Training values contain non-finite values."
-        )
+        raise ValueError("Training values contain non-finite values.")
 
     if np.any(actual_values < 0):
-        raise ValueError(
-            "Actual demand cannot be negative."
-        )
+        raise ValueError("Actual demand cannot be negative.")
 
     if np.any(forecast_values < 0):
-        raise ValueError(
-            "Forecast values cannot be negative."
-        )
+        raise ValueError("Forecast values cannot be negative.")
 
     if train_values.size < 2:
         raise ValueError(
-            "At least two training observations are required "
-            "to calculate MASE."
+            "At least two training observations are required to calculate MASE."
         )
 
     scale = float(np.mean(np.abs(np.diff(train_values))))
 
     if scale == 0:
-        raise ValueError(
-            "MASE is undefined when the training history is constant."
-        )
+        raise ValueError("MASE is undefined when the training history is constant.")
 
-    model_error = float(
-        np.mean(np.abs(actual_values - forecast_values))
-    )
+    model_error = float(np.mean(np.abs(actual_values - forecast_values)))
 
     return model_error / scale
 
@@ -383,9 +349,7 @@ def evaluate_croston_vs_naive(
         horizon = len(test_values)
 
     if horizon != len(test_values):
-        raise ValueError(
-            "Horizon must match the test demand length."
-        )
+        raise ValueError("Horizon must match the test demand length.")
 
     croston_forecast_values = croston_forecast(
         train_values,
@@ -393,9 +357,7 @@ def evaluate_croston_vs_naive(
         alpha=alpha,
     )
 
-    naive_forecast_values = [
-        float(train_values[-1])
-    ] * horizon
+    naive_forecast_values = [float(train_values[-1])] * horizon
 
     croston_mase = mase(
         test_values,
@@ -441,9 +403,7 @@ def evaluate_intermittent_skus(
     missing = required_columns - set(df.columns)
 
     if missing:
-        raise ValueError(
-            f"Missing required columns: {sorted(missing)}"
-        )
+        raise ValueError(f"Missing required columns: {sorted(missing)}")
 
     evaluation_results = []
 
@@ -497,6 +457,8 @@ def evaluate_intermittent_skus(
         )
 
     return evaluation_results
+
+
 def route_intermittent_skus(
     evaluation_results: list[dict],
 ) -> list[dict]:
@@ -516,13 +478,13 @@ def route_intermittent_skus(
             {
                 **result,
                 "selected_model": selected_model,
-                "selected_test_mase": result.get(
-                    f"{selected_model}_test_mase"
-                ),
+                "selected_test_mase": result.get(f"{selected_model}_test_mase"),
             }
         )
 
     return routed_results
+
+
 def run_intermittent_demand_pipeline(
     df: pd.DataFrame,
     test_periods: int = 3,
@@ -538,6 +500,7 @@ def run_intermittent_demand_pipeline(
     )
 
     return route_intermittent_skus(evaluation_results)
+
 
 if __name__ == "__main__":
     from pathlib import Path
@@ -570,19 +533,14 @@ if __name__ == "__main__":
         "selected_test_mase",
     ]
 
-    print(
-        pd.DataFrame(results)[columns].to_string(
-            index=False
-        )
-    )
+    print(pd.DataFrame(results)[columns].to_string(index=False))
 
     print()
     print("=== ROUTING ===")
 
     for result in results:
         print(
-            f'{result["sku_id"]} -> '
-            f'{result["classification"]} -> '
-            f'{result["selected_model"]}'
+            f"{result['sku_id']} -> "
+            f"{result['classification']} -> "
+            f"{result['selected_model']}"
         )
-

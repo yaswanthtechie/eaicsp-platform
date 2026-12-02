@@ -6,6 +6,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { axe } from "vitest-axe";
 
 import {
   fetchSupplierScorecard,
@@ -155,12 +156,11 @@ describe("C8 Supplier Risk Scorecard", () => {
 
     await screen.findByText("TEST EU ENTITY 01");
 
-    const supplierName = screen.getByText("TEST EU ENTITY 01");
-    const supplierRow = supplierName.closest("tr");
-
-    expect(supplierRow).not.toBeNull();
-
-    fireEvent.click(supplierRow!);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Show risk reasons for TEST EU ENTITY 01",
+      }),
+    );
 
     expect(
       await screen.findByText(
@@ -254,10 +254,8 @@ describe("C8 Supplier Risk Scorecard", () => {
 
   function supplierOrder(): string[] {
     return Array.from(
-      document.querySelectorAll('tr[aria-label^="Show risk reasons for "]'),
-    ).map((tr) =>
-      (tr.getAttribute("aria-label") ?? "").replace("Show risk reasons for ", ""),
-    );
+      document.querySelectorAll('tbody button[aria-expanded]'),
+    ).map((button) => button.textContent?.trim() ?? "");
   }
 
   describe("C8 Supplier Risk Scorecard sorting and partial failure", () => {
@@ -321,5 +319,19 @@ describe("C8 Supplier Risk Scorecard", () => {
       );
       expect(screen.getByText("96.0%")).toBeInTheDocument();
     });
+  });
+
+  it("has no accessibility violations", async () => {
+    const { container } = render(
+      <MemoryRouter>
+        <SupplierScorecard />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText("ALPHA SANCTIONS CORP");
+
+    const results = await axe(container);
+
+    expect(results.violations).toEqual([]);
   });
 });

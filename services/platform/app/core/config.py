@@ -30,6 +30,24 @@ LOGIN_LOCKOUT_THRESHOLD = _get_int_env("LOGIN_LOCKOUT_THRESHOLD", 5)
 LOGIN_LOCKOUT_WINDOW_MINUTES = _get_int_env("LOGIN_LOCKOUT_WINDOW_MINUTES", 15)
 LOGIN_LOCKOUT_DURATION_MINUTES = _get_int_env("LOGIN_LOCKOUT_DURATION_MINUTES", 15)
 LOGIN_RATE_LIMIT_PER_MINUTE = _get_int_env("LOGIN_RATE_LIMIT_PER_MINUTE", 20)
+def parse_grace_period_seconds(raw_val: str | None = None) -> int:
+    """Parse and validate REFRESH_TOKEN_GRACE_PERIOD_SECONDS.
+
+    Enforces non-negative integer values. Falls back to default 10 seconds
+    if missing, empty, invalid, or negative.
+    """
+    if raw_val is None:
+        raw_val = os.getenv("REFRESH_TOKEN_GRACE_PERIOD_SECONDS", "10")
+    try:
+        val = int(str(raw_val).strip())
+        if val < 0:
+            return 10
+        return val
+    except (ValueError, TypeError, AttributeError):
+        return 10
+
+
+REFRESH_TOKEN_GRACE_PERIOD_SECONDS = parse_grace_period_seconds()
 
 # Set to true only when the service runs behind a reverse proxy / load balancer
 # that sets X-Forwarded-For itself.

@@ -15,6 +15,7 @@ import { memo, useMemo, useState } from "react";
 import { colors, space } from "../tokens";
 import type { ForecastPoint } from "../types/forecast";
 import Skeleton from "./Skeleton";
+import { visuallyHidden } from "./visuallyHidden";
 interface ForecastChartProps {
   startDate?: string;
   endDate?: string;
@@ -259,6 +260,30 @@ function ForecastChart({
           </ComposedChart>
         </ResponsiveContainer>
       </div>
+
+      <table style={visuallyHidden}>
+        <caption>Sales forecast data</caption>
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">Predicted</th>
+            <th scope="col">Actual</th>
+            <th scope="col">Lower Bound</th>
+            <th scope="col">Upper Bound</th>
+          </tr>
+        </thead>
+        <tbody>
+          {filteredData.map((item) => (
+            <tr key={item.date}>
+              <td>{item.date}</td>
+              <td>{item.predicted}</td>
+              <td>{item.actual}</td>
+              <td>{item.lower_bound}</td>
+              <td>{item.upper_bound}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

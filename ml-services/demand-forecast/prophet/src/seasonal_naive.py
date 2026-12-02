@@ -25,14 +25,10 @@ def seasonal_naive_forecast(
     # ----------------------------------------
 
     if train_df.empty:
-        raise ValueError(
-            "Training data cannot be empty."
-        )
+        raise ValueError("Training data cannot be empty.")
 
     if horizon_months <= 0:
-        raise ValueError(
-            "horizon_months must be greater than 0."
-        )
+        raise ValueError("horizon_months must be greater than 0.")
 
     required_columns = [
         "ds",
@@ -40,12 +36,8 @@ def seasonal_naive_forecast(
     ]
 
     for column in required_columns:
-
         if column not in train_df.columns:
-
-            raise ValueError(
-                f"Missing required column: {column}"
-            )
+            raise ValueError(f"Missing required column: {column}")
 
     # ----------------------------------------
     # Prepare data
@@ -53,33 +45,23 @@ def seasonal_naive_forecast(
 
     df = train_df.copy()
 
-    df["ds"] = pd.to_datetime(
-        df["ds"]
-    )
+    df["ds"] = pd.to_datetime(df["ds"])
 
-    df = df.sort_values(
-        "ds"
-    ).reset_index(drop=True)
+    df = df.sort_values("ds").reset_index(drop=True)
 
     # ----------------------------------------
     # Validate demand
     # ----------------------------------------
 
     if df["y"].isna().any():
-
-        raise ValueError(
-            "Missing demand values found."
-        )
+        raise ValueError("Missing demand values found.")
 
     # ----------------------------------------
     # Validate seasonal history
     # ----------------------------------------
 
     if len(df) < season_length:
-
-        raise ValueError(
-            "Not enough history for seasonal naive forecast."
-        )
+        raise ValueError("Not enough history for seasonal naive forecast.")
 
     # ----------------------------------------
     # Generate forecast
@@ -90,42 +72,25 @@ def seasonal_naive_forecast(
     history = df.copy()
 
     for _ in range(horizon_months):
-
         # Next month
-        next_date = (
-            history["ds"].max()
-            + pd.DateOffset(months=1)
-        )
+        next_date = history["ds"].max() + pd.DateOffset(months=1)
 
         # Same month previous year
-        seasonal_date = (
-            next_date
-            - pd.DateOffset(
-                months=season_length
-            )
-        )
+        seasonal_date = next_date - pd.DateOffset(months=season_length)
 
         # Find previous year's same month
-        matching_rows = history[
-            history["ds"] == seasonal_date
-        ]
+        matching_rows = history[history["ds"] == seasonal_date]
 
         if matching_rows.empty:
-
             raise ValueError(
-                "No seasonal history found for "
-                f"{seasonal_date.strftime('%Y-%m-%d')}"
+                f"No seasonal history found for {seasonal_date.strftime('%Y-%m-%d')}"
             )
 
-        prediction = float(
-            matching_rows.iloc[0]["y"]
-        )
+        prediction = float(matching_rows.iloc[0]["y"])
 
         forecasts.append(
             {
-                "date": next_date.strftime(
-                    "%Y-%m-%d"
-                ),
+                "date": next_date.strftime("%Y-%m-%d"),
                 "prediction": prediction,
             }
         )

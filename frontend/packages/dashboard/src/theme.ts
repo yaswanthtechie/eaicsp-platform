@@ -22,6 +22,7 @@ const themeVariables: Record<string, string> = {
   "--border": colors.border,
   "--input": colors.border,
   "--ring": colors.primary,
+  "--dashboard-focus-ring": colors.focus,
 };
 
 export function applyTokenTheme(

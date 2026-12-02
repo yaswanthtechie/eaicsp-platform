@@ -18,9 +18,7 @@ def test_seasonal_naive_forecast():
         freq="MS",
     )
 
-    demand = list(
-        range(100, 112)
-    )
+    demand = list(range(100, 112))
 
     df = pd.DataFrame(
         {
@@ -52,10 +50,7 @@ def test_seasonal_naive_forecast():
 
     assert result[0]["date"] == "2016-01-01"
 
-    assert (
-        result[0]["prediction"]
-        == 100
-    )
+    assert result[0]["prediction"] == 100
 
     # ----------------------------------------
     # 2016-02
@@ -64,10 +59,7 @@ def test_seasonal_naive_forecast():
 
     assert result[1]["date"] == "2016-02-01"
 
-    assert (
-        result[1]["prediction"]
-        == 101
-    )
+    assert result[1]["prediction"] == 101
 
     # ----------------------------------------
     # 2016-03
@@ -76,10 +68,7 @@ def test_seasonal_naive_forecast():
 
     assert result[2]["date"] == "2016-03-01"
 
-    assert (
-        result[2]["prediction"]
-        == 102
-    )
+    assert result[2]["prediction"] == 102
 
 
 def test_empty_data_fails():
@@ -95,7 +84,6 @@ def test_empty_data_fails():
         ValueError,
         match="cannot be empty",
     ):
-
         seasonal_naive_forecast(
             df,
             horizon_months=3,
@@ -128,7 +116,6 @@ def test_insufficient_history_fails():
         ValueError,
         match="Not enough history",
     ):
-
         seasonal_naive_forecast(
             df,
             horizon_months=3,
@@ -146,9 +133,7 @@ def test_invalid_horizon_fails():
     df = pd.DataFrame(
         {
             "ds": dates,
-            "y": list(
-                range(100, 112)
-            ),
+            "y": list(range(100, 112)),
         }
     )
 
@@ -156,7 +141,6 @@ def test_invalid_horizon_fails():
         ValueError,
         match="greater than 0",
     ):
-
         seasonal_naive_forecast(
             df,
             horizon_months=0,
@@ -174,9 +158,7 @@ def test_missing_demand_fails():
     df = pd.DataFrame(
         {
             "ds": dates,
-            "y": list(
-                range(100, 112)
-            ),
+            "y": list(range(100, 112)),
         }
     )
 
@@ -186,7 +168,6 @@ def test_missing_demand_fails():
         ValueError,
         match="Missing demand values",
     ):
-
         seasonal_naive_forecast(
             df,
             horizon_months=3,

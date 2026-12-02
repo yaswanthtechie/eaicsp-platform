@@ -1,19 +1,16 @@
 import pandas as pd
 
-from src.sku_forecast import forecast_sku_demand
 from src.hierarchy import (
     bottom_up_reconcile,
     verify_reconciliation,
 )
-
+from src.sku_forecast import forecast_sku_demand
 
 # ============================================================
 # LOAD HIERARCHY DATA
 # ============================================================
 
-hierarchy = pd.read_csv(
-    "data/hierarchy_sales.csv"
-)
+hierarchy = pd.read_csv("data/hierarchy_sales.csv")
 
 
 # ============================================================
@@ -57,115 +54,67 @@ sku_forecasts = forecast_sku_demand(
 # DISPLAY SKU FORECASTS
 # ============================================================
 
-print(
-    "\n========================================"
-)
+print("\n========================================")
 
-print(
-    "SKU MODEL FORECASTS"
-)
+print("SKU MODEL FORECASTS")
 
-print(
-    "========================================"
-)
+print("========================================")
 
-print(
-    sku_result.to_string(
-        index=False
-    )
-)
+print(sku_result.to_string(index=False))
 
 
 # ============================================================
 # DISPLAY CATEGORY FORECASTS
 # ============================================================
 
-print(
-    "\n========================================"
-)
+print("\n========================================")
 
-print(
-    "CATEGORY FORECASTS"
-)
+print("CATEGORY FORECASTS")
 
-print(
-    "========================================"
-)
+print("========================================")
 
-print(
-    category_result.to_string(
-        index=False
-    )
-)
+print(category_result.to_string(index=False))
 
 
 # ============================================================
 # DISPLAY REGION FORECASTS
 # ============================================================
 
-print(
-    "\n========================================"
-)
+print("\n========================================")
 
-print(
-    "REGION FORECASTS"
-)
+print("REGION FORECASTS")
 
-print(
-    "========================================"
-)
+print("========================================")
 
-print(
-    region_result.to_string(
-        index=False
-    )
-)
+print(region_result.to_string(index=False))
 
 
 # ============================================================
 # VERIFY 3-LEVEL RECONCILIATION
 # ============================================================
 
-print(
-    "\n========================================"
-)
+print("\n========================================")
 
-print(
-    "3-LEVEL HIERARCHY RECONCILIATION"
-)
+print("3-LEVEL HIERARCHY RECONCILIATION")
 
-print(
-    "========================================"
-)
+print("========================================")
 
 
 try:
-
     verify_reconciliation(
         sku_result,
         category_result,
         region_result,
     )
 
-    print(
-        "SKU → Category → Region : PASSED"
-    )
+    print("SKU → Category → Region : PASSED")
 
-    print(
-        "\nHierarchy reconciliation "
-        "verified successfully."
-    )
+    print("\nHierarchy reconciliation verified successfully.")
 
 except AssertionError as exc:
+    print("SKU → Category → Region : FAILED")
 
-    print(
-        "SKU → Category → Region : FAILED"
-    )
-
-    print(
-        "\nHierarchy reconciliation "
-        "verification failed."
-    )
+    print("\nHierarchy reconciliation verification failed.")
 
     print(
         "Reason:",

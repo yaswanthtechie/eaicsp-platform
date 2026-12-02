@@ -14,13 +14,14 @@ from app.core.dependencies import (
     require_role,
 )
 from app.core.password_validator import validate_password
+from app.core.revocation_store import revoke_family_cache
 from app.core.security import hash_password
 from app.core.service_auth import (
     generate_service_api_key,
     hash_service_api_key,
 )
 from app.core.token_cache import token_cache
-from app.database import get_db
+from app.database import get_db, get_db_now
 from app.models.auth_audit_logs import AuthAuditLog
 from app.models.failed_login_attempts import FailedLoginAttempt
 from app.models.password_reset_tokens import PasswordResetToken
@@ -206,11 +207,24 @@ def deactivate_user(
     # Deactivate account
     user.is_active = False
     # Revoke all active refresh tokens/sessions
+    now = get_db_now(db)
+    active_family_ids = [
+        row[0]
+        for row in db.query(RefreshToken.family_id)
+        .filter(
+            RefreshToken.user_id == user.id,
+            RefreshToken.is_revoked.is_(False),
+            RefreshToken.family_id.isnot(None),
+        )
+        .distinct()
+        .all()
+        if row[0] is not None
+    ]
     db.query(RefreshToken).filter(
         RefreshToken.user_id == user.id,
         RefreshToken.is_revoked.is_(False),
     ).update(
-        {RefreshToken.is_revoked: True},
+        {RefreshToken.is_revoked: True, RefreshToken.revoked_at: now},
         synchronize_session=False,
     )
 
@@ -218,6 +232,10 @@ def deactivate_user(
     token_cache.invalidate_user(user.id)
     db.commit()
     db.refresh(user)
+
+    for fid in active_family_ids:
+        if fid:
+            revoke_family_cache(fid)
 
     return {
         "user_id": user.id,
@@ -375,7 +393,7 @@ def force_reset_password(
 
     validate_password(request.new_password)
 
-    now = datetime.now(UTC)
+    now = get_db_now(db)
     client_ip = get_client_ip(http_request)
     user_agent = http_request.headers.get("user-agent")
 
@@ -387,21 +405,34 @@ def force_reset_password(
         was_locked = user.locked_until is not None
         user.locked_until = None
 
-        # Clear failed login attempts for this user account only
         db.query(FailedLoginAttempt).filter(
             FailedLoginAttempt.email == user.email.lower(),
         ).delete(synchronize_session=False)
 
-        # Revoke all active sessions after force password reset
+        active_family_ids = [
+            row[0]
+            for row in db.query(RefreshToken.family_id)
+            .filter(
+                RefreshToken.user_id == user.id,
+                RefreshToken.is_revoked.is_(False),
+                RefreshToken.family_id.isnot(None),
+            )
+            .distinct()
+            .all()
+            if row[0] is not None
+        ]
+
         db.query(RefreshToken).filter(
             RefreshToken.user_id == user.id,
             RefreshToken.is_revoked.is_(False),
         ).update(
-            {RefreshToken.is_revoked: True},
+            {
+                RefreshToken.is_revoked: True,
+                RefreshToken.revoked_at: now,
+            },
             synchronize_session=False,
         )
 
-        # Invalidate any pending unused password reset tokens
         db.query(PasswordResetToken).filter(
             PasswordResetToken.user_id == user.id,
             PasswordResetToken.used.is_(False),
@@ -441,12 +472,15 @@ def force_reset_password(
             )
 
         db.commit()
+        db.refresh(user)
     except Exception:
         db.rollback()
         raise
 
-    # Remove cached authentication responses after commit
     token_cache.invalidate_user(user.id)
+
+    for fid in active_family_ids:
+        revoke_family_cache(fid)
 
     return {"message": "Password reset successfully"}
 
@@ -534,7 +568,19 @@ def revoke_user_session(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Session already revoked"
         )
 
+    now = get_db_now(db)
     session.is_revoked = True
+    session.revoked_at = now
+    family_id_to_revoke = session.family_id
+    if family_id_to_revoke:
+        db.query(RefreshToken).filter(
+            RefreshToken.family_id == family_id_to_revoke,
+            RefreshToken.is_revoked.is_(False),
+        ).update(
+            {RefreshToken.is_revoked: True, RefreshToken.revoked_at: now},
+            synchronize_session=False,
+        )
+
     create_audit_log(
         db=db,
         event_type=TOKEN_REVOKED,
@@ -549,6 +595,9 @@ def revoke_user_session(
     )
 
     db.commit()
+
+    if family_id_to_revoke:
+        revoke_family_cache(family_id_to_revoke)
 
     return {"message": "Session revoked successfully"}
 
@@ -649,7 +698,11 @@ def security_dashboard(
             "session_id": session.id,
             "user_id": session.user_id,
             "email": email,
-            "created_at": session.created_at.isoformat(),
+            "created_at": (
+                session.created_at.isoformat()
+                if session.created_at is not None
+                else None
+            ),
             "expires_at": session.expires_at.isoformat(),
         }
         for session, email in active_sessions

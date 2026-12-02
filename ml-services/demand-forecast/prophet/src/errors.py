@@ -1,4 +1,4 @@
-﻿"""Error responses in the A2 contract shape: {"error_code": ..., "message": ...}."""
+"""Error responses in the A2 contract shape: {"error_code": ..., "message": ...}."""
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError

@@ -1,6 +1,6 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
+import { axe } from "vitest-axe";
 import AnalyticsKpiPanel from "../components/AnalyticsKpiPanel";
 import type { AnalyticsKpi } from "../api/kpis";
 
@@ -281,5 +281,15 @@ describe("AnalyticsKpiPanel", () => {
 
     expect(screen.queryByText("0%")).not.toBeInTheDocument();
     expect(screen.getAllByText("No data")).toHaveLength(2);
+  });
+
+  it("has no accessibility violations", async () => {
+    const { container } = render(<AnalyticsKpiPanel />);
+
+    await screen.findByText("Order Fill Rate");
+
+    const results = await axe(container);
+
+    expect(results.violations).toEqual([]);
   });
 });

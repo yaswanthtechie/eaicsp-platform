@@ -1,0 +1,9 @@
+part,planted,detected,labelled_correctly,labelled_stockout_driven,labelled_demand_driven,labelled_unknown,correct_share_of_detected
+stockout_drops,60,60,60,60,0,0,1.0
+demand_drops,60,60,57,0,57,3,0.95
+no_snapshot_drops,30,30,30,0,0,30,1.0
+near_empty_drops,30,30,0,0,30,0,0.0
+near_empty_drops_floor_5,30,30,30,30,0,0,1.0
+overnight_restock_drops,30,30,29,29,0,1,0.9667
+late_stockout_drops_results_file,30,30,30,30,0,0,1.0
+spikes_no_cause_check,30,26,26,0,0,0,

@@ -1,32 +1,20 @@
-import sys
 import os
+import sys
 
-sys.path.append(
-    os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..")
-    )
-)
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from src.predict import predict
-
 
 
 def test_prediction():
 
     result = predict(30)
 
-    assert isinstance(
-        result,
-        dict
-    )
+    assert isinstance(result, dict)
 
     assert "forecast" in result
 
-    assert len(
-        result["forecast"]
-    ) == 30
-
-
+    assert len(result["forecast"]) == 30
 
 
 def test_output():
@@ -35,10 +23,7 @@ def test_output():
 
     forecast = result["forecast"]
 
-    assert len(
-        forecast
-    ) == 5
-
+    assert len(forecast) == 5
 
     assert "date" in forecast[0]
 

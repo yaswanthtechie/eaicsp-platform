@@ -2519,6 +2519,108 @@ The run is logged like the sales anomaly runs (experiment `anomaly-detection-r15
 - The thresholds are design values, not calibrated on real loss data.
 - A late-arriving receipt or a return makes the gap look like a loss until the next snapshot.
 
+# Round 16 - Festival-aware sales anomaly detection, v2 (#399)
+
+v1 compares a day with the same weekday of the previous 8 weeks, so every normal festival spike (Diwali, Pongal, year-end) is flagged. v2 keeps that baseline and adds a yearly factor and a festival lift:
+
+    expected(day) = weekday baseline x yearly factor x festival lift
+
+**Method and why (not Prophet or STL).** A plain numpy/pandas model: the weekday baseline of v1 (festival days left out of it), a yearly factor from last year's movement, and a festival lift learned from earlier occurrences of the same festival. Prophet and STL both need a heavy dependency and a fit over the whole series, which makes "each day scored with data up to that day" easy to get wrong; this model adds no dependency except PyYAML, and every number in a flag's reason can be traced. Spikes and drops are classified exactly as in v1 (`classify()`), so thresholds and severities mean the same.
+
+- **Weekly seasonality**: median of the same weekday over the previous 8 weeks, as in v1.
+- **Yearly seasonality**: last year's level around the same date divided by last year's level one lookback earlier (9-week averages, clipped to 0.7 to 1.4). It needs a year of history and a series of at least `YEARLY_MIN_LEVEL` units a day; otherwise the factor is 1.
+- **Festival lift**: sales on a festival day divided by the normal baseline, from earlier occurrences of the same festival at the same offset (median over occurrences, running median over 3 offsets so one earlier anomaly is not learned). A festival with no earlier occurrence uses the pooled lift of all finished windows; with none at all the lift is 1, which is v1 behaviour (so the first year of data still flags its festivals). Inside a window the scale also carries `LIFT_UNCERTAINTY`, because the lift is an estimate.
+- **No future data**: the baseline uses days before the day, the yearly factor uses data a year old, a lift uses only festival windows that already ended. A test checks that scoring a series cut at day t gives the same rows as scoring the full series.
+- **Limit**: a one-day festival peak is not learned as a festival (it looks like a one-day anomaly), so windows should cover the days around the date.
+
+## Festival calendar
+
+`config/festival_calendar.yaml`: one entry per festival and year (2024 to 2027), with `name`, `region`, `date`, `before` and `after` (days in the window). It has the Indian national festivals: Republic Day, Holi, Eid al-Fitr, Independence Day, Raksha Bandhan, Ganesh Chaturthi, Dussehra, Diwali and Christmas. Lunar dates are the usual national dates; check them against the business calendar each year.
+
+To add regional festivals (Pongal, Onam, ...), copy `config/festival_calendar_regional_example.yaml`, edit it, and set `SALES_ANOMALY_EXTRA_CALENDARS=path1,path2`. The same festival and date listed twice keeps the wider window. A missing or malformed file is an error, never silently ignored.
+
+## Choosing v1 or v2
+
+`SALES_ANOMALY_DETECTOR_VERSION=v2` selects v2 (`DETECTOR_VERSION` in `src/config.py`; default `v1`). `python -m src.sales_anomaly_batch ...` then scores with v2. v1 stays available and unchanged. Output has the v1 columns plus `festival`, `festival_lift` and `lift_source` (`festival`, `pooled`, `none`); the Kafka event is unchanged (no contract change).
+
+## MLflow
+
+Each version logs its own run: the batch job logs `sales-anomaly-batch` (v1) or `sales-anomaly-batch-v2`, the evaluation logs `sales-anomaly-festival-eval-v1` and `-v2`. Every run has the tag and parameter `detector_version`; v2 runs also log the calendar summary and every v2 setting. The model registry holds the v1 setup only, so v2 batch runs are tagged `setup_model_version=not registered for v2`.
+
+## v1 vs v2 on the synthetic festival set
+
+    python -m src.sales_anomaly_festival_eval
+
+Synthetic only (`src/sales_anomaly_festival_eval.py`, seed 9901): 40 series over 2024 to 2026 (2024 is history, 2025 and 2026 are scored) with weekday pattern, yearly swing, over-dispersed noise, slow sellers, and a lift in every festival window (peak on the festival date, fading to the window edges, different per festival and series). 320 real anomalies are injected (8 per series: spikes x3.5 to x6, drops to x0 to x0.15 of that day's expected sales), 3 per series inside festival windows and 5 outside. The magnitudes and seeds are fixed design values, set before the results were looked at. Both versions are scored on the same days. Output: `results/sales_anomaly_festival_eval.csv` (same columns as the other eval files, plus `version`).
+
+| | precision | recall | recall inside windows | false alarms inside windows | false alarms outside windows |
+|---|---|---|---|---|---|
+| v1 | 0.657 | 0.744 | 0.742 | 80 (23.5 per 1000 days) | 44 (1.7 per 1000) |
+| v2 | 0.751 | 0.744 | 0.742 | 26 (7.6 per 1000 days) | 53 (2.1 per 1000) |
+
+v2 cuts false alarms inside festival windows by 68% and loses 0 recall points (the limit is 5). Over seeds 1, 2, 3 and 9901 the recall loss is at most 1.8 points and festival false alarms fall from 73 to 94 down to 20 to 30. Known cost: false alarms outside windows rise from 1.7 to 2.1 per 1000 days, because v1's baseline was inflated by earlier festival days, which hid some ordinary spikes. Both are close to the 2 per 1000 budget of v1.
+
+Tests: `tests/test_sales_anomaly_v2.py` (festival spike not flagged, injected anomaly on a festival day still flagged, short series skipped, no future data, calendar, switch, MLflow run names) and `tests/test_sales_anomaly_festival_eval.py`.
+
+# Round 16 - Stockout-driven vs demand-driven sales drops (#400)
+
+A sales drop means one of two things: customers stopped buying, or there was nothing on the shelf. For each sales DROP anomaly the cause is set from the on-hand of the same product and warehouse, so planners fix the right problem. Spikes get no cause.
+
+## The rule
+
+The on-hand values come from the inventory snapshots, read with the same cleaning as the stock shrinkage check in `src/stock_shrinkage.py`. Both column formats load: the client format (`product_code`, `warehouse_code`) and the seed format (`sku_id`, `warehouse_id`). The window is the drop day and the `STOCKOUT_WINDOW_DAYS` days before it (default 1: the day before is the stock the day started with, the drop day is the stock it ended with, as a snapshot is end-of-day).
+
+| cause | when |
+|---|---|
+| `stockout_driven` | the on-hand was at or below `STOCKOUT_ON_HAND_FLOOR` (default 0) on any snapshot day of the window |
+| `demand_driven` | every day of the window has a snapshot, and all of them are above the floor: stock was available |
+| `unknown` | some day of the window has no usable snapshot and none of the others was at the floor: nothing proves stock was there |
+
+- A shelf empty at the start of the day counts as a stockout even if it was refilled by the end of it (the sales fell because the day started empty).
+- Two identical rows for one day (a re-sent file) count once. Rows that disagree, or an invalid quantity, are not guessed: that day counts as missing.
+- Product and warehouse codes in the inventory file must be the same codes as in the sales file.
+- The floor and the window are in `src/config.py`, not in the code. The floor is in units, default 0 (the issue's "zero"). A shelf with 1 to 5 units left is **not** a stockout at floor 0 (see the evaluation); set `STOCKOUT_ON_HAND_FLOOR` to a small number if that matters for a client. A floor as a share of normal stock is a possible follow-up; it needs real data to set.
+- Without `--inventory` no cause is set at all (the job behaves as before).
+
+## Incidents
+
+A run of drop days is one incident (as for the events). The incident gets one `incident_cause` over its days found so far: `stockout_driven` if any day was, `demand_driven` only if every day was, otherwise `unknown`. This is the cause sent on the event.
+
+**Limit:** the daily batch publishes an incident the first time it sees it, usually on day D. A stockout that starts on D+1 cannot change an event that is already out, so it only shows in the results file (the `late_stockout_drops_results_file` row of the evaluation scores that file, not what a day-D run publishes). A backfill over D to D+3 sees the later stockout and publishes `stockout_driven` for the same incident, so the cause on an event depends on the run window; the contract description says so. If planners need it on the event, that is a follow-up for an update event.
+
+## What is stored with each anomaly result
+
+Every anomaly day has `cause` (that day's own cause, empty for spikes), `on_hand_min` (the lowest on-hand in the window) and `on_hand_used` (the values used, for example `2026-03-09=30;2026-03-10=0`). Drop days also have `incident_cause`; the results file has one row per anomaly day with `incident_start` marking the first day of each incident. They are in the scores frame (`src/sales_anomaly_cause.py`), in the file given with `--results-out` and in the command output below.
+
+The `anomaly.sales.detected` event gets an optional `cause` field (`stockout_driven`, `demand_driven`, `unknown`); it is left out for spikes and when no inventory file is given. Only a field was added, so the event stays v1; `contracts/events/anomaly.sales.detected.v1.json` and its example are updated. The v1 schema does not allow extra fields, so a consumer that validates strictly must load the current schema; the api-gateway ignores unknown fields.
+
+## Run it
+
+    python -m src.sales_anomaly_cause --sales <sales.csv> --inventory <inventory_snapshot.csv>
+    python -m src.sales_anomaly_batch --input <sales.csv> --inventory <inventory_snapshot.csv> --results-out output/sales_incidents.csv --last-days 7
+
+The first writes the drops with their cause to `output/sales_anomaly_causes.csv` (`--out` changes it); the exit code is 2 when a file or column is wrong. The batch job with `--inventory` adds the cause to each event and logs `cause_stockout_driven`, `cause_demand_driven` and `cause_unknown` (the incidents published in that run, or that would be in a dry run, by cause; incidents outside `--last-days`, already published or skipped are not counted) to MLflow.
+
+## Evaluation on planted stockouts
+
+    python -m src.sales_anomaly_cause_eval
+
+Synthetic only (seed 4242): 30 series over 420 days with a daily inventory snapshot, and 9 planted events per series, at least 21 days apart: 2 stockouts (on-hand 0 for 3 days), 2 demand drops (healthy stock), 1 drop with the snapshot rows missing, 1 spike, and three patterns the rule was not built around (below). 2% of all snapshot rows are also missing at random. Each event is checked on its first day; "correct" means what a planner would want. The run is logged to MLflow (`sales-anomaly-cause-eval`: seed, floor and window as parameters, the counts as metrics, the CSV as an artifact). Output: `results/sales_anomaly_cause_eval.csv`.
+
+| planted event | planted | found by the sales detector | labelled correctly |
+|---|---|---|---|
+| stockout drops (on-hand 0) | 60 | 60 | **60** (all stockout_driven) |
+| demand drops (healthy stock) | 60 | 60 | 57 (3 unknown: random missing snapshots) |
+| drops with no snapshot | 30 | 30 | 30 (all unknown) |
+| near empty (1 to 5 units) | 30 | 30 | **0** at floor 0 (all demand_driven); 30 at floor 5 |
+| empty at the start of the day, full at the end | 30 | 30 | 29 (1 unknown) |
+| demand drop, then stock 0 from the next day | 30 | 30 | 30 (the incident is stockout_driven) |
+| spikes (check only) | 30 | 26 | 26 have no cause (a non-drop always has none; this checks the rule, it is not an accuracy) |
+
+What this says: the rule is right on the patterns it was built for, and it does exactly what its floor says on a near-empty shelf: with the default floor 0 a nearly empty shelf is labelled demand_driven, so the floor is the setting to change (floor 5 labels all 30 correctly, and no demand drop has so little stock). On seeds 1, 2 and 3 every stockout drop the sales detector found was labelled correctly (60 of 60, 60 of 60 and 59 of 59). A planted drop the sales detector does not flag is not labelled (a sales detector miss, not a cause error).
+
+Tests: `tests/test_sales_anomaly_cause.py` (zero stock gives stockout_driven, stock available gives demand_driven, missing snapshot gives unknown, spikes get no cause, the event and the contract, incidents, the batch job, the seed files) and `tests/test_sales_anomaly_cause_eval.py`.
+
 # Future Improvements
 
 Potential future enhancements include:
@@ -2641,7 +2743,7 @@ The validated continuous-lifecycle results are:
 ## Test suite
 
 ```text
-946 passed
+985 passed
 3 warnings
 0 failures
 ```

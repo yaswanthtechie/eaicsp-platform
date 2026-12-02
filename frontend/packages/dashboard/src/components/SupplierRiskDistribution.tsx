@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle} from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { colors, radius, space } from "../tokens";
 import Skeleton from "./Skeleton";
+import { visuallyHidden } from "./visuallyHidden";
 
 interface SupplierRiskDistributionProps {
   supplierRisk: { risk_score: number }[];
@@ -147,6 +148,24 @@ function SupplierRiskDistribution({
           </BarChart>
         </ResponsiveContainer>
       </div>
+
+      <table style={visuallyHidden}>
+        <caption>Supplier risk distribution data</caption>
+        <thead>
+          <tr>
+            <th scope="col">Risk Level</th>
+            <th scope="col">Number of Suppliers</th>
+          </tr>
+        </thead>
+        <tbody>
+          {distribution.map((item) => (
+            <tr key={item.risk}>
+              <td>{item.risk}</td>
+              <td>{item.count}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </CardContent>
   </Card>
   );
