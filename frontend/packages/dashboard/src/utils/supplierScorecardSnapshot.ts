@@ -54,4 +54,3 @@ export function clearSupplierScorecardSnapshot(): void {
     // Ignore storage cleanup errors.
   }
 }
-

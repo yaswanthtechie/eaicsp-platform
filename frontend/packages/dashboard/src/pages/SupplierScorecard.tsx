@@ -111,23 +111,25 @@ function getScoreDisplay(score: number | null | undefined): string {
   return score == null ? "Unavailable" : score.toFixed(1);
 }
 
+// fetchSupplierScorecard wraps the real error, so look through the cause chain.
 function shouldUseSnapshot(error: unknown): boolean {
-  if (error instanceof TypeError) {
-    return true;
+  let current: unknown = error;
+
+  while (typeof current === "object" && current !== null) {
+    // A network failure (TypeError) or a timeout (AbortError).
+    if (current instanceof TypeError || (current as Error).name === "AbortError") {
+      return true;
+    }
+
+    const status = (current as { status?: unknown }).status;
+    if (typeof status === "number") {
+      return status >= 500 && status <= 599;
+    }
+
+    current = (current as { cause?: unknown }).cause;
   }
 
-  if (typeof error !== "object" || error === null) {
-    return false;
-  }
-
-  const err = error as {
-    status?: number;
-    response?: { status?: number };
-  };
-
-  const status = err.status ?? err.response?.status;
-
-  return typeof status === "number" && status >= 500 && status <= 599;
+  return false;
 }
 
 const tableCellStyle: CSSProperties = {

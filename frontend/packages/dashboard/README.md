@@ -548,13 +548,7 @@ If the Platform logout request fails, the local logout remains complete.
 
 If a token refresh finishes after logout, its result is ignored to prevent restoring the logged-out session.
 
-Logout:
-
-1. Calls the Platform logout endpoint.
-2. Clears the local authentication session.
-3. Returns the user to the login screen.
-
-If the refresh fails or the session has expired, the user is returned to the login screen with a session-expired message.If the authentication service is unavailable,the dashboard keeps the user signed in and retries the refresh later.
+If the refresh fails or the session has expired, the user is returned to the login screen with a session-expired message. If the authentication service is unavailable, the dashboard keeps the user signed in and retries the refresh later.
 
 ## Authentication Error Handling
 
@@ -1264,11 +1258,11 @@ npm run test:e2e
 
 Test verification completed successfully.
 
-* Vitest: 32 test files, 306/306 tests passed
+* Vitest: 33 test files, 309/309 tests passed
 * Playwright Dashboard E2E: 4/4 tests passed
 * Authentication E2E: 14/14 passed with valid credentials.
 * Live Alerts WebSocket: 1/1 test  passed.
-* Total: 325 tests passed across the four reported test groups.
+* Total: 328 tests passed across the four reported test groups.
 
 The authentication tests are run separately using
 npm run test:e2e:auth.
