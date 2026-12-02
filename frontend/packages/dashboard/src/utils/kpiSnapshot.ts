@@ -69,3 +69,23 @@ function isKpiSnapshot(value: unknown): value is KpiSnapshot {
     })
   );
 }
+
+export function clearKpiSnapshots(): void {
+  try {
+    const keysToRemove: string[] = [];
+
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+
+      if (key?.startsWith(`${STORAGE_PREFIX}:`)) {
+        keysToRemove.push(key);
+      }
+    }
+
+    keysToRemove.forEach((key) => localStorage.removeItem(key));
+
+    localStorage.removeItem(STORAGE_PREFIX);
+  } catch {
+    // Ignore storage cleanup errors.
+  }
+}

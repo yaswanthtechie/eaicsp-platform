@@ -26,6 +26,7 @@ frontend/
             │   ├── ForecastAccuracy.tsx
             │   ├── InventoryHealth.tsx
             |   ├── NarrativeInsights.tsx
+            |   ├── PWAUpdatePrompt.tsx
             │   ├── SupplierRisk.tsx
             │   ├── ShipmentStatus.tsx
             │   ├── SupplierRiskDistribution.tsx
@@ -97,6 +98,7 @@ frontend/
             |   ├── kpiSnapshot.test.tsx
             |   ├── kpis.test.ts
             |   ├── mergeAlerts.test.ts
+            |   ├── OfflineBanner.test.tsx
             |   ├── setup.ts
             |   ├── SupplierRiskDistribution.test.tsx
             │   ├── SupplierRisk.test.tsx
@@ -104,19 +106,23 @@ frontend/
             |   ├── dashboardGraphql.test.tsx
             │   ├── AlertMapper.test.tsx
             |   ├── theme.test.tsx
+            |   ├── useOnlineStatus.test.tsx
             |   └── useWebSocket.test.ts
             ├── utils/
             │   ├── exportCsv.ts
             |   ├── exportPdf.ts
             |   ├── insights.ts
             |   ├── alertMapper.ts
+            |   ├── analyticsKpiSnapshot.ts
             |   ├── mergeAlert.ts
+            |   ├── supplierScorecardSnapshot.ts
             │   └── kpiSnapshot.ts
             │
             ├── App.tsx
             ├── main.tsx
             ├── index.css
             ├── theme.tsx
+            ├── vite-env.d.ts
             └── tokens.ts
         ├── playwright.c3.config.ts
         ├── playwright.auth.config.ts
@@ -937,7 +943,7 @@ The complete 12,000-item inventory dataset is not stored in localStorage. Only t
 
 When the application is offline and a saved snapshot is available, the dashboard displays the saved KPI values and shows a clear status message such as:
 
-> Offline — showing data from 07:10 PM
+> Offline, data from 07:10 PM
 
 The timestamp is generated from the saved snapshot time rather than being hard-coded.
 
@@ -1245,11 +1251,11 @@ npm run test:e2e
 
 Test verification completed successfully.
 
-* Vitest: 28 test files, 290/290 tests passed
+* Vitest: 30 test files, 298/298 tests passed
 * Playwright Dashboard E2E: 4/4 tests passed
 * Authentication E2E: 14/14 passed with valid credentials.
 * Live Alerts WebSocket: 1/1 test  passed.
-* Total: 309 tests passed across the four reported test groups.
+* Total: 317 tests passed across the four reported test groups.
 
 The authentication tests are run separately using
 npm run test:e2e:auth.
@@ -1840,3 +1846,112 @@ Reviewed dashboard colors against WCAG contrast requirements.
 ### Outcome
 
 Improved keyboard accessibility, screen-reader support, contrast, table semantics, chart data accessibility, and automated accessibility coverage across the Executive Dashboard without changing business logic, API contracts, or data flows.
+
+# R16 [C2] — PWA Offline Hardening
+
+## Overview
+
+Hardened the existing PWA to support offline dashboard access, API caching, service-worker updates, and recovery after network interruptions.
+
+### 1. Service Worker and Updates
+
+- Changed `registerType` from `autoUpdate` to `prompt`.
+- Workbox precaches the application shell and static assets.
+- Added an update prompt so users can reload when a new version is available.
+- Retained the existing manifest and icons.
+
+### 2. API Caching
+
+Configured Workbox `NetworkFirst` caching for:
+
+- `/api/v1/analytics`
+- `/api/v1/inventory`
+- `/api/v1/suppliers`
+
+| Setting | Value |
+|---|---|
+| Cache name | `dashboard-api-cache` |
+| Network timeout | 3 seconds |
+| Maximum entries | 100 |
+| Cache expiry | 24 hours |
+| Cached responses | HTTP 200 only |
+
+Fresh network responses are preferred. Cached responses are used as a fallback when the network is unavailable or times out.
+
+### 3. Offline Data
+
+The dashboard preserves the latest successful data for:
+
+- Dashboard KPIs and analytics KPIs.
+- Supplier Scorecard.
+- Product and warehouse names.
+
+An offline banner displays the saved data timestamp. Live alerts display **Live updates paused** when disconnected.
+
+### 4. Reconnection
+
+When connectivity returns:
+
+- Dashboard data is refreshed.
+- The offline banner clears when the connection is available and there is no server error.
+- The existing WebSocket `retryConnection()` method is used when reconnection is needed.
+
+### 5. Logout Cache Cleanup
+
+Logout clears:
+
+- Dashboard and analytics KPI snapshots.
+- Supplier Scorecard snapshots.
+- Product and warehouse name snapshots.
+- The `dashboard-api-cache` runtime cache.
+- The local authentication session.
+
+The Workbox application-shell cache is preserved. Authentication tokens are not stored by the service worker.
+
+### 6. Verification
+
+- Verified offline dashboard loading and cached data.
+- Verified offline banner and live-alert status.
+- Verified data refresh and WebSocket recovery after reconnecting.
+- Verified cache cleanup on logout.
+- Production build completed successfully.
+
+### 7. Testing and Run Commands
+
+Run the following commands from `frontend/packages/dashboard`:
+
+**Production build**
+
+```powershell
+npm run build
+npm run preview
+```
+
+Open the preview URL(`http://localhost:4173`) shown in the terminal.
+```
+
+**Manual PWA verification**
+
+Using Chrome DevTools:
+
+1. Open **Application → Manifest** and verify the app name, icons, and installability.
+2. Open **Application → Service Workers** and verify the service worker is activated.
+3. Open **Application → Cache Storage** and verify `dashboard-api-cache` exists.
+4. Load the dashboard, then enable **Network → Offline** and verify cached data and the offline banner.
+5. Restore the connection and verify data refresh and WebSocket reconnection.
+6. Log out and verify that the runtime API cache and local data snapshots are cleared.
+
+### Lighthouse Results
+
+Lighthouse 13.5.0 — Desktop:
+
+| Category | Score |
+|---|---:|
+| Performance | **79** |
+| Accessibility | **99** |
+| Best Practices | **96** |
+| SEO | **82** |
+
+Performance improved from previous 41 to 79 after lazy-loading Supplier Scorecard and Supplier Risk Distribution.
+
+PWA installability and service-worker activation were verified separately in Chrome DevTools.

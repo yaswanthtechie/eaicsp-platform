@@ -19,7 +19,9 @@ import {
   type AuthSession,
 } from "./api/auth";
 import { Link, Routes, Route, Navigate } from "react-router-dom";
-import SupplierScorecard from "./pages/SupplierScorecard";
+const SupplierScorecard = lazy(
+  () => import("./pages/SupplierScorecard"),
+);
 import { useDashboardData } from "./api/dashboardGraphql";
 import Login from "./components/Login";
 import { Button } from "@/components/ui/button";
@@ -32,7 +34,9 @@ import InventoryTable from "./components/InventoryTable";
 import NarrativeInsights from "./components/NarrativeInsights";
 import ShipmentStatus from "./components/ShipmentStatus";
 import SupplierRisk from "./components/SupplierRisk";
-import SupplierRiskDistribution from "./components/SupplierRiskDistribution";
+const SupplierRiskDistribution = lazy(
+  () => import("./components/SupplierRiskDistribution"),
+);
 import ExportCsvButton from "./components/export/ExportCsvButton";
 import ExportPdfButton from "./components/export/ExportPdfButton";
 import Skeleton from "./components/Skeleton";
@@ -40,7 +44,11 @@ import KpiGrid from "./components/KpiGrid";
 import OfflineBanner from "./components/OfflineBanner";
 import { mergeAlert } from "./utils/mergeAlert";
 import AnalyticsKpiPanel from "./components/AnalyticsKpiPanel";
-import { fetchInventoryNames, type InventoryNameMaps } from "./api/inventory";
+import {
+  fetchInventoryNames,
+  clearCachedInventoryNames,
+  type InventoryNameMaps,
+} from "./api/inventory";
 import { useOnlineStatus } from "./hooks/useOnlineStatus";
 import { useWebSocket } from "./hooks/useWebSocket";
 import { mockUser, type UserRole } from "./mocks/user";
@@ -51,7 +59,12 @@ import type {
   InventoryItem,
   WebSocketMessage,
 } from "./types/forecast";
-import { getKpiSnapshot, saveKpiSnapshot } from "./utils/kpiSnapshot";
+import { getKpiSnapshot, saveKpiSnapshot, clearKpiSnapshots, } from "./utils/kpiSnapshot";
+import { clearAnalyticsKpiSnapshot } from "./utils/analyticsKpiSnapshot";
+import { clearSupplierScorecardSnapshot } from "./utils/supplierScorecardSnapshot";
+import PWAUpdatePrompt from "./components/PWAUpdatePrompt";
+
+
 const ForecastChart = lazy(() => import("./components/ForecastChart"));
 const ForecastAccuracy = lazy(() => import("./components/ForecastAccuracy"));
 const USE_MOCK_AUTH = import.meta.env.VITE_USE_MOCK_AUTH === "true";
@@ -284,18 +297,6 @@ function DashboardApp({
     }
   }, [refetch]);
 
-  useEffect(() => {
-    if (!isOnline) {
-      wasOffline.current = true;
-      return;
-    }
-
-    if (wasOffline.current) {
-      wasOffline.current = false;
-      void refreshDashboardData();
-    }
-  }, [isOnline, refreshDashboardData]);
-
   const { connected, isConnecting, failed, retryConnection } = useWebSocket({
     url:
       import.meta.env.VITE_ALERTS_WS_URL ||
@@ -308,6 +309,29 @@ function DashboardApp({
     requireToken: !USE_MOCK_AUTH,
     onAuthSessionRefreshed,
   });
+
+  useEffect(() => {
+    if (!isOnline) {
+      wasOffline.current = true;
+      return;
+    }
+
+    if (wasOffline.current) {
+      wasOffline.current = false;
+      void refreshDashboardData();
+
+      if (!connected && !isConnecting) {
+        retryConnection();
+      }
+    }
+  }, [
+    isOnline,
+    connected,
+    isConnecting,
+    refreshDashboardData,
+    retryConnection
+  ]);
+  
   const effectiveWarehouse =
     role === "warehouse_manager"
       ? (mockUser.warehouse ?? "")
@@ -874,12 +898,14 @@ function DashboardApp({
             }}
           >
             <ErrorBoundary>
-              <SupplierRiskDistribution
-                supplierRisk={dashboardData?.dashboard.supplierRisk ?? []}
-                loading={panelLoading}
-                error={panelError}
-                onRetry={() => void refetch()}
-              />
+              <Suspense fallback={<Skeleton />}>
+                <SupplierRiskDistribution
+                  supplierRisk={dashboardData?.dashboard.supplierRisk ?? []}
+                  loading={panelLoading}
+                  error={panelError}
+                  onRetry={() => void refetch()}
+                />
+              </Suspense>
             </ErrorBoundary>
           </div>
         )}
@@ -962,6 +988,29 @@ function App() {
     const sessionToLogout = authSession;
 
     authOperationId.current += 1;
+
+    // Clear all locally cached dashboard data.
+    clearKpiSnapshots();
+    clearAnalyticsKpiSnapshot();
+    clearCachedInventoryNames();
+    clearSupplierScorecardSnapshot();
+
+    // Clear the service worker's runtime caches.
+    if ("caches" in window) {
+      try {
+        const cacheNames = await caches.keys();
+
+        const runtimeCaches = cacheNames.filter(
+          (cacheName) => cacheName === "dashboard-api-cache",
+        );
+
+        await Promise.all(
+          runtimeCaches.map((cacheName) => caches.delete(cacheName)),
+        );
+      } catch {
+        // Ignore cache cleanup errors.
+      }
+    }
     clearAuthSession();
     setAuthSession(null);
     setAuthError("");
@@ -977,20 +1026,25 @@ function App() {
 
   if (USE_MOCK_AUTH) {
     return (
-      <Routes>
-        <Route path="/" element={<DashboardApp />} />
-        <Route
-          path="/suppliers"
-          element={
-            canAccessSupplierScorecard(mockRoleFromUrl()) ? (
-              <SupplierScorecard />
-            ) : (
-              <Navigate to="/" replace />
-            )
-          }
-        />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <>
+        <PWAUpdatePrompt />
+        <Routes>
+          <Route path="/" element={<DashboardApp />} />
+          <Route
+            path="/suppliers"
+            element={
+              canAccessSupplierScorecard(mockRoleFromUrl()) ? (
+                <Suspense fallback={<Skeleton />}>
+                  <SupplierScorecard />
+                </Suspense>
+              ) : (
+                <Navigate to="/" replace />
+              )
+            }
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </>
     );
   }
 
@@ -1007,35 +1061,40 @@ function App() {
   }
 
   return (
-    <Routes>
-      <Route
-        path="/"
-        element={
-          <DashboardApp
-            // Remount if a refreshed token carries a different role.
-            key={authSession.role}
-            authRole={authSession.role}
-            onAuthSessionRefreshed={setAuthSession}
-            onLogout={handleLogout}
-          />
-        }
-      />
-      <Route
-        path="/suppliers"
-        element={
-          canAccessSupplierScorecard(authSession.role) ? (
-            <SupplierScorecard
+    <>
+      <PWAUpdatePrompt />
+      <Routes>
+        <Route
+          path="/"
+          element={
+            <DashboardApp
+              // Remount if a refreshed token carries a different role.
+              key={authSession.role}
+              authRole={authSession.role}
               onAuthSessionRefreshed={setAuthSession}
               onLogout={handleLogout}
             />
-          ) : (
-            <Navigate to="/" replace />
-          )
-        }
-      />
+          }
+        />
+        <Route
+          path="/suppliers"
+          element={
+            canAccessSupplierScorecard(authSession.role) ? (
+              <Suspense fallback={<Skeleton />}>
+                <SupplierScorecard
+                  onAuthSessionRefreshed={setAuthSession}
+                  onLogout={handleLogout}
+                />
+              </Suspense>
+            ) : (
+              <Navigate to="/" replace />
+            )
+          }
+        />
 
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </>
   );
 }
 

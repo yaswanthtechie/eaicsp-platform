@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   getKpiSnapshot,
+  clearKpiSnapshots,
   saveKpiSnapshot,
   snapshotStorageKey,
 } from "../utils/kpiSnapshot";
+
 
 describe("kpiSnapshot", () => {
   afterEach(() => {
@@ -55,5 +57,19 @@ describe("kpiSnapshot", () => {
       kpis,
       savedAt: "2026-10-01T10:42:00.000Z",
     });
+  });
+
+  it("clears all KPI snapshots on logout", () => {
+    saveKpiSnapshot("ceo", [{ title: "SKUs", value: 3 }], "2026-10-01T10:42:00.000Z");
+    saveKpiSnapshot(
+      "warehouse_manager:WH-BLR-01",
+      [{ title: "Stock", value: 5 }],
+      "2026-10-01T10:42:00.000Z",
+    );
+
+    clearKpiSnapshots();
+
+    expect(getKpiSnapshot("ceo")).toBeNull();
+    expect(getKpiSnapshot("warehouse_manager:WH-BLR-01")).toBeNull();
   });
 });

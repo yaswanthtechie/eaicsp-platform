@@ -12,6 +12,8 @@ vi.mock("../api/dashboardGraphql", () => ({
 
 const ws = vi.hoisted(() => ({
   onMessage: undefined as ((data: WebSocketMessage) => void) | undefined,
+  connected: true,
+  retryConnection: vi.fn(),
 }));
 
 vi.mock("../hooks/useWebSocket", () => ({
@@ -23,9 +25,10 @@ vi.mock("../hooks/useWebSocket", () => ({
     ws.onMessage = onMessage;
 
     return {
-      connected: true,
+      connected: ws.connected,
       isConnecting: false,
       failed: false,
+      retryConnection: ws.retryConnection,
     };
   },
 }));
@@ -37,6 +40,10 @@ vi.mock("../mocks/user", () => ({
     role: "ceo",
     warehouse: "WH-BLR-01",
   },
+}));
+
+vi.mock("../components/PWAUpdatePrompt", () => ({
+  default: () => null,
 }));
 
 vi.mock("../components/SupplierRisk", () => ({
@@ -201,7 +208,7 @@ describe("App role-based views", () => {
     } as unknown as ReturnType<typeof useDashboardData>);
   });
 
-  it("shows supplier risk and CEO KPIs for CEO", () => {
+  it("shows supplier risk and CEO KPIs for CEO", async() => {
     window.history.replaceState({}, "", "/?role=ceo");
 
     render(
@@ -211,7 +218,9 @@ describe("App role-based views", () => {
     );
 
     expect(screen.getByText("Supplier Risk")).toBeInTheDocument();
-    expect(screen.getByText("Supplier Risk Distribution")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Supplier Risk Distribution"),
+    ).toBeInTheDocument();
     expect(screen.getByText("Supplier Insight")).toBeInTheDocument();
 
     expect(screen.getByText("SKUs")).toBeInTheDocument();
@@ -332,6 +341,51 @@ describe("App KPIs and offline snapshot", () => {
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
+  it("refreshes dashboard data and retries WebSocket when coming back online", () => {
+    window.history.replaceState({}, "", "/?role=ceo");
+
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+
+    ws.connected = false;
+    ws.retryConnection.mockClear();
+
+    const refetch = vi.fn().mockResolvedValue({});
+
+    localStorage.setItem(
+      snapshotStorageKey("ceo"),
+      JSON.stringify({
+        kpis: [{ title: "SKUs", value: 4242 }],
+        savedAt: "2026-10-01T10:42:00.000Z",
+      }),
+    );
+
+    mockQuery({
+      data: oneItem(10),
+      refetch,
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText(/Offline, data from/)).toBeInTheDocument();
+
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(ws.retryConnection).toHaveBeenCalledTimes(1);
+
+    expect(
+      screen.queryByText(/Offline, data from/),
+    ).not.toBeInTheDocument();
+
+    ws.connected = true;
+  });
+
   it("does not turn panels into skeletons during a refetch (Issue 4)", () => {
     window.history.replaceState({}, "", "/?role=ceo");
     mockQuery({ data: oneItem(10), loading: true });
@@ -427,7 +481,7 @@ describe("App KPIs and offline snapshot", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText(/Offline — showing data from/)).toBeInTheDocument();
+    expect(screen.getByText(/Offline, data from/)).toBeInTheDocument();
 
     expect(
       screen.getByRole("button", {
@@ -625,7 +679,7 @@ describe("App KPIs and offline snapshot", () => {
       }),
     ).toBeInTheDocument();
 
-    expect(screen.getByText(/Offline — showing data from/)).toBeInTheDocument();
+    expect(screen.getByText(/Offline, data from/)).toBeInTheDocument();
   });
 
   it("keeps the dashboard and offers Retry when a refresh fails (Issue A)", () => {

@@ -16,12 +16,13 @@ export default defineConfig({
     tailwindcss(),
     graphqlMockServer(),
     VitePWA({
-      registerType: "autoUpdate",
+      registerType: "prompt",
       manifest: {
         name: "Executive Dashboard",
         short_name: "Dashboard",
         description: "Executive supply chain dashboard",
         start_url: "/",
+        id: "/",
         display: "standalone",
         background_color: colors.bg,
         theme_color: colors.primary,
@@ -41,6 +42,45 @@ export default defineConfig({
             sizes: "512x512",
             type: "image/png",
             purpose: "maskable",
+          },
+        ],
+
+        screenshots: [
+          {
+            src: "/pwa-screenshot-wide.png",
+            sizes: "702x427",
+            type: "image/png",
+            form_factor: "wide",
+            label: "Executive Dashboard desktop view",
+          },
+          {
+            src: "/pwa-screenshot-mobile.png",
+            sizes: "405x801",
+            type: "image/png",
+            label: "Executive Dashboard mobile view",
+          },
+        ],
+      },
+      workbox: {
+        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) =>
+              url.pathname.startsWith("/api/v1/analytics") ||
+              url.pathname.startsWith("/api/v1/inventory") ||
+              url.pathname.startsWith("/api/v1/suppliers"),
+            handler: "NetworkFirst",
+            options: {
+              cacheName: "dashboard-api-cache",
+              networkTimeoutSeconds: 3,
+              expiration: {
+                maxEntries: 100,
+                maxAgeSeconds: 60 * 60 * 24,
+              },
+              cacheableResponse: {
+                statuses: [200],
+              },
+            },
           },
         ],
       },
