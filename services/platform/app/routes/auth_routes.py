@@ -39,9 +39,6 @@ from app.schemas.auth import (
 )
 from app.services.audit_service import (
     LOGOUT,
-    REFRESH_TOKEN_REUSE,
-    TOKEN_REFRESH,
-    TOKEN_REVOKED,
     create_audit_log,
 )
 from app.services.auth_service import (
