@@ -27,7 +27,10 @@ def _series(days=120):
 
 def _path(values):
     dates = pd.date_range("2021-01-01", periods=len(values), freq="D")
-    return [{"date": d.strftime("%Y-%m-%d"), "prediction": float(v)} for d, v in zip(dates, values)]
+    return [
+        {"date": d.strftime("%Y-%m-%d"), "prediction": float(v)}
+        for d, v in zip(dates, values)
+    ]
 
 
 def _calibration(low=0.9, high=1.1):
@@ -101,7 +104,9 @@ def test_recursive_xgboost_forecast_with_explanations():
     assert (dates.to_series().diff().dropna() == pd.Timedelta(days=1)).all()
     assert dates[0] == history["ds"].max() + pd.Timedelta(days=1)
     for row in forecast:
-        assert np.isclose(sum(row["contributions"].values()), row["prediction"], atol=0.05)
+        assert np.isclose(
+            sum(row["contributions"].values()), row["prediction"], atol=0.05
+        )
 
 
 @pytest.mark.skipif(
@@ -152,7 +157,13 @@ def _backtest(errors_by_horizon, predicted=1000.0):
     rows = []
     for horizon, errors in errors_by_horizon.items():
         for e in errors:
-            rows.append({"horizon": horizon, "predicted": predicted, "actual": predicted * (1 + e)})
+            rows.append(
+                {
+                    "horizon": horizon,
+                    "predicted": predicted,
+                    "actual": predicted * (1 + e),
+                }
+            )
     return pd.DataFrame(rows)
 
 
@@ -166,16 +177,22 @@ def test_summarise_backtest_reports_real_mape_and_80_percent_label():
         assert q["low"] == pytest.approx(1 + np.quantile(errors, 0.10))
         assert q["high"] == pytest.approx(1 + np.quantile(errors, 0.90))
         expected_mape = np.mean(np.abs(errors) / (1 + errors)) * 100  # |a - p| / a
-        assert result["backtest_metrics"][name]["mape"] == pytest.approx(expected_mape, abs=0.01)
+        assert result["backtest_metrics"][name]["mape"] == pytest.approx(
+            expected_mape, abs=0.01
+        )
 
 
 def test_each_horizon_is_calibrated_on_its_own_errors():
-    result = summarise_backtest(_backtest({
-        "1_day": np.linspace(-0.20, 0.20, 21),
-        "7_day": np.linspace(-0.10, 0.10, 21),
-        "30_day": np.linspace(-0.05, 0.05, 21),
-        "90_day": np.linspace(-0.03, 0.03, 21),
-    }))
+    result = summarise_backtest(
+        _backtest(
+            {
+                "1_day": np.linspace(-0.20, 0.20, 21),
+                "7_day": np.linspace(-0.10, 0.10, 21),
+                "30_day": np.linspace(-0.05, 0.05, 21),
+                "90_day": np.linspace(-0.03, 0.03, 21),
+            }
+        )
+    )
 
     highs = [result["ratio_quantiles"][name]["high"] for name in HORIZONS]
     assert len(set(highs)) == 4  # not copied from the 1-day horizon
@@ -183,7 +200,9 @@ def test_each_horizon_is_calibrated_on_its_own_errors():
 
 def test_interval_always_contains_the_prediction():
     # The model always under-forecasts, so every error is positive.
-    result = summarise_backtest(_backtest({name: np.linspace(0.05, 0.15, 11) for name in HORIZONS}))
+    result = summarise_backtest(
+        _backtest({name: np.linspace(0.05, 0.15, 11) for name in HORIZONS})
+    )
 
     for name in HORIZONS:
         assert result["ratio_quantiles"][name]["low"] == 1.0
@@ -200,19 +219,26 @@ def test_summarise_backtest_needs_enough_observations():
 # Weights: both formats that exist in the repo are accepted
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("weights", [
-    {"prophet": 0.7, "xgb": 0.3},                 # this PR
-    {"prophet_weight": 0.7, "xgb_weight": 0.3},   # automated_retraining.py
-])
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        {"prophet": 0.7, "xgb": 0.3},  # this PR
+        {"prophet_weight": 0.7, "xgb_weight": 0.3},  # automated_retraining.py
+    ],
+)
 def test_parse_ensemble_weights_accepts_both_formats(weights):
     assert parse_ensemble_weights(weights) == {"prophet": 0.7, "xgb": 0.3}
 
 
-@pytest.mark.parametrize("weights, message", [
-    ({"a": 1}, "must contain"),
-    ({"prophet": 0.8, "xgb": 0.3}, "sum to 1.0"),
-    ({"prophet": 1.2, "xgb": -0.2}, "negative"),
-])
+@pytest.mark.parametrize(
+    "weights, message",
+    [
+        ({"a": 1}, "must contain"),
+        ({"prophet": 0.8, "xgb": 0.3}, "sum to 1.0"),
+        ({"prophet": 1.2, "xgb": -0.2}, "negative"),
+    ],
+)
 def test_parse_ensemble_weights_rejects_bad_input(weights, message):
     with pytest.raises(ValueError, match=message):
         parse_ensemble_weights(weights)
@@ -222,18 +248,27 @@ def test_parse_ensemble_weights_rejects_bad_input(weights, message):
 # MLflow: the training run is actually logged
 # ---------------------------------------------------------------------------
 
+
 def test_log_training_run_logs_params_metrics_and_artifacts(tmp_path, monkeypatch):
     import mlflow
+
     import src.train_multi_horizon as tmh
 
     artifacts = {}
-    for attr in ("PROPHET_MODEL_PATH", "XGB_MODEL_PATH", "INTERVALS_PATH", "BACKTEST_RESULTS_PATH"):
+    for attr in (
+        "PROPHET_MODEL_PATH",
+        "XGB_MODEL_PATH",
+        "INTERVALS_PATH",
+        "BACKTEST_RESULTS_PATH",
+    ):
         path = tmp_path / f"{attr.lower()}.txt"
         path.write_text("x", encoding="utf-8")
         monkeypatch.setattr(tmh, attr, path)
         artifacts[attr] = path.name
 
-    calibration = summarise_backtest(_backtest({name: np.linspace(-0.1, 0.1, 11) for name in HORIZONS}))
+    calibration = summarise_backtest(
+        _backtest({name: np.linspace(-0.1, 0.1, 11) for name in HORIZONS})
+    )
     calibration["backtest_cutoffs"] = 11
 
     # Keep the tracking DB and artifacts inside tmp_path, never in the repo.
@@ -251,5 +286,8 @@ def test_log_training_run_logs_params_metrics_and_artifacts(tmp_path, monkeypatc
         assert f"{name}_mape" in logged.metrics
         assert f"{name}_interval_coverage" in logged.metrics
 
-    listed = {a.path for a in mlflow.MlflowClient().list_artifacts(run.info.run_id, "multi_horizon")}
+    listed = {
+        a.path
+        for a in mlflow.MlflowClient().list_artifacts(run.info.run_id, "multi_horizon")
+    }
     assert {f"multi_horizon/{n}" for n in artifacts.values()} <= listed

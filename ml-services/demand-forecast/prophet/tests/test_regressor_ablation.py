@@ -37,6 +37,7 @@ def _monthly(n=48):
 # Experiment design
 # ------------------------------------------------------------------
 
+
 def test_experiments_are_baseline_three_removals_and_no_regressors():
     names = [e["experiment"] for e in build_ablation_experiments()]
 
@@ -81,6 +82,7 @@ def test_with_weather_seed_changes_only_weather():
 # Metrics and honest interpretation
 # ------------------------------------------------------------------
 
+
 def test_score_is_unrounded():
     metrics = score([100.0, 200.0, 300.0], [101.0, 199.0, 302.0])
     assert metrics["MAPE"] == pytest.approx((1 / 100 + 1 / 200 + 2 / 300) / 3 * 100)
@@ -95,24 +97,35 @@ def test_noise_band_is_the_full_spread():
     assert noise_band([4.50, 4.53, 4.49, 4.54]) == pytest.approx(0.05)
 
 
-@pytest.mark.parametrize("delta, expected", [
-    (0.04, "no measurable effect"),   # inside a 0.05 band
-    (-0.04, "no measurable effect"),
-    (0.20, "it helps"),               # removing it made MAPE worse
-    (-0.20, "it hurts"),              # removing it made MAPE better
-])
+@pytest.mark.parametrize(
+    "delta, expected",
+    [
+        (0.04, "no measurable effect"),  # inside a 0.05 band
+        (-0.04, "no measurable effect"),
+        (0.20, "it helps"),  # removing it made MAPE worse
+        (-0.20, "it hurts"),  # removing it made MAPE better
+    ],
+)
 def test_interpretation_respects_the_noise_band(delta, expected):
-    row = {"experiment": "remove_promotion", "removed_regressor": "promotion", "delta_MAPE": delta}
+    row = {
+        "experiment": "remove_promotion",
+        "removed_regressor": "promotion",
+        "delta_MAPE": delta,
+    }
     assert expected in interpret_result(row, band=0.05)
 
 
 def test_baseline_interpretation():
-    assert interpret_result({"experiment": "baseline"}, band=0.05) == "Baseline with all regressors."
+    assert (
+        interpret_result({"experiment": "baseline"}, band=0.05)
+        == "Baseline with all regressors."
+    )
 
 
 # ------------------------------------------------------------------
 # New train_prophet behaviour: subsets of regressors
 # ------------------------------------------------------------------
+
 
 def test_resolve_regressors_rejects_unknown_and_duplicates():
     with pytest.raises(ValueError, match="Unknown"):
@@ -138,13 +151,16 @@ def test_train_and_predict_with_subset_of_regressors(regressors, tmp_path, monke
 # MLflow: every experiment is logged
 # ------------------------------------------------------------------
 
+
 def test_study_logs_every_experiment_to_mlflow(tmp_path, monkeypatch):
     import mlflow
 
     # Fast fake backtest: the study's bookkeeping is what is under test.
     fake_mape = {3: 4.50, 2: 4.51, 0: 4.52}
     monkeypatch.setattr(
-        ra, "backtest", lambda df, regressors: {"MAPE": fake_mape[len(regressors)], "RMSE": 100.0}
+        ra,
+        "backtest",
+        lambda df, regressors: {"MAPE": fake_mape[len(regressors)], "RMSE": 100.0},
     )
     monkeypatch.setattr(ra, "prepare_dataset", _monthly)
     monkeypatch.setattr(ra, "RESULTS_DIR", tmp_path)
@@ -153,13 +169,17 @@ def test_study_logs_every_experiment_to_mlflow(tmp_path, monkeypatch):
 
     # Keep the tracking DB and artifacts inside tmp_path, never in the repo.
     mlflow.set_tracking_uri(f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}")
-    mlflow.create_experiment(ra.MLFLOW_EXPERIMENT, artifact_location=(tmp_path / "artifacts").as_uri())
+    mlflow.create_experiment(
+        ra.MLFLOW_EXPERIMENT, artifact_location=(tmp_path / "artifacts").as_uri()
+    )
 
-    results, noise = ra.run_ablation_study()
+    _, noise = ra.run_ablation_study()
 
     runs = mlflow.search_runs(experiment_names=[ra.MLFLOW_EXPERIMENT])
     child_runs = runs[runs["tags.mlflow.parentRunId"].notna()]
-    assert set(child_runs["tags.mlflow.runName"]) == {e["experiment"] for e in build_ablation_experiments()}
+    assert set(child_runs["tags.mlflow.runName"]) == {
+        e["experiment"] for e in build_ablation_experiments()
+    }
     assert child_runs["metrics.mape"].notna().all()
     assert (tmp_path / "ablation_results.csv").exists()
     assert len(noise) == len(ra.NOISE_SEEDS)

@@ -4,14 +4,18 @@ from src.scenario_forecasting import create_promotion_scenario
 
 
 def test_scenario_activates_selected_non_promotion_month():
-    future_df = pd.DataFrame({
-        "ds": pd.to_datetime([
-            "2025-01-01",
-            "2025-02-01",
-            "2025-03-01",
-        ]),
-        "promotion": [0, 0, 1],
-    })
+    future_df = pd.DataFrame(
+        {
+            "ds": pd.to_datetime(
+                [
+                    "2025-01-01",
+                    "2025-02-01",
+                    "2025-03-01",
+                ]
+            ),
+            "promotion": [0, 0, 1],
+        }
+    )
 
     result = create_promotion_scenario(
         future_df,

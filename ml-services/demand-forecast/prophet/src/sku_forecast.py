@@ -27,9 +27,7 @@ def forecast_sku_demand(
     missing = required_columns - set(hierarchy_df.columns)
 
     if missing:
-        raise ValueError(
-            f"Missing required columns: {sorted(missing)}"
-        )
+        raise ValueError(f"Missing required columns: {sorted(missing)}")
 
     df = hierarchy_df.copy()
 
@@ -39,28 +37,21 @@ def forecast_sku_demand(
         errors="raise",
     )
 
-    forecast_date = pd.Timestamp(forecast_date)
+    forecast_timestamp = pd.Timestamp(forecast_date)
 
     results = []
 
     for sku_id, sku_df in df.groupby("sku_id"):
-
         sku_df = sku_df.sort_values("date")
 
         # Only historical data before forecast date
-        train_df = sku_df[
-            sku_df["date"] < forecast_date
-        ].copy()
+        train_df = sku_df[sku_df["date"] < forecast_timestamp].copy()
 
         if len(train_df) < 2:
-            raise ValueError(
-                f"Not enough history for SKU {sku_id}"
-            )
+            raise ValueError(f"Not enough history for SKU {sku_id}")
 
         # Prophet format
-        prophet_df = train_df[
-            ["date", "quantity_sold"]
-        ].rename(
+        prophet_df = train_df[["date", "quantity_sold"]].rename(
             columns={
                 "date": "ds",
                 "quantity_sold": "y",
@@ -76,24 +67,18 @@ def forecast_sku_demand(
 
         model.fit(prophet_df)
 
-        future = pd.DataFrame(
-            {
-                "ds": [forecast_date]
-            }
-        )
+        future = pd.DataFrame({"ds": [forecast_timestamp]})
 
         prediction = model.predict(future)
 
-        predicted = float(
-            prediction.iloc[0]["yhat"]
-        )
+        predicted = float(prediction.iloc[0]["yhat"])
 
         # Demand cannot be negative
         predicted = max(0.0, predicted)
 
         results.append(
             {
-                "date": forecast_date,
+                "date": forecast_timestamp,
                 "sku_id": sku_id,
                 "predicted": round(
                     predicted,

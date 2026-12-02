@@ -19,18 +19,15 @@ def sample_data():
             ["2025-02-01", "SKU001", "Electronics", "South", 110],
             ["2025-03-01", "SKU001", "Electronics", "South", 120],
             ["2025-04-01", "SKU001", "Electronics", "South", 130],
-
             ["2025-01-01", "SKU002", "Electronics", "South", 200],
             ["2025-02-01", "SKU002", "Electronics", "South", 210],
             ["2025-03-01", "SKU002", "Electronics", "South", 220],
             ["2025-04-01", "SKU002", "Electronics", "South", 230],
-
             # Electronics / North
             ["2025-01-01", "SKU003", "Electronics", "North", 500],
             ["2025-02-01", "SKU003", "Electronics", "North", 510],
             ["2025-03-01", "SKU003", "Electronics", "North", 520],
             ["2025-04-01", "SKU003", "Electronics", "North", 530],
-
             # Grocery / South
             ["2025-01-01", "SKU004", "Grocery", "South", 50],
             ["2025-02-01", "SKU004", "Grocery", "South", 55],
@@ -106,9 +103,7 @@ def test_category_average_baseline(sample_data):
     # Total = 3380
     # Number of observations = 12
     # Average = 3380 / 12 = 281.666666...
-    assert forecast == pytest.approx(
-        [281.6666666666667, 281.6666666666667]
-    )
+    assert forecast == pytest.approx([281.6666666666667, 281.6666666666667])
 
 
 def test_honest_cold_start_evaluation_excludes_target_history(sample_data):
@@ -190,6 +185,8 @@ def test_evaluate_cold_start_reports_forecast_source(sample_data):
     )
 
     assert result["forecast_source"] == "category_region"
+
+
 def test_cold_start_ignores_peer_demand_from_hidden_window():
     dates = pd.date_range(
         "2025-01-01",
@@ -235,10 +232,6 @@ def test_cold_start_ignores_peer_demand_from_hidden_window():
         hidden_periods=3,
     )
 
-    assert result["cold_start_forecast"] == pytest.approx(
-        [20.0, 20.0, 20.0]
-    )
+    assert result["cold_start_forecast"] == pytest.approx([20.0, 20.0, 20.0])
 
-    assert result["category_baseline"] == pytest.approx(
-        [20.0, 20.0, 20.0]
-    )    
+    assert result["category_baseline"] == pytest.approx([20.0, 20.0, 20.0])

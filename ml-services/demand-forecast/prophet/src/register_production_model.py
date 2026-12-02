@@ -9,7 +9,7 @@ Exit code 1 (registered, not promoted) if the model does not beat naive.
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import mlflow
 import numpy as np
@@ -19,7 +19,12 @@ from mlflow.tracking import MlflowClient
 from mlflow.types import ColSpec, Schema
 from prophet.serialize import model_to_json
 
-from src.forecast_pyfunc import DemandForecastModel, aggregate_forecast, fit_prophet, horizon_bucket
+from src.forecast_pyfunc import (
+    DemandForecastModel,
+    aggregate_forecast,
+    fit_prophet,
+    horizon_bucket,
+)
 from src.multi_horizon_config import (
     HOLDOUT_DAYS,
     HORIZON_BUCKETS,
@@ -37,23 +42,29 @@ from src.seed_demand import aggregate_daily, load_seed_sales, pair_shares
 
 # Matches contracts/openapi/forecast.yaml and production_model.py.
 SIGNATURE = ModelSignature(
-    inputs=Schema([
-        ColSpec("string", "sku_id"),
-        ColSpec("string", "warehouse_id"),
-        ColSpec("long", "horizon"),
-    ]),
-    outputs=Schema([
-        ColSpec("string", "date"),
-        ColSpec("double", "predicted"),
-        ColSpec("double", "lower_bound"),
-        ColSpec("double", "upper_bound"),
-    ]),
+    inputs=Schema(
+        [
+            ColSpec("string", "sku_id"),
+            ColSpec("string", "warehouse_id"),
+            ColSpec("long", "horizon"),
+        ]
+    ),
+    outputs=Schema(
+        [
+            ColSpec("string", "date"),
+            ColSpec("double", "predicted"),
+            ColSpec("double", "lower_bound"),
+            ColSpec("double", "upper_bound"),
+        ]
+    ),
 )
 
 
 def wape(actual: pd.Series, predicted: pd.Series) -> float:
     total = actual.sum()
-    return float(np.abs(actual - predicted).sum() / total) if total > 0 else float("nan")
+    return (
+        float(np.abs(actual - predicted).sum() / total) if total > 0 else float("nan")
+    )
 
 
 def holdout_frame(sales: pd.DataFrame) -> tuple[pd.DataFrame, pd.Timestamp]:
@@ -77,7 +88,11 @@ def holdout_frame(sales: pd.DataFrame) -> tuple[pd.DataFrame, pd.Timestamp]:
     last_week["lag_day"] = (cutoff - last_week["date"]).dt.days
     naive = last_week.set_index(["key", "lag_day"])["quantity_sold"]
     lag_day = 6 - (test["day"] - 1) % 7
-    test["naive"] = naive.reindex(pd.MultiIndex.from_arrays([test["key"], lag_day])).fillna(0.0).to_numpy()
+    test["naive"] = (
+        naive.reindex(pd.MultiIndex.from_arrays([test["key"], lag_day]))
+        .fillna(0.0)
+        .to_numpy()
+    )
 
     test["bucket"] = test["day"].map(horizon_bucket)
     return test, cutoff
@@ -89,7 +104,7 @@ def evaluate(holdout: pd.DataFrame) -> dict[str, float]:
         "wape_naive_all": wape(holdout["quantity_sold"], holdout["naive"]),
     }
     for bucket, group in holdout.groupby("bucket"):
-        tag = bucket.replace("-", "_")
+        tag = str(bucket).replace("-", "_")
         metrics[f"wape_model_{tag}"] = wape(group["quantity_sold"], group["predicted"])
         metrics[f"wape_naive_{tag}"] = wape(group["quantity_sold"], group["naive"])
     return metrics
@@ -109,9 +124,15 @@ def calibrate_intervals(holdout: pd.DataFrame) -> tuple[dict, dict]:
     intervals, coverage = {}, {}
     for bucket, group in calibration.groupby("bucket"):
         low, high = group["ratio"].quantile([0.10, 0.90])
-        intervals[bucket] = {"low": float(low), "high": float(high), "observations": int(len(group))}
+        intervals[bucket] = {
+            "low": float(low),
+            "high": float(high),
+            "observations": len(group),
+        }
         held = check[check["bucket"] == bucket]
-        coverage[bucket] = float(((held["ratio"] >= low) & (held["ratio"] <= high)).mean())
+        coverage[bucket] = float(
+            ((held["ratio"] >= low) & (held["ratio"] <= high)).mean()
+        )
     return intervals, coverage
 
 
@@ -119,11 +140,15 @@ def model_card(sales, digest, cutoff, metrics, intervals, coverage, pairs) -> st
     lines = [
         f"# {REGISTERED_MODEL_NAME}: R15 production demand forecast",
         "",
-        f"- Trained: {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC",
-        f"- Data: `{SEED_SALES_PATH.relative_to(REPO_ROOT).as_posix()}` sha256 `{digest}`, "
-        f"{len(sales)} rows, {sales['date'].min().date()} to {sales['date'].max().date()}, {pairs} SKU/warehouse pairs",
-        "- Method: Prophet on total daily demand (US holidays regressor), split to pairs by "
-        f"their share of the last {SHARE_WINDOW_DAYS} days; 80% interval from pooled pair-level errors",
+        f"- Trained: {datetime.now(UTC):%Y-%m-%d %H:%M} UTC",
+        (
+            f"- Data: `{SEED_SALES_PATH.relative_to(REPO_ROOT).as_posix()}` sha256 `{digest}`, "
+            f"{len(sales)} rows, {sales['date'].min().date()} to {sales['date'].max().date()}, {pairs} SKU/warehouse pairs"
+        ),
+        (
+            "- Method: Prophet on total daily demand (US holidays regressor), split to pairs by "
+            f"their share of the last {SHARE_WINDOW_DAYS} days; 80% interval from pooled pair-level errors"
+        ),
         f"- Holdout: last {HOLDOUT_DAYS} days after {cutoff.date()} (time-based, no shuffling)",
         "- Input: sku_id (SKU-NNNNNN), warehouse_id (WH-XXX-NN), horizon 1-90",
         "- Output: horizon rows of date, predicted, lower_bound (p10), upper_bound (p90), from tomorrow UTC",
@@ -132,7 +157,7 @@ def model_card(sales, digest, cutoff, metrics, intervals, coverage, pairs) -> st
         "|---|---|---|---|---|",
     ]
     for bucket in intervals:
-        tag = bucket.replace("-", "_")
+        tag = str(bucket).replace("-", "_")
         lines.append(
             f"| {bucket} | {metrics[f'wape_model_{tag}']:.3f} | {metrics[f'wape_naive_{tag}']:.3f} "
             f"| {coverage[bucket]:.2f} | {intervals[bucket]['observations']} |"
@@ -150,15 +175,13 @@ def main() -> None:
     holdout, cutoff = holdout_frame(sales)
     metrics = evaluate(holdout)
     intervals, coverage = calibrate_intervals(holdout)
-    missing = {
-        f"{low}-{high}" for low, high in HORIZON_BUCKETS
-    } - intervals.keys()
+    missing = {f"{low}-{high}" for low, high in HORIZON_BUCKETS} - intervals.keys()
 
     if missing:
-        raise SystemExit(
-            f"No calibration data for horizon buckets: {sorted(missing)}"
-        )
-    metrics.update({f"coverage_80_{b.replace('-', '_')}": c for b, c in coverage.items()})
+        raise SystemExit(f"No calibration data for horizon buckets: {sorted(missing)}")
+    metrics.update(
+        {f"coverage_80_{b.replace('-', '_')}": c for b, c in coverage.items()}
+    )
 
     # Final model on all history.
     prophet = fit_prophet(aggregate_daily(sales))
@@ -178,24 +201,28 @@ def main() -> None:
     card_path = REGISTRY_DIR / "MODEL_CARD.md"
     card_path.write_text(card, encoding="utf-8")
     holdout_path = REGISTRY_DIR / "holdout_predictions.csv"
-    holdout[["date", "sku_id", "warehouse_id", "day", "quantity_sold", "predicted", "naive"]].to_csv(holdout_path, index=False)
+    holdout[
+        ["date", "sku_id", "warehouse_id", "day", "quantity_sold", "predicted", "naive"]
+    ].to_csv(holdout_path, index=False)
 
     example_sku, example_wh = next(iter(shares)).split("|")
 
     mlflow.set_experiment(MLFLOW_EXPERIMENT)
     with mlflow.start_run(run_name="r15_seed_production") as run:
-        mlflow.log_params({
-            "data_path": SEED_SALES_PATH.relative_to(REPO_ROOT).as_posix(),
-            "data_sha256": digest,
-            "rows": len(sales),
-            "pairs": len(shares),
-            "date_start": str(sales["date"].min().date()),
-            "date_end": str(sales["date"].max().date()),
-            "holdout_cutoff": str(cutoff.date()),
-            "holdout_days": HOLDOUT_DAYS,
-            "share_window_days": SHARE_WINDOW_DAYS,
-            "method": "prophet_top_down_pair_share",
-        })
+        mlflow.log_params(
+            {
+                "data_path": SEED_SALES_PATH.relative_to(REPO_ROOT).as_posix(),
+                "data_sha256": digest,
+                "rows": len(sales),
+                "pairs": len(shares),
+                "date_start": str(sales["date"].min().date()),
+                "date_end": str(sales["date"].max().date()),
+                "holdout_cutoff": str(cutoff.date()),
+                "holdout_days": HOLDOUT_DAYS,
+                "share_window_days": SHARE_WINDOW_DAYS,
+                "method": "prophet_top_down_pair_share",
+            }
+        )
         mlflow.log_metrics(metrics)
         mlflow.log_artifact(str(card_path))
         mlflow.log_artifact(str(holdout_path))
@@ -204,18 +231,26 @@ def main() -> None:
             python_model=DemandForecastModel(),
             artifacts={name: str(path) for name, path in artifacts.items()},
             signature=SIGNATURE,
-            input_example=pd.DataFrame([{"sku_id": example_sku, "warehouse_id": example_wh, "horizon": 3}]),
+            input_example=pd.DataFrame(
+                [{"sku_id": example_sku, "warehouse_id": example_wh, "horizon": 3}]
+            ),
             code_paths=[str(PROJECT_ROOT / "src")],
         )
 
     client = MlflowClient()
     registered = mlflow.register_model(info.model_uri, REGISTERED_MODEL_NAME)
-    client.update_model_version(REGISTERED_MODEL_NAME, registered.version, description=card)
+    client.update_model_version(
+        REGISTERED_MODEL_NAME, registered.version, description=card
+    )
     print(card)
-    print(f"MLflow run {run.info.run_id}, registered {REGISTERED_MODEL_NAME} version {registered.version}")
+    print(
+        f"MLflow run {run.info.run_id}, registered {REGISTERED_MODEL_NAME} version {registered.version}"
+    )
 
     if not metrics["wape_model_all"] <= metrics["wape_naive_all"]:
-        print("Model does not beat seasonal naive on the holdout. Registered but NOT promoted.")
+        print(
+            "Model does not beat seasonal naive on the holdout. Registered but NOT promoted."
+        )
         raise SystemExit(1)
 
     client.transition_model_version_stage(

@@ -54,6 +54,10 @@ class Costs:
         return self.unit_value * self.annual_holding_rate / DAYS_PER_YEAR
 
 
+_DEFAULT_POLICY = Policy()
+_DEFAULT_COSTS = Costs()
+
+
 def first_decision_day(first_origin: int, policy: Policy) -> int:
     """First day with enough realised forecast errors to size safety stock.
 
@@ -79,8 +83,8 @@ def simulate(
     demand: np.ndarray,
     forecasts: np.ndarray,
     first_origin: int,
-    policy: Policy = Policy(),
-    costs: Costs = Costs(),
+    policy: Policy = _DEFAULT_POLICY,
+    costs: Costs = _DEFAULT_COSTS,
     *,
     first_day: int | None = None,
 ) -> pd.DataFrame:
@@ -109,29 +113,29 @@ def simulate(
         lo = max(first_origin, newest - policy.error_window + 1)
         if newest >= lo:
             o = np.arange(lo, newest + 1)
-            actual = csum[o + 1 + window] - csum[o + 1]   # highest index used: t
+            actual = csum[o + 1 + window] - csum[o + 1]  # highest index used: t
             fc = fcum_all[o]
             ok = fc > 1e-9
             sample = actual[ok] / fc[ok]
         else:
             sample = np.empty(0)
         if len(sample) >= policy.min_error_samples:
-            ratio_q = float(np.quantile(sample, policy.service_quantile, method="higher"))
+            ratio_q = float(
+                np.quantile(sample, policy.service_quantile, method="higher")
+            )
         else:
             ratio_q = 1.0
 
         # 2b. order-up-to level and order
-        forecast_cum = fcum_all[t - 1]            # forecast made at end of day t-1
+        forecast_cum = fcum_all[t - 1]  # forecast made at end of day t-1
         forecast_cum = fcum_all[t - 1]
         if not np.isfinite(forecast_cum):
-            raise ValueError(
-                f"no forecast available for day {t} (origin {t - 1})"
-            )
+            raise ValueError(f"no forecast available for day {t} (origin {t - 1})")
         target = max(0.0, forecast_cum * ratio_q)
-        position = on_hand + arrivals[t + 1 : t + L + 1].sum()   # on hand + on order
+        position = on_hand + arrivals[t + 1 : t + L + 1].sum()  # on hand + on order
         order = float(np.ceil(target - position)) if target > position else 0.0
         if t == t0 and on_hand == 0.0 and order > 0:
-            on_hand = order                        # start fully stocked
+            on_hand = order  # start fully stocked
             order = 0.0
         arrivals[t + L] += order
 
@@ -145,22 +149,31 @@ def simulate(
     out = pd.DataFrame(
         rows,
         columns=[
-            "day", "demand", "sold", "lost", "on_hand_end",
-            "order_qty", "order_up_to", "lead_time_forecast", "safety_ratio",
+            "day",
+            "demand",
+            "sold",
+            "lost",
+            "on_hand_end",
+            "order_qty",
+            "order_up_to",
+            "lead_time_forecast",
+            "safety_ratio",
         ],
     )
     out["stockout"] = out["lost"] > 0
     return out
 
 
-def summarise(log: pd.DataFrame, costs: Costs = Costs(), mask: np.ndarray | None = None) -> dict:
+def summarise(
+    log: pd.DataFrame, costs: Costs = _DEFAULT_COSTS, mask: np.ndarray | None = None
+) -> dict:
     """The four business metrics (+ context) for a (sub)set of days."""
     sub = log if mask is None else log[mask]
     holding = float(sub["on_hand_end"].sum() * costs.holding_per_unit_day)
     lost_units = float(sub["lost"].sum())
     demand = float(sub["demand"].sum())
     return {
-        "days": int(len(sub)),
+        "days": len(sub),
         "stockout_days": int(sub["stockout"].sum()),
         "lost_units": lost_units,
         "avg_inventory": float(sub["on_hand_end"].mean()),

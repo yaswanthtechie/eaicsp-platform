@@ -3,10 +3,8 @@
 import os
 
 import pandas as pd
-
 from prophet import Prophet
 from prophet.serialize import model_to_json
-
 
 # ============================================================
 # External regressors used by Prophet
@@ -22,6 +20,7 @@ EXTERNAL_REGRESSORS = [
 # ============================================================
 # Resolve Regressors
 # ============================================================
+
 
 def resolve_regressors(regressors=None):
     """
@@ -47,9 +46,7 @@ def resolve_regressors(regressors=None):
     regressors = list(regressors)
 
     unknown_regressors = [
-        regressor
-        for regressor in regressors
-        if regressor not in EXTERNAL_REGRESSORS
+        regressor for regressor in regressors if regressor not in EXTERNAL_REGRESSORS
     ]
 
     if unknown_regressors:
@@ -61,9 +58,7 @@ def resolve_regressors(regressors=None):
         )
 
     if len(regressors) != len(set(regressors)):
-        raise ValueError(
-            "Duplicate external regressors are not allowed."
-        )
+        raise ValueError("Duplicate external regressors are not allowed.")
 
     return regressors
 
@@ -71,6 +66,7 @@ def resolve_regressors(regressors=None):
 # ============================================================
 # Train Prophet
 # ============================================================
+
 
 def train_prophet(
     train_df,
@@ -114,27 +110,16 @@ def train_prophet(
     # Resolve regressors
     # --------------------------------------------------------
 
-    selected_regressors = resolve_regressors(
-        regressors
-    )
+    selected_regressors = resolve_regressors(regressors)
 
-    print(
-        "Selected external regressors:"
-    )
+    print("Selected external regressors:")
 
     if selected_regressors:
-
         for regressor in selected_regressors:
-
-            print(
-                f" - {regressor}"
-            )
+            print(f" - {regressor}")
 
     else:
-
-        print(
-            " - None"
-        )
+        print(" - None")
 
     # --------------------------------------------------------
     # Copy dataframe
@@ -147,20 +132,10 @@ def train_prophet(
     # --------------------------------------------------------
 
     if "date" in df.columns:
-
-        df = df.rename(
-            columns={
-                "date": "ds"
-            }
-        )
+        df = df.rename(columns={"date": "ds"})
 
     if "demand" in df.columns:
-
-        df = df.rename(
-            columns={
-                "demand": "y"
-            }
-        )
+        df = df.rename(columns={"demand": "y"})
 
     # --------------------------------------------------------
     # Validate required columns
@@ -173,31 +148,20 @@ def train_prophet(
     ]
 
     missing_columns = [
-        column
-        for column in required_columns
-        if column not in df.columns
+        column for column in required_columns if column not in df.columns
     ]
 
     if missing_columns:
-
-        raise ValueError(
-            f"Missing required columns: "
-            f"{missing_columns}"
-        )
+        raise ValueError(f"Missing required columns: {missing_columns}")
 
     # --------------------------------------------------------
     # Validate dataframe
     # --------------------------------------------------------
 
     if df.empty:
+        raise ValueError("Training dataframe is empty.")
 
-        raise ValueError(
-            "Training dataframe is empty."
-        )
-
-    df["ds"] = pd.to_datetime(
-        df["ds"]
-    )
+    df["ds"] = pd.to_datetime(df["ds"])
 
     # --------------------------------------------------------
     # Create Prophet model
@@ -214,10 +178,7 @@ def train_prophet(
     # --------------------------------------------------------
 
     for regressor in selected_regressors:
-
-        model.add_regressor(
-            regressor
-        )
+        model.add_regressor(regressor)
 
     # --------------------------------------------------------
     # Training columns
@@ -233,16 +194,13 @@ def train_prophet(
     # Train model
     # --------------------------------------------------------
 
-    model.fit(
-        df[training_columns]
-    )
+    model.fit(df[training_columns])
 
     # --------------------------------------------------------
     # Save model
     # --------------------------------------------------------
 
     if save_model:
-
         os.makedirs(
             "output",
             exist_ok=True,
@@ -252,25 +210,14 @@ def train_prophet(
             "output/prophet_model.json",
             "w",
         ) as file:
+            file.write(model_to_json(model))
 
-            file.write(
-                model_to_json(model)
-            )
-
-        print(
-            "Prophet model saved: "
-            "output/prophet_model.json"
-        )
+        print("Prophet model saved: output/prophet_model.json")
 
     else:
+        print("Model save skipped.")
 
-        print(
-            "Model save skipped."
-        )
-
-    print(
-        "Prophet model trained successfully."
-    )
+    print("Prophet model trained successfully.")
 
     return model
 
@@ -278,6 +225,7 @@ def train_prophet(
 # ============================================================
 # Predict Prophet
 # ============================================================
+
 
 def predict_prophet(
     model,
@@ -312,17 +260,13 @@ def predict_prophet(
             yhat_upper
     """
 
-    print(
-        "\n========== Running Prophet Prediction =========="
-    )
+    print("\n========== Running Prophet Prediction ==========")
 
     # --------------------------------------------------------
     # Resolve regressors
     # --------------------------------------------------------
 
-    selected_regressors = resolve_regressors(
-        regressors
-    )
+    selected_regressors = resolve_regressors(regressors)
 
     # --------------------------------------------------------
     # Copy dataframe
@@ -335,51 +279,31 @@ def predict_prophet(
     # --------------------------------------------------------
 
     if df.empty:
-
-        raise ValueError(
-            "Test dataframe is empty."
-        )
+        raise ValueError("Test dataframe is empty.")
 
     # --------------------------------------------------------
     # Rename Date column
     # --------------------------------------------------------
 
     if "ds" not in df.columns:
-
         if "date" in df.columns:
-
-            df = df.rename(
-                columns={
-                    "date": "ds"
-                }
-            )
+            df = df.rename(columns={"date": "ds"})
 
         else:
+            raise ValueError("Missing 'ds' column.")
 
-            raise ValueError(
-                "Missing 'ds' column."
-            )
-
-    df["ds"] = pd.to_datetime(
-        df["ds"]
-    )
+    df["ds"] = pd.to_datetime(df["ds"])
 
     # --------------------------------------------------------
     # Validate selected external regressors
     # --------------------------------------------------------
 
     missing_regressors = [
-        regressor
-        for regressor in selected_regressors
-        if regressor not in df.columns
+        regressor for regressor in selected_regressors if regressor not in df.columns
     ]
 
     if missing_regressors:
-
-        raise ValueError(
-            "Missing external regressors: "
-            f"{missing_regressors}"
-        )
+        raise ValueError(f"Missing external regressors: {missing_regressors}")
 
     # --------------------------------------------------------
     # Create future dataframe
@@ -390,40 +314,27 @@ def predict_prophet(
         *selected_regressors,
     ]
 
-    future_df = df[
-        future_columns
-    ].copy()
+    future_df = df[future_columns].copy()
 
     print(
         "Future dataframe:",
         future_df.shape,
     )
 
-    print(
-        "Prediction regressors:"
-    )
+    print("Prediction regressors:")
 
     if selected_regressors:
-
         for regressor in selected_regressors:
-
-            print(
-                f" - {regressor}"
-            )
+            print(f" - {regressor}")
 
     else:
-
-        print(
-            " - None"
-        )
+        print(" - None")
 
     # --------------------------------------------------------
     # Generate forecast
     # --------------------------------------------------------
 
-    forecast = model.predict(
-        future_df
-    )
+    forecast = model.predict(future_df)
 
     # --------------------------------------------------------
     # Return required columns

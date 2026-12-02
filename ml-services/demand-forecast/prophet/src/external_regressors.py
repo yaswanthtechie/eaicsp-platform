@@ -33,9 +33,7 @@ def add_external_regressors(
 
     data = df.copy()
 
-    data["date"] = pd.to_datetime(
-        data["date"]
-    )
+    data["date"] = pd.to_datetime(data["date"])
 
     # ==========================================
     # Holiday Feature
@@ -43,12 +41,7 @@ def add_external_regressors(
 
     holiday_months = [11, 12]
 
-    data["is_holiday"] = (
-        data["date"]
-        .dt.month
-        .isin(holiday_months)
-        .astype(int)
-    )
+    data["is_holiday"] = data["date"].dt.month.isin(holiday_months).astype(int)
 
     # ==========================================
     # Promotion Feature
@@ -56,12 +49,7 @@ def add_external_regressors(
 
     promotion_months = [3, 6, 9, 12]
 
-    data["promotion"] = (
-        data["date"]
-        .dt.month
-        .isin(promotion_months)
-        .astype(int)
-    )
+    data["promotion"] = data["date"].dt.month.isin(promotion_months).astype(int)
 
     # ==========================================
     # Mock Weather Feature
@@ -95,39 +83,22 @@ def validate_external_regressors(
         "weather_index",
     ]
 
-    missing = [
-        column
-        for column in required_columns
-        if column not in df.columns
-    ]
+    missing = [column for column in required_columns if column not in df.columns]
 
     if missing:
-        raise ValueError(
-            f"Missing external regressors: {missing}"
-        )
+        raise ValueError(f"Missing external regressors: {missing}")
 
     if not df["is_holiday"].isin([0, 1]).all():
-        raise ValueError(
-            "is_holiday must contain only 0 or 1."
-        )
+        raise ValueError("is_holiday must contain only 0 or 1.")
 
     if not df["promotion"].isin([0, 1]).all():
-        raise ValueError(
-            "promotion must contain only 0 or 1."
-        )
+        raise ValueError("promotion must contain only 0 or 1.")
 
-    if (
-        (df["weather_index"] < 0).any()
-        or
-        (df["weather_index"] > 1).any()
-    ):
-        raise ValueError(
-            "weather_index must be between 0 and 1."
-        )
+    if (df["weather_index"] < 0).any() or (df["weather_index"] > 1).any():
+        raise ValueError("weather_index must be between 0 and 1.")
 
 
 if __name__ == "__main__":
-
     from src.data import load_sales_data
 
     df = load_sales_data()
@@ -148,6 +119,4 @@ if __name__ == "__main__":
         ].head(10)
     )
 
-    print(
-        "\nExternal regressors added successfully."
-    )
+    print("\nExternal regressors added successfully.")
