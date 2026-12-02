@@ -1,6 +1,6 @@
 prophet==1.4.0
 xgboost==3.4.1
-mlflow==3.17.2
+mlflow==3.18.0
 bentoml==1.4.39
 pandas==2.3.3
 numpy==2.5.2
