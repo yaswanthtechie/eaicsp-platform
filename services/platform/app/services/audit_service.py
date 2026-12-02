@@ -1,4 +1,5 @@
 import json
+import math
 import re
 from typing import Any
 
@@ -126,6 +127,13 @@ def _is_sensitive_key(key: str) -> bool:
     return any(sens in normalized for sens in SENSITIVE_KEY_PATTERNS)
 
 
+MAX_ACTOR_LENGTH = 255
+MAX_TARGET_LENGTH = 255
+MAX_EMAIL_LENGTH = 255
+MAX_IP_ADDRESS_LENGTH = 100
+MAX_USER_AGENT_LENGTH = 500
+
+
 def _sanitize_embedded_json(text: str) -> str:
     if "{" not in text and "[" not in text:
         return text
@@ -150,11 +158,13 @@ def _sanitize_embedded_json(text: str) -> str:
         try:
             parsed, end = decoder.raw_decode(text, start)
             if isinstance(parsed, (dict, list)):
-                parts.append(json.dumps(_sanitize_data(parsed)))
+                parts.append(
+                    json.dumps(_sanitize_data(parsed), sort_keys=True, allow_nan=False)
+                )
             else:
                 parts.append(text[start:end])
             pos = end
-        except (json.JSONDecodeError, ValueError):
+        except (json.JSONDecodeError, ValueError, TypeError):
             parts.append(text[start])
             pos = start + 1
 
@@ -168,7 +178,7 @@ def _sanitize_text(text: str) -> str:
     ):
         try:
             parsed = json.loads(trimmed)
-            return json.dumps(_sanitize_data(parsed))
+            return json.dumps(_sanitize_data(parsed), sort_keys=True, allow_nan=False)
         except (json.JSONDecodeError, ValueError, TypeError):
             pass
 
@@ -225,10 +235,11 @@ def _sanitize_data(data: Any) -> Any:
     if isinstance(data, dict):
         sanitized = {}
         for k, v in data.items():
-            if _is_sensitive_key(str(k)):
-                sanitized[k] = "[REDACTED]"
+            key_str = str(k)
+            if _is_sensitive_key(key_str):
+                sanitized[key_str] = "[REDACTED]"
             else:
-                sanitized[k] = _sanitize_data(v)
+                sanitized[key_str] = _sanitize_data(v)
         return sanitized
     if isinstance(data, (list, tuple)):
         return [_sanitize_data(item) for item in data]
@@ -236,6 +247,8 @@ def _sanitize_data(data: Any) -> Any:
         return _sanitize_text(data)
     if isinstance(data, bytes):
         return _sanitize_text(data.decode("utf-8", errors="replace"))
+    if isinstance(data, float) and not math.isfinite(data):
+        return str(data)
     if data is None or isinstance(data, (int, float, bool)):
         return data
     return _sanitize_text(str(data))
@@ -251,7 +264,7 @@ def sanitize_audit_details(details: Any) -> str | None:
 
     if isinstance(details, (dict, list, tuple)):
         sanitized = _sanitize_data(details)
-        return json.dumps(sanitized)
+        return json.dumps(sanitized, sort_keys=True, allow_nan=False)
 
     if isinstance(details, bytes):
         return _sanitize_text(details.decode("utf-8", errors="replace"))
@@ -328,39 +341,48 @@ def create_audit_log(
     # Normalize and validate outcome before constructing/inserting any record
     normalized_outcome = resolve_audit_outcome(outcome, event_type)
 
-    # Normalize actor
+    # Normalize and enforce DB column limits after sanitization/redaction
     if actor is not None:
         actor_clean = _sanitize_text(actor.strip())
-        actor_val: str | None = actor_clean.lower() if actor_clean else None
+        actor_val: str | None = (
+            actor_clean.lower()[:MAX_ACTOR_LENGTH] if actor_clean else None
+        )
     elif email is not None:
         email_clean = _sanitize_text(email.strip())
-        actor_val = email_clean.lower() if email_clean else None
+        actor_val = email_clean.lower()[:MAX_ACTOR_LENGTH] if email_clean else None
     else:
         actor_val = None
 
     # Normalize target
     if target is not None:
         target_clean = _sanitize_text(target.strip())
-        target_val: str | None = target_clean.lower() if target_clean else None
+        target_val: str | None = (
+            target_clean.lower()[:MAX_TARGET_LENGTH] if target_clean else None
+        )
     elif email is not None:
         email_clean = _sanitize_text(email.strip())
-        target_val = email_clean.lower() if email_clean else None
+        target_val = email_clean.lower()[:MAX_TARGET_LENGTH] if email_clean else None
     else:
         target_val = None
 
     # Maintain legacy email column
     if email:
         email_clean = _sanitize_text(email.strip())
-        legacy_email = email_clean.lower() if email_clean else None
+        legacy_email = email_clean.lower()[:MAX_EMAIL_LENGTH] if email_clean else None
     else:
-        legacy_email = actor_val
+        legacy_email = actor_val[:MAX_EMAIL_LENGTH] if actor_val is not None else None
 
-    # Sanitize ip_address and user_agent without breaking normal IPs or UAs
+    # Sanitize ip_address and user_agent without breaking normal IPs or UAs,
+    # then trim to DB column limits so oversized headers cannot trigger DB errors.
     sanitized_ip = (
-        _sanitize_text(ip_address.strip()) if ip_address is not None else None
+        _sanitize_text(ip_address.strip())[:MAX_IP_ADDRESS_LENGTH]
+        if ip_address is not None
+        else None
     )
     sanitized_ua = (
-        _sanitize_text(user_agent.strip()) if user_agent is not None else None
+        _sanitize_text(user_agent.strip())[:MAX_USER_AGENT_LENGTH]
+        if user_agent is not None
+        else None
     )
 
     sanitized_details = sanitize_audit_details(details)

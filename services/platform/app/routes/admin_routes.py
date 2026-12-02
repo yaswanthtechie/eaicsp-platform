@@ -614,7 +614,7 @@ def get_audit_logs(
     event_type: str | None = Query(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(
-        require_role("platform_admin", "ceo", "vp_operations")
+        require_permission_or_role("audit:read", "ceo", "vp_operations")
     ),
 ):
     query = db.query(AuthAuditLog)
@@ -965,7 +965,7 @@ def audit_export(
         description="Export format",
     ),
     current_user: User = Depends(
-        require_role("platform_admin", "ceo", "vp_operations")
+        require_permission_or_role("audit:read", "ceo", "vp_operations")
     ),
     db: Session = Depends(get_db),
 ):

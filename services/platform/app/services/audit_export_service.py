@@ -13,6 +13,7 @@ from app.models.auth_audit_logs import (
 )
 from app.services.audit_service import (
     FAILURE_EVENTS,
+    SUCCESS_EVENTS,
     sanitize_audit_details,
     sanitize_audit_text,
 )
@@ -31,20 +32,31 @@ def _csv_safe(value):
 
 
 def get_audit_outcome(event_type: str) -> str:
-    """Return canonical uppercase audit outcome for an event type."""
+    """Return legacy lowercase export outcome ('success', 'failure', or 'unknown')."""
     if event_type in FAILURE_EVENTS:
-        return AUDIT_OUTCOME_FAILURE
+        return "failure"
 
-    return AUDIT_OUTCOME_SUCCESS
+    if event_type in SUCCESS_EVENTS:
+        return "success"
+
+    return "unknown"
 
 
 def _resolve_export_outcome(audit: AuthAuditLog) -> str:
-    """Return the persisted normalized outcome or infer from event_type for legacy rows."""
-    if audit.outcome is not None:
-        try:
-            return normalize_audit_outcome(audit.outcome)
-        except ValueError:
-            return get_audit_outcome(audit.event_type)
+    """Map stored outcome to legacy lowercase export values ('success', 'failure', 'unknown')."""
+    if isinstance(audit.outcome, str):
+        cleaned = audit.outcome.strip().lower()
+        if cleaned == "unknown":
+            return "unknown"
+        if cleaned:
+            try:
+                canonical = normalize_audit_outcome(audit.outcome)
+            except ValueError:
+                return get_audit_outcome(audit.event_type)
+            if canonical == AUDIT_OUTCOME_FAILURE:
+                return "failure"
+            if canonical == AUDIT_OUTCOME_SUCCESS:
+                return "success"
     return get_audit_outcome(audit.event_type)
 
 

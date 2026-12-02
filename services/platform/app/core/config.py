@@ -15,14 +15,26 @@ ACCESS_TOKEN_EXPIRE_MINUTES = 15
 REFRESH_TOKEN_EXPIRE_DAYS = 7
 
 
-def _get_int_env(key: str, default: int) -> int:
+def _get_int_env(
+    key: str,
+    default: int,
+    *,
+    min_value: int = 1,
+    max_value: int | None = 1_000_000,
+) -> int:
     val = os.getenv(key)
     if val is None or not val.strip():
         return default
+    raw = val.strip()
     try:
-        return int(val.strip())
-    except ValueError:
-        return default
+        parsed = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"Invalid integer configuration for {key}: {val!r}") from exc
+    if parsed < min_value:
+        raise ValueError(f"Configuration {key} must be >= {min_value}, got {parsed}")
+    if max_value is not None and parsed > max_value:
+        raise ValueError(f"Configuration {key} must be <= {max_value}, got {parsed}")
+    return parsed
 
 
 # ---- Login Lockout & Rate Limiting (RH2) ----------------

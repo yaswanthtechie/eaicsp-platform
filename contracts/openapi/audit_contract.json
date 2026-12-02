@@ -198,7 +198,7 @@
     "/api/v1/admin/audit-logs": {
       "get": {
         "summary": "Legacy admin audit logs query",
-        "description": "Returns up to 500 newest-first audit log entries. Restricted strictly to `platform_admin`, `ceo`, and `vp_operations` (`auditor` is denied with HTTP 403).",
+        "description": "Returns up to 500 newest-first audit log entries. Requires `audit:read` permission (`auditor`, `platform_admin`) or executive roles (`ceo`, `vp_operations`).",
         "operationId": "getLegacyAdminAuditLogs",
         "security": [
           {
@@ -241,7 +241,7 @@
             "description": "Unauthorized"
           },
           "403": {
-            "description": "Forbidden - Admin-only policy"
+            "description": "Forbidden - Missing audit:read permission or executive role"
           },
           "422": {
             "description": "Validation Error",
@@ -259,7 +259,7 @@
     "/api/v1/admin/audit/export": {
       "get": {
         "summary": "Export compliance audit logs (CSV or JSON)",
-        "description": "Exports sanitized audit records ordered oldest-first (`created_at ASC`). Restricted strictly to `platform_admin`, `ceo`, and `vp_operations` (`auditor` is denied with HTTP 403).",
+        "description": "Exports sanitized audit records ordered oldest-first (`created_at ASC`). Requires `audit:read` permission (`auditor`, `platform_admin`) or executive roles (`ceo`, `vp_operations`).",
         "operationId": "exportAuditLogs",
         "security": [
           {
@@ -348,7 +348,7 @@
             "description": "Unauthorized"
           },
           "403": {
-            "description": "Forbidden - Admin-only policy"
+            "description": "Forbidden - Missing audit:read permission or executive role"
           },
           "422": {
             "description": "Validation Error",
@@ -498,7 +498,7 @@
           "actor_id": { "type": ["integer", "string"] },
           "actor_email": { "type": "string" },
           "action": { "type": "string" },
-          "outcome": { "type": "string", "enum": ["SUCCESS", "FAILURE"] },
+          "outcome": { "type": "string", "enum": ["success", "failure", "unknown"] },
           "ip_address": { "type": "string" },
           "details": { "type": "string" }
         }

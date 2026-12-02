@@ -701,16 +701,21 @@ def test_audit_endpoint_authorization_admin_only():
     assert r_auditor.status_code == 403
 
 
-def test_legacy_audit_endpoints_auditor_access_forbidden():
-    """Verify legacy /audit-logs and /audit/export reject auditor (403 Forbidden)
-    and permit platform administrators (platform_admin, ceo, vp_operations -> 200 OK).
+def test_legacy_audit_endpoints_allow_auditor_and_deny_unauthorized():
+    """Verify legacy /api/v1/admin/audit-logs and /api/v1/admin/audit/export use
+    require_permission_or_role('audit:read', 'ceo', 'vp_operations'):
+      - auditor (has audit:read) -> 200 OK
+      - platform_admin (has audit:read) -> 200 OK
+      - ceo, vp_operations -> 200 OK
+      - analyst, supplier (neither audit:read nor allowed admin role) -> 403 Forbidden
     """
     ceo = login_as_ceo()
     vp = login_as_vp()
 
-    # Create platform_admin and auditor test users
     admin_email = unique_email("plt_admin_legacy")
     auditor_email = unique_email("auditor_legacy")
+    analyst_email = unique_email("analyst_legacy")
+    supplier_email = unique_email("supplier_legacy")
     pwd = "TestUser@12345"
 
     create_test_user(
@@ -719,6 +724,12 @@ def test_legacy_audit_endpoints_auditor_access_forbidden():
     create_test_user(
         ceo["access_token"], email=auditor_email, password=pwd, role="auditor"
     )
+    create_test_user(
+        ceo["access_token"], email=analyst_email, password=pwd, role="analyst"
+    )
+    create_test_user(
+        ceo["access_token"], email=supplier_email, password=pwd, role="supplier"
+    )
 
     plt_admin_token = client.post(
         "/api/v1/auth/login", data={"username": admin_email, "password": pwd}
@@ -726,25 +737,54 @@ def test_legacy_audit_endpoints_auditor_access_forbidden():
     auditor_token = client.post(
         "/api/v1/auth/login", data={"username": auditor_email, "password": pwd}
     ).json()["access_token"]
+    analyst_token = client.post(
+        "/api/v1/auth/login", data={"username": analyst_email, "password": pwd}
+    ).json()["access_token"]
+    supplier_token = client.post(
+        "/api/v1/auth/login", data={"username": supplier_email, "password": pwd}
+    ).json()["access_token"]
 
-    # 1. Auditor must receive 403 on both legacy endpoints
+    # 1. Auditor with audit:read -> 200 on both existing legacy endpoints
     assert (
         client.get(
             "/api/v1/admin/audit-logs",
             headers=auth_header(auditor_token),
         ).status_code
-        == 403
+        == 200
     )
-
     assert (
         client.get(
             "/api/v1/admin/audit/export",
             headers=auth_header(auditor_token),
         ).status_code
-        == 403
+        == 200
+    )
+    assert (
+        client.get(
+            "/api/v1/admin/audit/export?output_format=json",
+            headers=auth_header(auditor_token),
+        ).status_code
+        == 200
     )
 
-    # 2. CEO -> 200 on both legacy endpoints
+    # 2. Users without audit:read and without allowed admin roles -> 403 on both endpoints
+    for unauth_token in (analyst_token, supplier_token):
+        assert (
+            client.get(
+                "/api/v1/admin/audit-logs",
+                headers=auth_header(unauth_token),
+            ).status_code
+            == 403
+        )
+        assert (
+            client.get(
+                "/api/v1/admin/audit/export",
+                headers=auth_header(unauth_token),
+            ).status_code
+            == 403
+        )
+
+    # 3. CEO -> 200 on both legacy endpoints
     assert (
         client.get(
             "/api/v1/admin/audit-logs",
@@ -760,7 +800,7 @@ def test_legacy_audit_endpoints_auditor_access_forbidden():
         == 200
     )
 
-    # 3. VP Operations -> 200 on both legacy endpoints
+    # 4. VP Operations -> 200 on both legacy endpoints
     assert (
         client.get(
             "/api/v1/admin/audit-logs",
@@ -776,7 +816,7 @@ def test_legacy_audit_endpoints_auditor_access_forbidden():
         == 200
     )
 
-    # 4. Platform Admin -> 200 on both legacy endpoints
+    # 5. Platform Admin -> 200 on both legacy endpoints
     assert (
         client.get(
             "/api/v1/admin/audit-logs",
@@ -2974,15 +3014,17 @@ def test_audit_outcome_validation_central_api_and_export():
                 }
             )
 
-        # 5. Exports use the same uppercase allowed values (SUCCESS / FAILURE)
+        # 5. Legacy export endpoint/service emits lowercase outcomes ('success' / 'failure' / 'unknown')
         exported_json = json.loads(
             export_audit_logs(
                 db, event_type=audit_service.RATE_LIMIT_EXCEEDED, output_format="json"
             )
         )
         assert exported_json
-        assert all(row["outcome"] in ("SUCCESS", "FAILURE") for row in exported_json)
-        assert exported_json[-1]["outcome"] == "FAILURE"
+        assert all(
+            row["outcome"] in ("success", "failure", "unknown") for row in exported_json
+        )
+        assert exported_json[-1]["outcome"] == "failure"
     finally:
         db.close()
 
@@ -2995,12 +3037,67 @@ def test_password_reset_concurrency_and_transaction_rollback(monkeypatch):
     3. Force-reset invalidates pending reset tokens and clears only target user attempts.
     """
     import concurrent.futures
+    import threading
 
+    import fakeredis
+    import redis
+
+    from app.core import redis_client as app_redis_client
+    from app.core import revocation_store
     from app.core.security import verify_password
     from app.core.token_cache import token_cache
     from app.models.password_reset_tokens import PasswordResetToken
     from app.models.refresh_token import RefreshToken
-    from app.services import auth_service
+    from app.services import auth_service, rate_limit_service
+
+    # Test-scoped fake Redis so rate limiting & token cache work without an
+    # external Redis server. Probes once for fakeredis Lua support; genuine Lua
+    # script or argument errors in eval() are never caught or suppressed.
+    class _UnitFakeRedis:
+        def __init__(self) -> None:
+            self._fake = fakeredis.FakeRedis(decode_responses=True)
+            self._rl_lock = threading.Lock()
+            self._rl_windows: dict[str, list[float]] = {}
+            self._lua_available = False
+            try:
+                self._lua_available = self._fake.eval("return 1", 0) == 1
+            except (redis.RedisError, ImportError, OSError):
+                self._lua_available = False
+
+        def __getattr__(self, name):
+            return getattr(self._fake, name)
+
+        def eval(self, script, numkeys, *keys_and_args):
+            if self._lua_available:
+                return self._fake.eval(script, numkeys, *keys_and_args)
+
+            # In-memory sliding-window fallback used ONLY when the fakeredis
+            # Lua runtime is unavailable (this path does not exercise Lua).
+            if script != rate_limit_service.RATE_LIMIT_SCRIPT:
+                raise ValueError("Unexpected Lua script in fallback eval()")
+            if int(numkeys) != 1 or len(keys_and_args) < 4:
+                raise ValueError(
+                    f"Expected 1 key and >=4 rate-limit args, got numkeys={numkeys}, args={len(keys_and_args)}"
+                )
+            key = str(keys_and_args[0])
+            now_ts = float(keys_and_args[1])
+            cutoff = float(keys_and_args[2])
+            max_requests = int(keys_and_args[3])
+            with self._rl_lock:
+                bucket = [ts for ts in self._rl_windows.get(key, []) if ts > cutoff]
+                if len(bucket) >= max_requests:
+                    self._rl_windows[key] = bucket
+                    return 0
+                bucket.append(now_ts)
+                self._rl_windows[key] = bucket
+                return 1
+
+    fake_redis = _UnitFakeRedis()
+    monkeypatch.setattr(app_redis_client, "redis_client", fake_redis)
+    monkeypatch.setattr(revocation_store, "get_redis", lambda: fake_redis)
+    monkeypatch.setattr("app.core.token_cache.get_redis", lambda: fake_redis)
+    monkeypatch.setattr(rate_limit_service, "get_redis", lambda: fake_redis)
+    monkeypatch.setattr(auth_service, "get_redis", lambda: fake_redis)
 
     ceo = login_as_ceo()
     email = unique_email("pw_reset_race")
@@ -3064,25 +3161,27 @@ def test_password_reset_concurrency_and_transaction_rollback(monkeypatch):
     # 1. Audit failure inside reset_password must roll back ALL changes cleanly
     cache_invalidations: list[int] = []
     orig_inv = token_cache.invalidate_user
-    monkeypatch.setattr(
-        token_cache,
-        "invalidate_user",
-        lambda u: (cache_invalidations.append(u), orig_inv(u))[1],
-    )
-    monkeypatch.setattr(
-        auth_service,
-        "create_audit_log",
-        lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("audit write failed")),
-    )
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            token_cache,
+            "invalidate_user",
+            lambda u: (cache_invalidations.append(u), orig_inv(u))[1],
+        )
+        mp.setattr(
+            auth_service,
+            "create_audit_log",
+            lambda *_a, **_kw: (_ for _ in ()).throw(
+                RuntimeError("audit write failed")
+            ),
+        )
 
-    db_fail = SessionLocal()
-    try:
-        with pytest.raises(RuntimeError, match="audit write failed"):
-            auth_service.reset_password(db_fail, reset_tok, "RolledBackPass@123")
-    finally:
-        db_fail.close()
+        db_fail = SessionLocal()
+        try:
+            with pytest.raises(RuntimeError, match="audit write failed"):
+                auth_service.reset_password(db_fail, reset_tok, "RolledBackPass@123")
+        finally:
+            db_fail.close()
 
-    monkeypatch.undo()
     assert cache_invalidations == []
 
     db_after_fail = SessionLocal()
@@ -3201,3 +3300,345 @@ def test_password_reset_concurrency_and_transaction_rollback(monkeypatch):
         json={"token": pending_tok, "new_password": "StaleTokenPass@123"},
     )
     assert stale_reset.status_code == 400
+
+
+def test_audit_export_legacy_lowercase_outcomes_and_compatibility():
+    """Verify CSV and JSON audit exports preserve legacy lowercase outcome values
+    ('success', 'failure', 'unknown') including legacy rows with missing or unknown
+    outcomes, while internal DB/API representations remain canonical uppercase.
+    """
+    import csv
+    import io
+    from types import SimpleNamespace
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.database import Base
+    from app.services.audit_export_service import (
+        _resolve_export_outcome,
+        export_audit_logs,
+        get_audit_outcome,
+    )
+
+    assert get_audit_outcome(LOGIN_SUCCESS) == "success"
+    assert get_audit_outcome(LOGIN_FAILED) == "failure"
+    assert get_audit_outcome("LEGACY_UNRECOGNIZED_EVENT") == "unknown"
+
+    # Legacy objects with missing, blank, or 'unknown' outcomes
+    assert (
+        _resolve_export_outcome(
+            SimpleNamespace(outcome="unknown", event_type=LOGIN_SUCCESS)
+        )
+        == "unknown"
+    )
+    assert (
+        _resolve_export_outcome(
+            SimpleNamespace(outcome=" UNKNOWN ", event_type=LOGIN_FAILED)
+        )
+        == "unknown"
+    )
+    assert (
+        _resolve_export_outcome(
+            SimpleNamespace(outcome=None, event_type="LEGACY_CUSTOM_ACTION")
+        )
+        == "unknown"
+    )
+    assert (
+        _resolve_export_outcome(SimpleNamespace(outcome="", event_type=LOGIN_FAILED))
+        == "failure"
+    )
+    assert (
+        _resolve_export_outcome(SimpleNamespace(outcome=None, event_type=LOGIN_SUCCESS))
+        == "success"
+    )
+
+    # Isolated DB for legacy raw-SQL rows so the shared append-only session table
+    # keeps only canonical SUCCESS/FAILURE rows expected by AuditLogResponse.
+    legacy_engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=legacy_engine)
+    LegacySession = sessionmaker(bind=legacy_engine)
+    legacy_event = f"LEGACY_UNKNOWN_{uuid.uuid4().hex[:6].upper()}"
+    legacy_db = LegacySession()
+    try:
+        legacy_db.execute(
+            text(
+                "INSERT INTO auth_audit_logs (event_type, email, outcome, details) "
+                "VALUES (:evt, :email, :outcome, :details)"
+            ),
+            {
+                "evt": legacy_event,
+                "email": unique_email("exp_unk"),
+                "outcome": "unknown",
+                "details": "legacy unrecognized action",
+            },
+        )
+        legacy_db.execute(
+            text(
+                "INSERT INTO auth_audit_logs (event_type, email, outcome, details) "
+                "VALUES (:evt, :email, :outcome, :details)"
+            ),
+            {
+                "evt": "CUSTOM_UNMAPPED_EVENT",
+                "email": unique_email("exp_blank_unk"),
+                "outcome": "",
+                "details": "legacy missing outcome for unmapped event",
+            },
+        )
+        legacy_db.commit()
+
+        json_unk = json.loads(
+            export_audit_logs(legacy_db, output_format="json", limit=100)
+        )
+        assert len(json_unk) == 2
+        assert all(row["outcome"] == "unknown" for row in json_unk)
+
+        csv_unk = list(
+            csv.DictReader(
+                io.StringIO(
+                    export_audit_logs(legacy_db, output_format="csv", limit=100)
+                )
+            )
+        )
+        assert len(csv_unk) == 2
+        assert all(row["outcome"] == "unknown" for row in csv_unk)
+    finally:
+        legacy_db.close()
+        legacy_engine.dispose()
+
+    ceo = login_as_ceo()
+    marker_success = unique_email("exp_succ")
+    marker_fail = unique_email("exp_fail")
+
+    db = SessionLocal()
+    try:
+        succ_row = create_audit_log(
+            db,
+            event_type=LOGIN_SUCCESS,
+            email=marker_success,
+            outcome="SUCCESS",
+            details={"password": "TopSecretValue", "note": "ok"},
+        )
+        fail_row = create_audit_log(
+            db,
+            event_type=LOGIN_FAILED,
+            email=f"=cmd|'{marker_fail}",
+            outcome="FAILURE",
+            details="=1+1 password=LeakTest",
+        )
+        db.commit()
+        assert succ_row.outcome == "SUCCESS"
+        assert fail_row.outcome == "FAILURE"
+
+        # Verify JSON & CSV export returns lowercase success/failure with redaction & CSV safety
+        json_succ = json.loads(
+            export_audit_logs(
+                db, event_type=LOGIN_SUCCESS, output_format="json", limit=5000
+            )
+        )
+        matched_succ = [
+            r for r in json_succ if r["actor_email"] == marker_success.lower()
+        ]
+        assert matched_succ and matched_succ[-1]["outcome"] == "success"
+        assert "TopSecretValue" not in matched_succ[-1]["details"]
+
+        csv_fail = export_audit_logs(
+            db, event_type=LOGIN_FAILED, output_format="csv", limit=5000
+        )
+        csv_rows = list(csv.DictReader(io.StringIO(csv_fail)))
+        matched_fail = [r for r in csv_rows if marker_fail.lower() in r["actor_email"]]
+        assert matched_fail
+        assert matched_fail[-1]["outcome"] == "failure"
+        assert matched_fail[-1]["actor_email"].startswith("'=")
+        assert matched_fail[-1]["details"].startswith("'=")
+        assert "LeakTest" not in matched_fail[-1]["details"]
+    finally:
+        db.close()
+
+    # HTTP /api/v1/admin/audit/export returns lowercase; /api/v1/audit returns uppercase
+    r_http_json = client.get(
+        f"/api/v1/admin/audit/export?output_format=json&event_type={LOGIN_FAILED}&limit=5",
+        headers=auth_header(ceo["access_token"]),
+    )
+    assert r_http_json.status_code == 200
+    assert r_http_json.json() and all(
+        r["outcome"] == "failure" for r in r_http_json.json()
+    )
+
+    r_http_csv = client.get(
+        f"/api/v1/admin/audit/export?output_format=csv&event_type={LOGIN_SUCCESS}&limit=5",
+        headers=auth_header(ceo["access_token"]),
+    )
+    assert r_http_csv.status_code == 200
+    http_csv_rows = list(csv.DictReader(io.StringIO(r_http_csv.text)))
+    assert http_csv_rows and all(r["outcome"] == "success" for r in http_csv_rows)
+
+    r_audit_api = client.get(
+        f"/api/v1/audit?event={LOGIN_SUCCESS}&limit=5",
+        headers=auth_header(ceo["access_token"]),
+    )
+    assert r_audit_api.status_code == 200
+    assert all(item["outcome"] == "SUCCESS" for item in r_audit_api.json()["items"])
+
+
+def test_audit_log_field_length_truncation_and_oversized_user_agent_login():
+    """Verify actor (255), target (255), and user_agent (500) are safely trimmed after
+    sanitization without exposing trailing secrets, normal lengths are unchanged,
+    and failed logins with oversized User-Agent return 401 rather than 500.
+    """
+    db = SessionLocal()
+    try:
+        normal_actor = "Normal.Actor@Example.com"
+        normal_target = "Normal.Target@Example.com"
+        normal_ua = "Mozilla/5.0 (Platform Test)"
+        normal_row = create_audit_log(
+            db,
+            event_type=LOGIN_SUCCESS,
+            actor=normal_actor,
+            target=normal_target,
+            email=normal_actor,
+            user_agent=normal_ua,
+        )
+        db.commit()
+        assert normal_row.actor == normal_actor.lower()
+        assert normal_row.target == normal_target.lower()
+        assert normal_row.user_agent == normal_ua
+
+        # Oversized values with embedded secrets placed past and across the boundary
+        oversized_actor = f"ActorPrefix_{'A' * 250}_password=ActorSecretValue99"
+        oversized_target = f"TargetPrefix_{'T' * 250}_Bearer TokenSecret99"
+        oversized_ua = (
+            f"UA/{'X' * 490} Authorization: Bearer VerySecretTokenValue123456 "
+            f"password=AnotherSecretValue999 {'Y' * 50}"
+        )
+
+        trimmed_row = create_audit_log(
+            db,
+            event_type=LOGIN_FAILED,
+            actor=oversized_actor,
+            target=oversized_target,
+            email=oversized_actor,
+            user_agent=oversized_ua,
+            details="oversized field check",
+        )
+        db.commit()
+        db.refresh(trimmed_row)
+
+        assert trimmed_row.actor is not None
+        assert len(trimmed_row.actor) == 255
+        assert trimmed_row.actor.startswith("actorprefix_")
+        assert "actorsecretvalue99" not in trimmed_row.actor
+
+        assert trimmed_row.target is not None
+        assert len(trimmed_row.target) == 255
+        assert trimmed_row.target.startswith("targetprefix_")
+        assert "tokensecret99" not in trimmed_row.target
+
+        assert trimmed_row.email is not None
+        assert len(trimmed_row.email) == 255
+
+        assert trimmed_row.user_agent is not None
+        assert len(trimmed_row.user_agent) == 500
+        assert "VerySecretTokenValue123456" not in trimmed_row.user_agent
+        assert "AnotherSecretValue999" not in trimmed_row.user_agent
+    finally:
+        db.close()
+
+    # Failed login with >500-char User-Agent must return 401, not 500
+    email = unique_email("oversized_ua_login")
+    long_ua = f"OversizedAgent/{'Z' * 1100} token=SensitiveHeaderSecret"
+    resp = client.post(
+        "/api/v1/auth/login",
+        data={"username": email, "password": "WrongPassword"},
+        headers={"User-Agent": long_ua},
+    )
+    assert resp.status_code == 401
+
+    db_chk = SessionLocal()
+    try:
+        logged = (
+            db_chk.query(AuthAuditLog)
+            .filter(
+                AuthAuditLog.email == email.lower(),
+                AuthAuditLog.event_type == LOGIN_FAILED,
+            )
+            .order_by(AuthAuditLog.id.desc())
+            .first()
+        )
+        assert logged is not None
+        assert logged.user_agent is not None
+        assert len(logged.user_agent) == 500
+        assert "SensitiveHeaderSecret" not in logged.user_agent
+    finally:
+        db_chk.close()
+
+
+def test_audit_details_deterministic_json_serialization():
+    """Verify JSON details serialization is deterministic and valid RFC 8259 JSON
+    while preserving plain-text Text column compatibility.
+    """
+    d1 = sanitize_audit_details(
+        {"z": 1, "a": {"y": 2, "x": 3}, 10: "numeric_key", "password": "secret"}
+    )
+    d2 = sanitize_audit_details(
+        {"password": "secret", 10: "numeric_key", "a": {"x": 3, "y": 2}, "z": 1}
+    )
+    assert d1 is not None and d1 == d2
+    parsed = json.loads(d1)
+    assert parsed == {
+        "10": "numeric_key",
+        "a": {"x": 3, "y": 2},
+        "password": "[REDACTED]",
+        "z": 1,
+    }
+
+    # Non-finite floats become valid JSON strings (no bare NaN/Infinity tokens)
+    nan_serialized = sanitize_audit_details({"metric": float("nan")})
+    assert nan_serialized is not None
+    assert json.loads(nan_serialized) == {"metric": "nan"}
+
+    # Plain string details remain readable text
+    assert sanitize_audit_details("Login Successful") == "Login Successful"
+
+
+def test_security_int_env_validation(monkeypatch):
+    """Verify security-sensitive integer environment variables fail loudly on
+    invalid/non-positive/out-of-range values while preserving defaults when absent or blank.
+    """
+    import importlib
+
+    from app.core import config as app_config
+
+    key = "LOGIN_LOCKOUT_THRESHOLD"
+
+    with monkeypatch.context() as mp:
+        # Absent or blank -> default
+        mp.delenv(key, raising=False)
+        assert app_config._get_int_env(key, 5) == 5
+        mp.setenv(key, "   ")
+        assert app_config._get_int_env(key, 5) == 5
+
+        # Valid positive integer
+        mp.setenv(key, " 7 ")
+        assert app_config._get_int_env(key, 5) == 7
+
+        # Invalid strings, zero, negative, and out-of-range rejected loudly
+        for bad_val in ("abc", "3.5", "true", "0", "-1", "1000001"):
+            mp.setenv(key, bad_val)
+            with pytest.raises(ValueError):
+                app_config._get_int_env(key, 5)
+
+    # Module-level reload raises ValueError on invalid configured security threshold
+    try:
+        for env_name in (
+            "LOGIN_LOCKOUT_THRESHOLD",
+            "LOGIN_LOCKOUT_WINDOW_MINUTES",
+            "LOGIN_LOCKOUT_DURATION_MINUTES",
+            "LOGIN_RATE_LIMIT_PER_MINUTE",
+        ):
+            with monkeypatch.context() as mp:
+                mp.setenv(env_name, "0")
+                with pytest.raises(ValueError):
+                    importlib.reload(app_config)
+    finally:
+        importlib.reload(app_config)
