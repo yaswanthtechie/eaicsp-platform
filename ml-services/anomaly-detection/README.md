@@ -2621,6 +2621,89 @@ What this says: the rule is right on the patterns it was built for, and it does 
 
 Tests: `tests/test_sales_anomaly_cause.py` (zero stock gives stockout_driven, stock available gives demand_driven, missing snapshot gives unknown, spikes get no cause, the event and the contract, incidents, the batch job, the seed files) and `tests/test_sales_anomaly_cause_eval.py`.
 
+# Round 16 - Anomaly incidents: grouping, cooldown and lifecycle (#401)
+
+One problem that lasts five days used to be five alerts on a dashboard. The anomaly days of one product at one warehouse are now grouped into an **incident** that opens, updates and resolves, and one `anomaly.incident` event is published for each state change. `anomaly.sales.detected` is published exactly as before; nothing that consumes it changes.
+
+## The rules
+
+An incident is the anomaly days of one SKU, one warehouse and one type (`spike` or `drop`; a spike and a drop of the same product are two incidents). All numbers are in `src/config.py`:
+
+| setting | default | meaning |
+|---|---|---|
+| `INCIDENT_MAX_GAP_DAYS` (N) | 3 | a day joins the open incident when it comes at most N days after the incident's last day (1 = only the next day) |
+| `INCIDENT_RESOLVE_AFTER_DAYS` (M) | 7 | the incident is **resolved** when M days have passed since its last anomaly day with no new one (the last day of the data counts) |
+| `INCIDENT_COOLDOWN_DAYS` (K) | 7 | after an incident resolves, no new one is opened for the same key for K days (counted from the day it resolved) unless the new anomaly has severity `high` |
+
+| state | when |
+|---|---|
+| `open` | the first anomaly day |
+| `updated` | a new day was added; the severity is the highest of the days, so a rise in severity always comes with a new day |
+| `resolved` | M quiet days |
+
+- M must be larger than N (checked at start-up). Keep it larger than N + 1 as well: a day just outside the gap then opens a second incident while the first is quiet but not resolved yet (both are open for a few days, the old one resolves on schedule). With M = N + 1 the same day would resolve the first incident and fall into its cooldown.
+- A day inside the cooldown is not stored; the run summary counts it (`held by cooldown`). The same days are held again on a re-run.
+- A `resolved` incident keeps `last_seen` = its last anomaly day, not the day it resolved.
+- These grouping numbers are separate from `RUN_GAP_DAYS` (7), which decides the first-day-only `anomaly.sales.detected` events and is not changed. One long run can therefore be one sales event and two incidents.
+
+## One event per state change, and a re-run sends nothing
+
+Each run compares what an event would say now (state, severity, last day, count) with the last event of that incident and writes a new one only when it differs. A run that covers several days sends the net change once: the first event of an incident that is still going says `open` even when it already has several days, and an incident that is already over is announced as `resolved`. Consumers keep the latest event per `incident_id` and treat an unknown id as new.
+
+History is not rewritten: an anomaly day that is not newer than the last day of the key's latest incident is ignored. That is why running the same file again, or a longer file that still holds the old days, changes nothing.
+
+Events are written in the same transaction as the incident state (status `pending`) and marked `published` after delivery. If the job dies in between, or Kafka is down, the next run sends the same event again with the **same `event_id`** (at-least-once; consumers de-duplicate on `event_id`). With `--last-days N`, incidents that were never announced and whose last day is older than the last N days are stored, but their event is recorded as `skipped` and never sent, as for `anomaly.sales.detected`. An incident that was announced always gets its later events (its resolve too), so a dashboard never keeps one open for ever.
+
+The `incident_id` is `INC-` plus 12 hex characters of a hash of the SKU, warehouse, type and first day, so the same data always gives the same ids.
+
+## Where it is stored
+
+Postgres, schema `anomaly`, created by the Alembic migration in `alembic/versions/` (same pattern as `services/inventory/`). The JSONL ledger is still used for `anomaly.sales.detected` only; incidents do not use it.
+
+| table | content |
+|---|---|
+| `anomaly.incidents` | one row per incident: id, key, state, severity, `first_seen`, `last_seen`, `anomaly_count`, `resolved_on` |
+| `anomaly.incident_days` | the anomaly days of each incident (a day is counted once) |
+| `anomaly.incident_events` | every event (full envelope), with status `pending`, `published` or `skipped` |
+| `anomaly.alembic_version` | the migration version (inside the schema, so it never clashes with another service's) |
+
+The connection comes from the environment: `ANOMALY_DATABASE_URL` (a fake value is in `.env.example`; use your own user and password, never commit them). Only one job at a time changes incident state (Postgres advisory lock).
+
+## Contract
+
+`contracts/events/anomaly.incident.v1.json` and its example: `incident_id`, `sku_id`, `warehouse_id`, `type`, `state`, `severity`, `first_seen`, `last_seen`, `anomaly_count`, in the standard envelope. Topic `anomaly.incident`, key `sku_id|warehouse_id`. New event, so nothing existing is changed.
+
+## Run it
+
+From `ml-services/anomaly-detection`, with `ANOMALY_DATABASE_URL` set:
+
+    python -m alembic upgrade head
+    python -m src.sales_anomaly_batch --input <sales.csv> --last-days 7 --incidents
+    python -m src.sales_anomaly_batch --input <sales.csv> --last-days 7 --incidents --no-kafka --events-log output/sales_events.jsonl --incident-events-log output/incident_events.jsonl
+    python -m src.sales_anomaly_batch --input <sales.csv> --incidents --dry-run
+
+- Incident tracking is on only with `--incidents`; without it the batch job behaves exactly as before.
+- Like the ledger, an empty incident table needs `--last-days N` (recommended) or `--publish-all` on the first run; otherwise the whole history would go out as live incident events.
+- `--dry-run` rolls everything back and sends nothing; the run line says how many events it would send.
+- The run line shows `incidents: <opened> opened, <updated> updated, <resolved> resolved, <n> held by cooldown, sent <n> events`; the same counts go to MLflow (`incidents_opened`, `incidents_updated`, `incidents_resolved`, `incident_suppressed_by_cooldown`, `incident_events_sent`).
+- `python -m alembic downgrade base` removes the tables again.
+
+## Tests
+
+`tests/test_sales_incidents.py` (no database needed: the same tables run on SQLite files with an attached `anomaly` database): five consecutive days give one incident, a gap longer than N gives two, resolve after M quiet days, cooldown blocks a low-severity reopen (and not a high one), a re-run is idempotent, a failed delivery is re-sent with the same `event_id`, `--last-days` skips old incidents, the events validate against the contract, the batch and the command line.
+
+`tests/test_sales_incidents_postgres.py` runs the Alembic migration on a real Postgres, checks that it matches the table definitions in the code (`alembic check`), that it can be undone, and the same scenarios. It is marked `integration` and skipped without a throwaway database:
+
+    $env:ANOMALY_TEST_DATABASE_URL = "postgresql+psycopg2://<user>:<password>@localhost:5432/<throwaway database>"
+    python -m pytest tests/test_sales_incidents_postgres.py -o addopts= -m integration
+    
+## Not done / limits
+
+- The anomaly CI workflow has no Postgres service, so the Postgres tests do not run there (they run locally); adding one is a change to the workflow, which belongs to its owner.
+- Incident state is kept per key only for the latest incident; a day older than it is never added later (data that is corrected after the fact does not change past incidents).
+- The cause of a drop (R16-K2) is on the `anomaly.sales.detected` event, not on the incident event.
+- Dashboards and consumers do not show incidents yet; that is a separate issue for their owner.
+
 # Future Improvements
 
 Potential future enhancements include:
@@ -2743,7 +2826,7 @@ The validated continuous-lifecycle results are:
 ## Test suite
 
 ```text
-985 passed
+1107 passed
 3 warnings
 0 failures
 ```

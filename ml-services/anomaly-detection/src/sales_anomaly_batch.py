@@ -32,6 +32,15 @@ Run (from anywhere; the ledger path does not depend on the working directory):
     python -m src.sales_anomaly_batch --input <sales.csv> --dry-run
     python -m src.sales_anomaly_batch --input <sales.csv> --no-kafka --events-log output/sales_events.jsonl --last-days 7
 
+Incidents (R16-K3): with --incidents the anomaly days are also grouped into
+incidents (open, updated, resolved) kept in Postgres, and one anomaly.incident
+event is published for each state change (see src/sales_incidents.py). The
+database comes from ANOMALY_DATABASE_URL; run `alembic upgrade head` first.
+anomaly.sales.detected is published exactly as before. Re-running publishes
+nothing new. Like the ledger, an empty incident table needs --last-days N or
+--publish-all on the first run.
+    python -m src.sales_anomaly_batch --input <sales.csv> --last-days 7 --incidents
+
 Detector: v1 (default) or v2 (festival-aware, R16-K1), chosen by the environment
 variable SALES_ANOMALY_DETECTOR_VERSION (see src/config.py). Each version logs
 its own MLflow run (sales-anomaly-batch, sales-anomaly-batch-v2).
@@ -49,7 +58,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
+from sqlalchemy.exc import SQLAlchemyError
 
+from . import sales_incident_store, sales_incidents
 from .sales_anomaly_cause import (
     CAUSE_COLUMNS,
     CAUSES,
@@ -74,6 +85,7 @@ from .sales_anomaly_tracking import (
     tracking_uri,
 )
 from .sales_anomaly_versions import detect, detector_version, tracking_params
+from .sales_incident_events import EVENT_TYPE as INCIDENT_EVENT_TYPE
 
 log = logging.getLogger("sales_anomaly_batch")
 
@@ -349,6 +361,19 @@ def _log_to_mlflow(args, summary):
             metrics["setup_precision"] = setup["precision"]
             metrics["setup_recall"] = setup["recall"]
 
+    tracking = summary.get("incident_tracking")
+
+    if tracking is not None:
+        metrics.update(
+            {
+                "incidents_opened": tracking["opened"],
+                "incidents_updated": tracking["updated"],
+                "incidents_resolved": tracking["resolved"],
+                "incident_suppressed_by_cooldown": tracking["suppressed_by_cooldown"],
+                "incident_events_sent": tracking["events_sent"],
+            }
+        )
+
     # v1 keeps its run name; v2 logs as its own run, so the two never mix.
     safe_log_run(
         "sales-anomaly-batch" if version == "v1" else f"sales-anomaly-batch-{version}",
@@ -359,6 +384,7 @@ def _log_to_mlflow(args, summary):
             "last_days": args.last_days,
             "publish_all": args.publish_all,
             "inventory": str(args.inventory) if args.inventory else "none",
+            "incidents": bool(getattr(args, "incidents", False)),
         },
         data_start=summary["data_start"],
         data_end=summary["data_end"],
@@ -377,6 +403,8 @@ def run(
     dry_run=False,
     reference=None,
     on_hand=None,
+    incident_engine=None,
+    incident_publisher=None,
 ):
     """
     Detect anomalies in sales and publish the new ones.
@@ -395,6 +423,12 @@ def run(
     cause, and
     results has every anomaly day with its own cause, the incident's cause and
     the on-hand values used. Without it nothing changes.
+
+    incident_engine (a SQLAlchemy engine on the anomaly schema) turns on the
+    incident tracking of R16-K3: the anomaly days are grouped into incidents,
+    their state is stored, and one anomaly.incident event per state change is
+    sent to incident_publisher (src/sales_incidents.py). summary["incident_tracking"]
+    has the counts. The anomaly.sales.detected events below are not affected.
 
     reference is a sales frame of the setup window. The drift check only warns;
     nothing in it can stop events from being published.
@@ -440,6 +474,17 @@ def run(
 
     if reference is not None:
         summary["drift"] = _check_drift(reference, scores)
+
+    if incident_engine is not None:
+        # Also when there is no anomaly today: quiet incidents must resolve.
+        summary["incident_tracking"] = sales_incidents.track(
+            incident_engine,
+            anomalies,
+            scores["date"].max(),
+            publisher=incident_publisher,
+            last_days=last_days,
+            dry_run=dry_run,
+        )
 
     if incidents.empty:
         return summary
@@ -508,6 +553,21 @@ def run(
     return summary
 
 
+def _incident_line(tracking, dry_run):
+    """The part of the run line about incidents (empty without --incidents)."""
+
+    if tracking is None:
+        return ""
+
+    return (
+        f"  incidents: {tracking['opened']} opened, {tracking['updated']} updated, "
+        f"{tracking['resolved']} resolved, "
+        f"{tracking['suppressed_by_cooldown']} held by cooldown, "
+        f"{'would send' if dry_run else 'sent'} "
+        f"{tracking['events_created'] if dry_run else tracking['events_sent']} events"
+    )
+
+
 def main(argv=None):
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -549,6 +609,19 @@ def main(argv=None):
         default=None,
         help="Write every anomaly day found, with cause and on-hand values used, to this CSV.",
     )
+    parser.add_argument(
+        "--incidents",
+        action="store_true",
+        help="Also group the anomaly days into incidents (open, updated, "
+        "resolved), kept in Postgres, and publish one anomaly.incident event "
+        "per state change. Needs ANOMALY_DATABASE_URL and `alembic upgrade head`.",
+    )
+    parser.add_argument(
+        "--incident-events-log",
+        default=None,
+        help="Write the anomaly.incident events to this JSON-lines file as well "
+        "(or instead of Kafka with --no-kafka).",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--no-kafka", action="store_true")
     parser.add_argument("--events-log", default=None)
@@ -587,6 +660,53 @@ def main(argv=None):
         except (OSError, ValueError) as error:
             parser.error(f"Cannot read --inventory: {error}")
 
+    incident_engine = None
+    incident_publishers = []
+
+    if args.incidents:
+        try:
+            incident_engine = sales_incident_store.make_engine()
+
+            with incident_engine.connect() as conn:
+                incidents_empty = sales_incident_store.is_empty(conn)
+        except sales_incident_store.IncidentDatabaseNotConfigured as error:
+            parser.error(str(error))
+        except SQLAlchemyError as error:
+            parser.error(
+                "Cannot use the incident tables (is the database up and "
+                f"`alembic upgrade head` done?): {error.__class__.__name__}"
+            )
+
+        if (
+            incidents_empty
+            and args.last_days is None
+            and not args.publish_all
+            and not args.dry_run
+        ):
+            parser.error(
+                "The incident table is empty, so this would publish the "
+                "whole history as incident events. Pass --last-days N "
+                "(recommended) or --publish-all."
+            )
+
+        if not args.dry_run:
+            if not args.no_kafka:
+                incident_publishers.append(
+                    KafkaSalesEventPublisher(
+                        os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"),
+                        INCIDENT_EVENT_TYPE,
+                    )
+                )
+
+            if args.incident_events_log:
+                incident_publishers.append(JsonlEventLog(args.incident_events_log))
+
+            if not incident_publishers:
+                parser.error(
+                    "Nothing to publish incident events to: drop --no-kafka or "
+                    "set --incident-events-log."
+                )
+
     ledger = PublishedLedger(args.ledger)
 
     if (
@@ -596,7 +716,7 @@ def main(argv=None):
         and not args.dry_run
     ):
         ledger.close()
-        for publisher in publishers:
+        for publisher in [*publishers, *incident_publishers]:
             publisher.close()
         parser.error(
             "The ledger is empty, so this would publish the whole history as "
@@ -620,11 +740,16 @@ def main(argv=None):
             dry_run=args.dry_run,
             reference=reference,
             on_hand=on_hand,
+            incident_engine=incident_engine,
+            incident_publisher=FanOutPublisher(incident_publishers),
         )
     finally:
         ledger.close()
-        for publisher in publishers:
+        for publisher in [*publishers, *incident_publishers]:
             publisher.close()
+
+        if incident_engine is not None:
+            incident_engine.dispose()
 
     if args.results_out:
         Path(args.results_out).parent.mkdir(parents=True, exist_ok=True)
@@ -646,6 +771,7 @@ def main(argv=None):
         f"older than --last-days: {summary['outside_window']}  "
         f"not canonical ids: {summary['skipped_ids']}  "
         f"drift: {drift_label}"
+        + _incident_line(summary.get("incident_tracking"), args.dry_run)
         + (
             "  causes: " + ", ".join(f"{n} {c}" for n, c in summary["causes"].items())
             if summary["causes"]
