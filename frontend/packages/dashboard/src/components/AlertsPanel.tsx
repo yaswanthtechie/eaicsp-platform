@@ -547,6 +547,26 @@ function AlertsPanelBody({
 
   return (
     <>
+      {/* Show paused status in all disconnected states, not just the alerts card. */}
+      {!connected && !isConnecting && (
+        <p
+          role="status"
+          aria-live="polite"
+          style={{
+            color: colors.warning,
+            fontSize: 13,
+            padding: space.sm,
+            margin: 0,
+            marginBottom: space.sm,
+            background: colors.surface,
+            borderRadius: radius.md,
+            border: `1px solid ${colors.warning}`,
+          }}
+        >
+          Live updates paused
+        </p>
+      )}
+
       {isConnecting ? (
         <div
           role="status"
@@ -639,6 +659,24 @@ function AlertsPanelBody({
           >
             No Alerts Available.
           </h2>
+
+          {!connected && onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              style={{
+                marginTop: space.md,
+                background: colors.primary,
+                color: colors.bg,
+                border: "none",
+                borderRadius: radius.sm,
+                padding: `${space.sm}px ${space.md}px`,
+                cursor: "pointer",
+              }}
+            >
+              Retry connection
+            </button>
+          )}
         </div>
       ) : (
         <Dialog.Root

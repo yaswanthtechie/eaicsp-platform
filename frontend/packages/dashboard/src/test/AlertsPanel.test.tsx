@@ -68,6 +68,18 @@ describe("AlertsPanel", () => {
     expect(screen.getByText("Disconnected")).toBeInTheDocument();
   });
 
+  it("shows live updates paused when disconnected and not connecting", () => {
+    render(
+      <AlertsPanel
+        {...defaultProps}
+        connected={false}
+        isConnecting={false}
+      />,
+    );
+
+    expect(screen.getByText("Live updates paused")).toBeInTheDocument();
+  });
+
   it("shows connecting status", () => {
     render(<AlertsPanel {...defaultProps} isConnecting={true} alerts={[]} />);
 
