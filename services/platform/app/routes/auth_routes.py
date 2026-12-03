@@ -1,5 +1,6 @@
 import logging
 from datetime import UTC, datetime
+from typing import cast
 
 import jwt
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
@@ -112,12 +113,15 @@ def login(
 
 @router.post("/refresh", response_model=AccessTokenResponse)
 def refresh_token(
-    request: Request,
     body: RefreshRequest,
     db: Session = Depends(get_db),
+    request: Request = cast(Request, None),
 ):
-    client_ip = get_client_ip(request)
-    user_agent = request.headers.get("user-agent")
+    request_obj: Request | None = request
+    client_ip = get_client_ip(request_obj) if request_obj is not None else None
+    user_agent = (
+        request_obj.headers.get("user-agent") if request_obj is not None else None
+    )
     return rotate_refresh_token(
         db=db,
         raw_token=body.refresh_token,
