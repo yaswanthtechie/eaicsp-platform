@@ -52,4 +52,4 @@ Compared with the commit your branch started from (the merge-base), each changed
 | `response_removed` | an API response status or media type was deleted |
 | `schema_removed` | an OpenAPI component schema was deleted |
 
-Adding an optional field passes. To make a breaking change, add a new version file (`v2` next to `v1`), keep `v1` unchanged, and tell the consumers on their issue first.   
+Adding an optional field passes. To make a breaking change, add a new version file (`v2` next to `v1`), keep `v1` unchanged, and tell the consumers on their issue first.
