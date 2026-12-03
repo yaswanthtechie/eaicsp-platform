@@ -603,7 +603,7 @@ def test_inventory_stock_low_rejects_invalid_and_non_canonical_payloads():
         _validate(schema, bad_sku)
 
     bad_wh = json.loads(json.dumps(example))
-    bad_wh["payload"]["warehouse_id"] = "WH-1"
+    bad_wh["payload"]["warehouse_id"] = "WH-1"  # noncanonical-ok
     with pytest.raises(jsonschema.ValidationError):
         _validate(schema, bad_wh)
 
