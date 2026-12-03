@@ -14,7 +14,7 @@ frontend/
             |    ├── auth.ts
             |    ├── kpis.ts
             |    ├── inventory.ts
-            |    ├── supplierScoreCard.ts
+            |    ├── supplierScorecard.ts
             |    └── dashboardGraphql.ts
             ├── components/
             │   ├── AlertsPanel.tsx
@@ -26,6 +26,7 @@ frontend/
             │   ├── ForecastAccuracy.tsx
             │   ├── InventoryHealth.tsx
             |   ├── NarrativeInsights.tsx
+            |   ├── PWAUpdatePrompt.tsx
             │   ├── SupplierRisk.tsx
             │   ├── ShipmentStatus.tsx
             │   ├── SupplierRiskDistribution.tsx
@@ -33,6 +34,7 @@ frontend/
             |   ├── KpiGrid.tsx
             |   ├── OfflineBanner.tsx
             │   ├── Skeleton.tsx
+            |   ├── visuallyHidden.ts
             |   ├── Login.tsx
             |   ├── export/
             │   |   ├── ExportCsvButton.tsx
@@ -83,6 +85,7 @@ frontend/
             |   ├── AnalyticsKpiPanel.test.tsx
             |   ├── App.role.test.tsx
             |   ├── authRefresh.test.ts
+            |   ├── clearUserData.test.ts
             |   ├── ExportCsv.test.tsx
             |   ├── ExportCsvButton.test.tsx
             |   ├── ExportPdf.test.tsx
@@ -97,6 +100,8 @@ frontend/
             |   ├── kpiSnapshot.test.tsx
             |   ├── kpis.test.ts
             |   ├── mergeAlerts.test.ts
+            |   ├── OfflineBanner.test.tsx
+            |   ├── PWAUpdatePrompt.test.tsx
             |   ├── setup.ts
             |   ├── SupplierRiskDistribution.test.tsx
             │   ├── SupplierRisk.test.tsx
@@ -104,19 +109,24 @@ frontend/
             |   ├── dashboardGraphql.test.tsx
             │   ├── AlertMapper.test.tsx
             |   ├── theme.test.tsx
+            |   ├── useOnlineStatus.test.tsx
             |   └── useWebSocket.test.ts
             ├── utils/
+            |   ├── clearUserData.ts
             │   ├── exportCsv.ts
             |   ├── exportPdf.ts
             |   ├── insights.ts
             |   ├── alertMapper.ts
+            |   ├── analyticsKpiSnapshot.ts
             |   ├── mergeAlert.ts
+            |   ├── supplierScorecardSnapshot.ts
             │   └── kpiSnapshot.ts
             │
             ├── App.tsx
             ├── main.tsx
             ├── index.css
             ├── theme.tsx
+            ├── vite-env.d.ts
             └── tokens.ts
         ├── playwright.c3.config.ts
         ├── playwright.auth.config.ts
@@ -526,16 +536,19 @@ The dashboard refreshes the access token before it expires using the Platform re
 
 A minimum interval between token refresh attempts prevents repeated refresh requests when the client clock is inaccurate.
 
-During logout, the local authentication session is cleared before the Platform logout request is sent.
+During logout:
 
-If a token refresh finishes after logout, its result is ignored to prevent restoring the logged-out session.
-Logout:
+1. Clears the local user data and authentication session.
 
-1. Calls the Platform logout endpoint.
-2. Clears the local authentication session.
+2. Sends the logout request to the Platform service.
+
 3. Returns the user to the login screen.
 
-If the refresh fails or the session has expired, the user is returned to the login screen with a session-expired message.If the authentication service is unavailable,the dashboard keeps the user signed in and retries the refresh later.
+If the Platform logout request fails, the local logout remains complete.
+
+If a token refresh finishes after logout, its result is ignored to prevent restoring the logged-out session.
+
+If the refresh fails or the session has expired, the user is returned to the login screen with a session-expired message. If the authentication service is unavailable, the dashboard keeps the user signed in and retries the refresh later.
 
 ## Authentication Error Handling
 
@@ -825,6 +838,12 @@ The profiler results show the measured dashboard components and their actual ren
 
 These measurements were captured directly using React DevTools Profiler and provide a baseline for future performance monitoring and optimization.
 
+### Accessibility testing with keyboard and NVDA
+
+During the accessibility hardening, I tested dashboard navigation using the keyboard and NVDA screen reader. I checked the alert announcements, severity levels, focus indicators, drawer navigation, and table accessibility. Critical alerts were correctly announced by NVDA, and keyboard interactions such as opening and closing the alert drawer, Escape handling, and focus navigation worked as expected. I also checked that the inventory table could be reached using the keyboard and that chart data remained accessible to screen readers.
+
+These checks helped confirm that the accessibility improvements were working correctly during manual testing.
+
 
 # 10. TypeScript Strict Mode
 
@@ -931,7 +950,7 @@ The complete 12,000-item inventory dataset is not stored in localStorage. Only t
 
 When the application is offline and a saved snapshot is available, the dashboard displays the saved KPI values and shows a clear status message such as:
 
-> Offline — showing data from 07:10 PM
+> Offline, data from 07:10 PM
 
 The timestamp is generated from the saved snapshot time rather than being hard-coded.
 
@@ -999,7 +1018,7 @@ The browser will show the PWA install option when the application meets the brow
 > **Note:** `npm run dev` is used for normal development, but PWA installation and service-worker behavior should be verified using the production build with `npm run preview`.
 
 
-### Lighthouse Audit
+### Lighthouse Audit - Mobile
 
 A Lighthouse audit was run against the production preview of the dashboard using Lighthouse **13.5.0** with mobile emulation.
 
@@ -1239,11 +1258,11 @@ npm run test:e2e
 
 Test verification completed successfully.
 
-* Vitest: 28 test files, 270/270 tests passed
+* Vitest: 33 test files, 309/309 tests passed
 * Playwright Dashboard E2E: 4/4 tests passed
 * Authentication E2E: 14/14 passed with valid credentials.
 * Live Alerts WebSocket: 1/1 test  passed.
-* Total: 289 tests passed across the four reported test groups.
+* Total: 328 tests passed across the four reported test groups.
 
 The authentication tests are run separately using
 npm run test:e2e:auth.
@@ -1748,3 +1767,201 @@ Added tests for sorting, missing delivery data, supplier risk details, and API f
 - Verified the risk endpoint for 60 suppliers; three currently returned populated risk scores.
 - Verified the performance endpoint for 60 suppliers; on-time delivery data was unavailable because no purchase orders were recorded.
 - Missing backend data is displayed as unavailable instead of using fabricated values.
+
+# R16 [C1] — Dashboard Accessibility Hardening (WCAG 2.1 AA)
+
+## Overview
+
+Improved Executive Dashboard accessibility under R16, C1 (#429), focusing on keyboard navigation, screen-reader support, visual accessibility, accessible tables, and charts.
+
+### 1. Keyboard Navigation & Focus
+
+- Verified keyboard navigation using Tab and Shift+Tab.
+- Improved logical navigation order across dashboard controls and interactive elements.
+- Added a consistent visible focus indicator using `:focus-visible`.
+- Added a focus color token in `src/tokens.ts` and corresponding CSS variable in `src/index.css`.
+- Applied a 2px focus outline with offset for better visibility.
+
+### 2. Alert Accessibility
+
+- Added screen-reader announcements based on alert severity.
+- Critical alerts use assertive announcements.
+- Warning and Info alerts use polite announcements.
+- Added a 3-second throttle to reduce excessive announcements.
+
+### 3. Alert Details Drawer
+
+- Improved keyboard accessibility and dialog behavior.
+- Supports Escape to close the drawer.
+- Traps keyboard focus inside the drawer.
+- Returns focus to the triggering alert after closing.
+- Verified drawer behavior manually using keyboard navigation and NVDA.
+
+### 4. Table Accessibility
+
+- Improved table headers and accessible table structures.
+- Added `aria-sort` for Supplier Scorecard sorting.
+- Added accessible names to sorting and expansion controls.
+- Improved virtualized Inventory Table ARIA structure.
+- Ensured interactive inventory rows are keyboard accessible.
+
+### 5. Chart Accessibility
+
+Added accessible data tables below charts to provide alternatives to visual chart data.
+
+- **Forecast Chart:** Predicted, actual, and confidence-bound values.
+- **Forecast Accuracy:** Accuracy and target values.
+- **Supplier Risk Distribution:** Supplier counts by risk level.
+
+### 6. Accessible Controls & States
+
+- Improved accessible names and control states.
+- Verified keyboard interaction for filters, KPI tiles, and interactive elements.
+- Improved accessibility of loading, empty, and error states.
+- Ensured alert severity is communicated through readable text, not just colors.
+- Made Inventory Heatmap items keyboard accessible with Enter and Space.
+
+### 7. Color Contrast Improvements
+
+Reviewed dashboard colors against WCAG contrast requirements.
+
+| Element | Before | After |
+|---|---:|---:|
+| Retry button text | 3.05:1 | 5.20:1 |
+| Border against Surface | 1.23:1 | 3.02:1 |
+
+- Improved Retry button text contrast.
+- Updated border color from `#232B3E` to `#5B6680`.
+- Reviewed success and danger badge contrast.
+
+### 8. Automated Accessibility Checks
+
+- Installed and configured `vitest-axe`.
+- Added automated axe accessibility checks to applicable dashboard component tests.
+- Covered dashboard views including Alerts, Supplier Scorecard, Inventory, Forecast Charts, Supplier Risk, and other rendered UI components.
+- Excluded API, hooks, and utility-only tests where rendered UI is not applicable.
+
+### 9. Manual Keyboard & NVDA Verification
+
+- Keyboard navigation and visible focus — verified.
+- Filter and KPI interactions — verified.
+- Alert announcements and severity — verified.
+- Drawer focus trap, Escape, and focus return — verified.
+- Supplier table headings and sorting announcements — verified.
+- Inventory table navigation — verified.
+
+### Outcome
+
+Improved keyboard accessibility, screen-reader support, contrast, table semantics, chart data accessibility, and automated accessibility coverage across the Executive Dashboard without changing business logic, API contracts, or data flows.
+
+# R16 [C2] — PWA Offline Hardening
+
+## Overview
+
+Hardened the existing PWA to support offline dashboard access, API caching, service-worker updates, and recovery after network interruptions.
+
+### 1. Service Worker and Updates
+
+- Changed `registerType` from `autoUpdate` to `prompt`.
+- Workbox precaches the application shell and static assets.
+- Added an update prompt so users can reload when a new version is available.
+- Retained the existing manifest and icons.
+
+### 2. API Caching
+
+Configured Workbox `NetworkFirst` caching for:
+
+- `/api/v1/analytics`
+- `/api/v1/inventory`
+- `/api/v1/suppliers`
+
+| Setting | Value |
+|---|---|
+| Cache name | `dashboard-api-cache` |
+| Maximum entries | 100 |
+| Cache expiry | 24 hours |
+| Cached responses | HTTP 200 only |
+
+Fresh network responses are preferred. Cached responses are used as a fallback when the network is unavailable.
+
+### 3. Offline Data
+
+The dashboard preserves the latest successful data for:
+
+- Dashboard KPIs and analytics KPIs.
+- Supplier Scorecard.
+- Product and warehouse names.
+
+An offline banner displays the saved data timestamp. Live alerts display **Live updates paused** when disconnected.
+
+The Supplier Scorecard uses its saved snapshot when a network request fails or the server returns an HTTP 5xx error. Authentication errors such as HTTP 401 and 403 are displayed as errors instead of showing potentially outdated supplier data.
+
+### 4. Reconnection
+
+When connectivity returns:
+
+- Dashboard data is refreshed.
+- The offline banner clears when the connection is available and there is no server error.
+- The existing WebSocket `retryConnection()` method is used when reconnection is needed.
+
+### 5. Logout Cache Cleanup
+
+Logout clears:
+
+- Dashboard and analytics KPI snapshots.
+- Supplier Scorecard snapshots.
+- Product and warehouse name snapshots.
+- The `dashboard-api-cache` runtime cache.
+- The local authentication session.
+
+The Workbox application-shell cache is preserved. Authentication tokens are not stored by the service worker.
+
+### 6. Verification
+
+- Verified offline dashboard loading and cached data.
+- Verified offline banner and live-alert status.
+- Verified data refresh and WebSocket recovery after reconnecting.
+- Verified cache cleanup on logout.
+- Production build completed successfully.
+
+### 7. Testing and Run Commands
+
+Run the following commands from `frontend/packages/dashboard`:
+
+**Production build**
+
+```powershell
+npm run build
+npm run preview
+```
+
+Open the preview URL(`http://localhost:4173`) shown in the terminal.
+```
+
+**Manual PWA verification**
+
+Using Chrome DevTools:
+
+1. Open **Application → Manifest** and verify the app name, icons, and installability.
+2. Open **Application → Service Workers** and verify the service worker is activated.
+3. Open **Application → Cache Storage** and verify `dashboard-api-cache` exists.
+4. Load the dashboard, then enable **Network → Offline** and verify cached data and the offline banner.
+5. Restore the connection and verify data refresh and WebSocket reconnection.
+6. Log out and verify that the runtime API cache and local data snapshots are cleared.
+
+### Lighthouse Results - Desktop
+
+Lighthouse 13.5.0 — Desktop:
+
+| Category | Score |
+|---|---:|
+| Performance | **77** |
+| Accessibility | **99** |
+| Best Practices | **96** |
+| SEO | **82** |
+
+Performance is 77 after lazy-loading Supplier Scorecard and Supplier Risk Distribution.
+
+PWA installability and service-worker activation were verified separately in Chrome DevTools.
+
+The Workbox cache uses URL-only cache keys through `cacheKeyWillBeUsed`. This prevents the original request's Authorization header from being retained in cached request entries. Verified using Chrome DevTools Cache Storage: cached requests had no Authorization header.

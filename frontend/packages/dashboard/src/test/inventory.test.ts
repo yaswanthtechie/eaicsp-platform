@@ -36,6 +36,7 @@ describe("C7 Inventory name lookups", () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
+    localStorage.clear();
 
     fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

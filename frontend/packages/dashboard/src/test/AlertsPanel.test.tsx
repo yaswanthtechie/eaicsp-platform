@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { axe } from "vitest-axe";
 import AlertsPanel from "../components/AlertsPanel";
+import { ALERT_ANNOUNCE_CLEAR_MS, ALERT_ANNOUNCE_THROTTLE_MS } from "../config/alerts";
 import type { AlertMessage } from "../types/forecast";
 
 vi.mock("../components/Skeleton", () => ({
@@ -64,6 +66,18 @@ describe("AlertsPanel", () => {
     render(<AlertsPanel {...defaultProps} connected={false} />);
 
     expect(screen.getByText("Disconnected")).toBeInTheDocument();
+  });
+
+  it("shows live updates paused when disconnected and not connecting", () => {
+    render(
+      <AlertsPanel
+        {...defaultProps}
+        connected={false}
+        isConnecting={false}
+      />,
+    );
+
+    expect(screen.getByText("Live updates paused")).toBeInTheDocument();
   });
 
   it("shows connecting status", () => {
@@ -306,7 +320,7 @@ describe("AlertsPanel", () => {
     expect(alertItem).toBeInTheDocument();
   });
 
-    it("auto-dismisses the alerts on screen, not hidden ones", () => {
+  it("auto-dismisses the alerts on screen, not hidden ones", () => {
     vi.useFakeTimers();
     try {
       const onRemove = vi.fn();
@@ -398,5 +412,148 @@ describe("AlertsPanel", () => {
     expect(dialog).toHaveTextContent("SKU-000123");
     expect(dialog).toHaveTextContent("WH-BLR-01");
     expect(dialog).not.toHaveTextContent("undefined");
+  });
+
+  describe("live announcements", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function liveAlert(
+      i: number,
+      severity: AlertMessage["severity"] = "warning",
+      message = `${severity} message ${i}.`,
+    ): AlertMessage {
+      return { ...alert, id: `live-${severity}-${i}`, severity, message };
+    }
+
+    function liveRegion(level: "polite" | "assertive"): HTMLElement {
+      const region = document.querySelector<HTMLElement>(
+        `[aria-live="${level}"][aria-atomic="true"]`,
+      );
+
+      if (!region) {
+        throw new Error(`No ${level} live region`);
+      }
+
+      return region;
+    }
+
+    function waitForAnnouncement(ms = ALERT_ANNOUNCE_CLEAR_MS) {
+      act(() => {
+        vi.advanceTimersByTime(ms);
+      });
+    }
+
+    it("keeps the live regions mounted with no alerts and announces the first critical alert", () => {
+      const { rerender } = render(
+        <AlertsPanel {...defaultProps} isConnecting={true} alerts={[]} />,
+      );
+
+      const region = liveRegion("assertive");
+
+      rerender(<AlertsPanel {...defaultProps} alerts={[]} />);
+      rerender(
+        <AlertsPanel {...defaultProps} alerts={[liveAlert(1, "critical")]} />,
+      );
+      waitForAnnouncement();
+
+      expect(liveRegion("assertive")).toBe(region);
+      expect(region).toHaveTextContent(/critical alert/i);
+      expect(region).toHaveTextContent("critical message 1.");
+    });
+
+    it("announces warning alerts politely", () => {
+      const { rerender } = render(<AlertsPanel {...defaultProps} alerts={[]} />);
+
+      rerender(<AlertsPanel {...defaultProps} alerts={[liveAlert(1)]} />);
+      waitForAnnouncement();
+
+      expect(liveRegion("polite")).toHaveTextContent(/warning alert/i);
+      expect(liveRegion("polite")).toHaveTextContent("warning message 1.");
+    });
+
+    it("sums up a burst of warnings in one announcement", () => {
+      const { rerender } = render(<AlertsPanel {...defaultProps} alerts={[]} />);
+
+      let list: AlertMessage[] = [];
+
+      for (let i = 1; i <= 31; i += 1) {
+        list = [liveAlert(i), ...list];
+        rerender(<AlertsPanel {...defaultProps} alerts={list} />);
+        waitForAnnouncement(50);
+      }
+
+      waitForAnnouncement(ALERT_ANNOUNCE_THROTTLE_MS);
+
+      const text = liveRegion("polite").textContent ?? "";
+
+      expect(text).toMatch(/^30 new alerts\. Latest: warning alert: .*warning message 31\.$/);
+      expect(text.match(/alert:/g)).toHaveLength(1);
+    });
+
+    it("announces a throttled warning later without waiting for another alert", () => {
+      const { rerender } = render(<AlertsPanel {...defaultProps} alerts={[]} />);
+
+      rerender(<AlertsPanel {...defaultProps} alerts={[liveAlert(1)]} />);
+      waitForAnnouncement(1000);
+      rerender(
+        <AlertsPanel {...defaultProps} alerts={[liveAlert(2), liveAlert(1)]} />,
+      );
+      waitForAnnouncement();
+
+      expect(liveRegion("polite")).toHaveTextContent("warning message 1.");
+
+      waitForAnnouncement(ALERT_ANNOUNCE_THROTTLE_MS);
+
+      expect(liveRegion("polite")).toHaveTextContent("warning message 2.");
+    });
+
+    it("reads a second alert with the same text again", () => {
+      const first = liveAlert(1, "critical", "Cold chain breach.");
+      const second = liveAlert(2, "critical", "Cold chain breach.");
+      const { rerender } = render(<AlertsPanel {...defaultProps} alerts={[]} />);
+
+      rerender(<AlertsPanel {...defaultProps} alerts={[first]} />);
+      waitForAnnouncement();
+      rerender(<AlertsPanel {...defaultProps} alerts={[second, first]} />);
+      waitForAnnouncement(0);
+
+      expect(liveRegion("assertive")).toBeEmptyDOMElement();
+
+      waitForAnnouncement();
+
+      expect(liveRegion("assertive")).toHaveTextContent("Cold chain breach.");
+    });
+  });
+
+  it("closes the alert drawer with Escape", () => {
+    render(<AlertsPanel {...defaultProps} />);
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /press enter to view details/i,
+      }),
+    );
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    fireEvent.keyDown(screen.getByRole("dialog"), {
+      key: "Escape",
+    });
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("has no accessibility violations", async () => {
+    const { container } = render(<AlertsPanel {...defaultProps} />);
+
+    const results = await axe(container);
+
+    expect(results.violations).toEqual([]);
   });
 });

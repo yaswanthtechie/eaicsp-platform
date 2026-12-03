@@ -72,9 +72,7 @@ def test_health_is_200_when_model_loaded(monkeypatch):
 
 
 def test_valid_request_matches_contract(monkeypatch):
-    response = make_client(monkeypatch).get(
-        URL, params=OK_PARAMS, headers=KEY
-    )
+    response = make_client(monkeypatch).get(URL, params=OK_PARAMS, headers=KEY)
 
     assert response.status_code == 200
     body = response.json()
@@ -109,9 +107,7 @@ def test_valid_request_matches_contract(monkeypatch):
 
 
 def test_missing_api_key_returns_401_contract_error(monkeypatch):
-    response = make_client(monkeypatch, auth_ok=False).get(
-        URL, params=OK_PARAMS
-    )
+    response = make_client(monkeypatch, auth_ok=False).get(URL, params=OK_PARAMS)
 
     assert response.status_code == 401
     assert response.json() == {
@@ -130,12 +126,8 @@ def test_missing_api_key_returns_401_contract_error(monkeypatch):
         (URL, {"horizon": 2}),
     ],
 )
-def test_bad_parameters_return_400_invalid_parameter(
-    monkeypatch, url, params
-):
-    response = make_client(monkeypatch).get(
-        url, params=params, headers=KEY
-    )
+def test_bad_parameters_return_400_invalid_parameter(monkeypatch, url, params):
+    response = make_client(monkeypatch).get(url, params=params, headers=KEY)
 
     assert response.status_code == 400
     assert set(response.json()) == {"error_code", "message"}
@@ -193,11 +185,8 @@ def test_non_ascii_api_key_returns_401_not_500(monkeypatch):
     assert response.json()["error_code"] == "UNAUTHORIZED"
 
 
-
 def test_admin_reload_requires_api_key(monkeypatch):
-    response = make_client(monkeypatch, auth_ok=False).post(
-        "/admin/reload-model"
-    )
+    response = make_client(monkeypatch, auth_ok=False).post("/admin/reload-model")
 
     assert response.status_code == 401
     assert response.json()["error_code"] == "UNAUTHORIZED"
@@ -215,6 +204,7 @@ def test_admin_reload_loads_production_model(monkeypatch):
         "model_name": "demand_forecast",
         "model_version": "8",
     }
+
 
 def test_health_reports_degraded_when_cached_model_is_loaded(monkeypatch):
     client = make_client(monkeypatch)
@@ -250,6 +240,7 @@ def test_forecast_succeeds_when_cached_model_is_degraded(monkeypatch):
     assert response.status_code == 200
     assert response.json()["model_name"] == "demand_forecast"
     assert response.json()["model_version"] == "7"
+
 
 def test_health_reports_healthy_when_model_is_ready(monkeypatch):
     response = make_client(monkeypatch).get("/health")

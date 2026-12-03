@@ -8,13 +8,15 @@ from src.inventory_sim import Costs, Policy, first_decision_day, simulate, summa
 from src.walk_forward_forecasts import (
     build_walk_forward_forecasts,
     naive_ma_forecasts,
-    walk_forward_prophet_weights,
     naive_weekly_forecasts,
+    walk_forward_prophet_weights,
 )
 
 H = 10
 FIRST_ORIGIN = 120
-POLICY = Policy(lead_time=3, service_quantile=0.9, error_window=60, min_error_samples=20)
+POLICY = Policy(
+    lead_time=3, service_quantile=0.9, error_window=60, min_error_samples=20
+)
 
 
 def _series(n=420, seed=0):
@@ -32,7 +34,7 @@ def test_naive_forecasts_only_use_past():
     y = _series()
     cut = 250
     y2 = y.copy()
-    y2[cut + 1 :] = 1e9                      # corrupt everything after origin `cut`
+    y2[cut + 1 :] = 1e9  # corrupt everything after origin `cut`
     for fn in (naive_weekly_forecasts, naive_ma_forecasts):
         a = fn(y, np.arange(FIRST_ORIGIN, len(y) - 1), H)
         b = fn(y2, np.arange(FIRST_ORIGIN, len(y) - 1), H)
@@ -42,11 +44,12 @@ def test_naive_forecasts_only_use_past():
 def test_naive_weekly_is_same_weekday_last_week():
     y = np.arange(100, dtype=float)
     f = naive_weekly_forecasts(y, np.array([50]), 9)
-    assert f[50, 0] == y[44]                 # day 51 -> day 44
-    assert f[50, 6] == y[50]                 # day 57 -> day 50
-    assert f[50, 7] == y[44]                 # day 58 -> day 44 (not 51)
+    assert f[50, 0] == y[44]  # day 51 -> day 44
+    assert f[50, 6] == y[50]  # day 57 -> day 50
+    assert f[50, 7] == y[44]  # day 58 -> day 44 (not 51)
     for k in range(1, 10):
-        assert (50 + k - 7 * np.ceil(k / 7)) <= 50   # never a future day
+        assert (50 + k - 7 * np.ceil(k / 7)) <= 50  # never a future day
+
 
 @pytest.mark.parametrize(
     "make_forecast",
@@ -65,9 +68,20 @@ def test_simulation_never_reads_future_demand(make_forecast):
     a = simulate(y, make_forecast(y, origins, H), FIRST_ORIGIN, POLICY)
     b = simulate(y2, make_forecast(y2, origins, H), FIRST_ORIGIN, POLICY)
 
-    cols = ...  # Restore the original comparison columns from your test.
+    cols = ["order_qty", "order_up_to", "lead_time_forecast", "safety_ratio"]
 
-    # Restore both original assertions here, unchanged.
+    before_change = a["day"] < T
+    through_change_day = a["day"] <= T
+
+    pd.testing.assert_frame_equal(
+        a.loc[before_change].reset_index(drop=True),
+        b.loc[before_change].reset_index(drop=True),
+    )
+    pd.testing.assert_frame_equal(
+        a.loc[through_change_day, cols].reset_index(drop=True),
+        b.loc[through_change_day, cols].reset_index(drop=True),
+    )
+
 
 def test_conservation_and_no_negative_stock():
     y = _series()
@@ -77,7 +91,9 @@ def test_conservation_and_no_negative_stock():
     start = log.on_hand_end.shift(1)
     arrivals = log.order_qty.shift(POLICY.lead_time).fillna(0)
     ok = log.index > POLICY.lead_time + 1
-    assert np.allclose((log.on_hand_end - start - arrivals + log.sold)[ok], 0, atol=1e-9)
+    assert np.allclose(
+        (log.on_hand_end - start - arrivals + log.sold)[ok], 0, atol=1e-9
+    )
 
 
 def test_perfect_forecast_beats_naive_on_cost():
@@ -90,7 +106,7 @@ def test_perfect_forecast_beats_naive_on_cost():
     p = summarise(simulate(y, perfect, FIRST_ORIGIN, POLICY))
     q = summarise(simulate(y, _naive(y), FIRST_ORIGIN, POLICY))
     assert p["total_cost"] <= q["total_cost"]
-    assert p["lost_units"] == 0              # perfect foresight never stocks out
+    assert p["lost_units"] == 0  # perfect foresight never stocks out
 
 
 def test_higher_service_quantile_means_more_stock_fewer_lost_sales():
@@ -106,13 +122,17 @@ def test_holding_cost_assumption():
     c = Costs(unit_value=10.0, annual_holding_rate=0.20)
     assert c.holding_per_unit_day == pytest.approx(10 * 0.2 / 365)
     log = pd.DataFrame(
-        {"demand": [10.0, 10.0], "sold": [10.0, 10.0], "lost": [0.0, 0.0],
-         "on_hand_end": [100.0, 200.0], "stockout": [False, False]}
+        {
+            "demand": [10.0, 10.0],
+            "sold": [10.0, 10.0],
+            "lost": [0.0, 0.0],
+            "on_hand_end": [100.0, 200.0],
+            "stockout": [False, False],
+        }
     )
     m = summarise(log, c)
     assert m["holding_cost"] == pytest.approx(300 * 10 * 0.2 / 365)
     assert m["avg_inventory"] == 150 and m["stockout_days"] == 0
-
 
 
 @pytest.mark.parametrize("cut", [365, 380, 395])  # refit day, mid-block, next refit day
@@ -121,12 +141,12 @@ def test_model_forecasts_only_use_past_data(cut):
     n = 420
     y = _series(n=n, seed=7)
     dates = pd.date_range("2020-01-01", periods=n, freq="D")
-    kwargs = dict(horizon=H, refit_every=30)
+    kwargs = {"horizon": H, "refit_every": 30}
 
     a = build_walk_forward_forecasts(dates, y, 365, **kwargs)
 
     y2 = y.copy()
-    y2[cut + 1:] = y2[cut + 1:] * 5 + 1000  # everything after the origin changes
+    y2[cut + 1 :] = y2[cut + 1 :] * 5 + 1000  # everything after the origin changes
 
     b = build_walk_forward_forecasts(dates, y2, 365, **kwargs)
 
@@ -139,24 +159,24 @@ def test_model_forecasts_only_use_past_data(cut):
         "naive_ma28",
     ):
         np.testing.assert_allclose(
-            a[name][:cut + 1],
-            b[name][:cut + 1],
+            a[name][: cut + 1],
+            b[name][: cut + 1],
             rtol=1e-9,
             err_msg=name,
         )
+
+
 def test_walk_forward_weights_use_only_realised_errors():
     n, first, refit = 500, 120, 7
     y = _series(n=n, seed=11)
 
     good = np.full((n, H), np.nan)
     for o in range(first, n - 1):
-        w = y[o + 1:o + 1 + H]
+        w = y[o + 1 : o + 1 + H]
         good[o] = np.pad(w, (0, H - len(w)), constant_values=w[-1])
 
     bad = good * 1.5
-    w1 = walk_forward_prophet_weights(
-        y, good, bad, first, refit, lookback=60
-    )
+    w1 = walk_forward_prophet_weights(y, good, bad, first, refit, lookback=60)
 
     assert w1[first] == 0.5  # no realised errors yet: default weight
     assert w1[-2] == 1.0  # the accurate forecast wins once errors are known
@@ -165,7 +185,7 @@ def test_walk_forward_weights_use_only_realised_errors():
     # any peek poisons the weight.
     for start in range(first, n - 1, refit):
         y_unknown = y.copy()
-        y_unknown[start + 1:] = np.nan
+        y_unknown[start + 1 :] = np.nan
         w2 = walk_forward_prophet_weights(
             y_unknown, good, bad, first, refit, lookback=60
         )
@@ -184,11 +204,13 @@ def test_missing_forecast_raises_instead_of_ordering_nothing():
 
 
 def _write_group_csv(path, dates, qty):
-    pd.DataFrame({
-        "group": "g1",
-        "date": dates,
-        "quantity_sold": qty,
-    }).to_csv(path, index=False)
+    pd.DataFrame(
+        {
+            "group": "g1",
+            "date": dates,
+            "quantity_sold": qty,
+        }
+    ).to_csv(path, index=False)
 
 
 def test_tiers_from_csv_rejects_duplicate_date_hiding_a_gap(tmp_path):
@@ -231,11 +253,10 @@ def test_forecast_cache_name_changes_with_data_and_config(monkeypatch):
 
 def test_simulation_results_are_logged_to_mlflow(tmp_path):
     import mlflow
+
     import src.business_value_simulation as bv
 
-    mlflow.set_tracking_uri(
-        f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}"
-    )
+    mlflow.set_tracking_uri(f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}")
     mlflow.create_experiment(
         bv.MLFLOW_EXPERIMENT,
         artifact_location=(tmp_path / "artifacts").as_uri(),
@@ -243,21 +264,29 @@ def test_simulation_results_are_logged_to_mlflow(tmp_path):
 
     tier, approach = "slow movers (~5/day)", "ensemble"
 
-    headline = pd.DataFrame([{
-        "tier": tier,
-        "approach": approach,
-        "stockout_days": 3,
-        "lost_units": 9.0,
-        "avg_inventory": 14.5,
-        "holding_cost": 88.4,
-    }])
+    headline = pd.DataFrame(
+        [
+            {
+                "tier": tier,
+                "approach": approach,
+                "stockout_days": 3,
+                "lost_units": 9.0,
+                "avg_inventory": 14.5,
+                "holding_cost": 88.4,
+            }
+        ]
+    )
 
-    equal = pd.DataFrame([{
-        "tier": tier,
-        "approach": approach,
-        "lead_time": 7,
-        "avg_inventory_needed": 13.4,
-    }])
+    equal = pd.DataFrame(
+        [
+            {
+                "tier": tier,
+                "approach": approach,
+                "lead_time": 7,
+                "avg_inventory_needed": 13.4,
+            }
+        ]
+    )
 
     report = tmp_path / "metrics_headline.csv"
     headline.to_csv(report, index=False)
@@ -269,9 +298,7 @@ def test_simulation_results_are_logged_to_mlflow(tmp_path):
         [report],
     )
 
-    run = mlflow.search_runs(
-        experiment_names=[bv.MLFLOW_EXPERIMENT]
-    ).iloc[0]
+    run = mlflow.search_runs(experiment_names=[bv.MLFLOW_EXPERIMENT]).iloc[0]
 
     assert run["params.unit_value"] == "10.0"
     assert run["metrics.slow_movers_5_day.ensemble.lost_units"] == 9.0
@@ -311,34 +338,36 @@ def test_summary_names_the_tiers_where_the_forecast_does_not_help():
     }.items():
         for approach, s in stock.items():
             # A 3-day lead-time row first: summary must only read the 7-day rows.
-            rows.append({
-                "tier": tier,
-                "approach": approach,
-                "lead_time": 3,
-                "avg_inventory_needed": s / 2,
-                "holding_cost_over_window": s * 3,
-                "window_days": 1116,
-            })
-            rows.append({
-                "tier": tier,
-                "approach": approach,
-                "lead_time": 7,
-                "avg_inventory_needed": s,
-                "holding_cost_over_window": s * 6,
-                "window_days": 1108,
-            })
+            rows.append(
+                {
+                    "tier": tier,
+                    "approach": approach,
+                    "lead_time": 3,
+                    "avg_inventory_needed": s / 2,
+                    "holding_cost_over_window": s * 3,
+                    "window_days": 1116,
+                }
+            )
+            rows.append(
+                {
+                    "tier": tier,
+                    "approach": approach,
+                    "lead_time": 7,
+                    "avg_inventory_needed": s,
+                    "holding_cost_over_window": s * 6,
+                    "window_days": 1108,
+                }
+            )
 
     equal = pd.DataFrame(rows)
     v = tier_verdicts(equal).set_index("tier")["verdict"]
 
     assert v["fast"] == "the ensemble pays off"
-    assert v["medium"].startswith(
-        "forecasting helps, but the ensemble adds nothing"
-    )
+    assert v["medium"].startswith("forecasting helps, but the ensemble adds nothing")
     assert v["slow"].startswith("little or no gain")
 
     text = build_summary(
         equal,
         {"unit_value": 10.0, "annual_holding_rate": 0.2},
     )
-    assert "slow: little or no gain" in text and "1108 days" in text        
+    assert "slow: little or no gain" in text and "1108 days" in text

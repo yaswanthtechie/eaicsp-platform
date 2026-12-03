@@ -113,9 +113,7 @@ def test_non_numeric_demand_fails_gracefully():
 
 def test_empty_history_fails_gracefully():
 
-    history = pd.DataFrame(
-        columns=["ds", "y"]
-    )
+    history = pd.DataFrame(columns=["ds", "y"])
 
     with pytest.raises(
         ValueError,
@@ -150,14 +148,7 @@ def test_prediction_interval_is_valid():
         history_df=history,
     )
 
-    assert len(
-        result["forecast"]
-    ) == 3
+    assert len(result["forecast"]) == 3
 
     for row in result["forecast"]:
-
-        assert (
-            row["lower"]
-            <= row["predicted"]
-            <= row["upper"]
-        )
+        assert row["lower"] <= row["predicted"] <= row["upper"]

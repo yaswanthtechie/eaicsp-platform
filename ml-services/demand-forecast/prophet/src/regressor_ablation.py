@@ -41,7 +41,6 @@ from src.train_prophet import (
     train_prophet,
 )
 
-
 # ============================================================
 # Configuration (no magic numbers elsewhere)
 # ============================================================
@@ -73,6 +72,7 @@ NOISE_SEEDS = [0, 1, 2, 3, 4]
 # Experiments
 # ============================================================
 
+
 def build_ablation_experiments():
     """
     Baseline (all regressors), leave-one-out for each regressor,
@@ -93,8 +93,7 @@ def build_ablation_experiments():
                 "experiment": f"remove_{removed_regressor}",
                 "removed_regressor": removed_regressor,
                 "regressors": [
-                    r for r in EXTERNAL_REGRESSORS
-                    if r != removed_regressor
+                    r for r in EXTERNAL_REGRESSORS if r != removed_regressor
                 ],
             }
         )
@@ -114,15 +113,14 @@ def build_ablation_experiments():
 # Data
 # ============================================================
 
+
 def prepare_dataset():
     """Load sales data, add the external regressors, rename for Prophet."""
 
     df = add_external_regressors(load_sales_data())
     validate_external_regressors(df)
 
-    prophet_df = df.rename(
-        columns={"date": "ds", "quantity_sold": "y"}
-    ).copy()
+    prophet_df = df.rename(columns={"date": "ds", "quantity_sold": "y"}).copy()
     prophet_df["ds"] = pd.to_datetime(prophet_df["ds"])
 
     return prophet_df.sort_values("ds").reset_index(drop=True)
@@ -132,9 +130,7 @@ def with_weather_seed(df, seed):
     """Return a copy whose weather_index is a fresh random draw."""
 
     data = df.copy()
-    data["weather_index"] = np.random.default_rng(seed).uniform(
-        0.0, 1.0, len(data)
-    )
+    data["weather_index"] = np.random.default_rng(seed).uniform(0.0, 1.0, len(data))
     return data
 
 
@@ -156,6 +152,7 @@ def split_at_cutoff(df, cutoff, horizon_months=HORIZON_MONTHS):
 # ============================================================
 # Metrics (unrounded)
 # ============================================================
+
 
 def score(actual, predicted):
     """Unrounded MAPE (%) and RMSE."""
@@ -208,6 +205,7 @@ def backtest(df, regressors):
 # Interpretation
 # ============================================================
 
+
 def noise_band(noise_mapes):
     """
     Full max-min spread of the baseline MAPE across random seeds.
@@ -253,6 +251,7 @@ def interpret_result(row, band):
 # ============================================================
 # Study
 # ============================================================
+
 
 def run_ablation_study():
     """Run the ablation, measure the noise band, log to MLflow, save CSVs."""
@@ -328,7 +327,9 @@ def run_ablation_study():
         mlflow.log_artifact(str(NOISE_PATH))
 
     print(results.round(3).to_string(index=False))
-    print(f"\nNoise band: +/-{band:.3f}pp MAPE (from {len(NOISE_SEEDS)} random weather draws)")
+    print(
+        f"\nNoise band: +/-{band:.3f}pp MAPE (from {len(NOISE_SEEDS)} random weather draws)"
+    )
     print(f"Results saved to: {RESULTS_PATH}")
 
     return results, noise

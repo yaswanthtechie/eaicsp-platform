@@ -1,7 +1,7 @@
-﻿"""BentoML service for the A2 daily demand forecast contract."""
+"""BentoML service for the A2 daily demand forecast contract."""
 
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import bentoml
 from fastapi import FastAPI, Header, HTTPException, Path, Query, Request
@@ -72,7 +72,7 @@ class ForecastService:
         try:
             self.production_model.load()
             self.load_error = self.production_model.load_error
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - capture model loading failures in service health
             self.load_error = str(exc)
 
 
@@ -219,7 +219,7 @@ def forecast(
             horizon=horizon,
             model_name=model.model_name,
             model_version=model.model_version,
-            generated_at=datetime.now(timezone.utc),
+            generated_at=datetime.now(UTC),
             forecast=points,
         )
 

@@ -44,14 +44,15 @@ class ProductionForecastModel:
     def is_loaded(self) -> bool:
         return self.model is not None and self.model_version is not None
 
-
     def _validate_config(self) -> None:
         if not self.tracking_uri:
             raise RuntimeError(
                 "MLFLOW_TRACKING_URI is required; configure the MLflow tracking server URL."
             )
         if not self.model_name:
-            raise RuntimeError("MLFLOW_MODEL_NAME must identify the registered forecast model.")
+            raise RuntimeError(
+                "MLFLOW_MODEL_NAME must identify the registered forecast model."
+            )
         if not self.model_alias:
             raise RuntimeError("MLFLOW_MODEL_ALIAS must identify the production alias.")
 
@@ -129,7 +130,9 @@ class ProductionForecastModel:
 
         # Prevent cache metadata from loading paths outside the configured cache.
         if not model_path.is_relative_to(self.cache_dir):
-            raise RuntimeError("Cached model path is outside the configured cache directory.")
+            raise RuntimeError(
+                "Cached model path is outside the configured cache directory."
+            )
 
         if not model_path.is_dir():
             raise RuntimeError("Cached production model artifacts are missing.")
@@ -171,9 +174,7 @@ class ProductionForecastModel:
             with self._lock:
                 self.load_status = "unhealthy"
 
-            logger.exception(
-                "MLflow is unavailable and no usable cached model exists."
-            )
+            logger.exception("MLflow is unavailable and no usable cached model exists.")
             raise RuntimeError(
                 "Could not load the production forecast model from MLflow "
                 "or the local cache. "
@@ -215,7 +216,7 @@ class ProductionForecastModel:
                 )
                 return self
 
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - preserve fallback for registry and model-loading failures
                 return self._fall_back(exc)
 
     def predict(self, sku_id: str, warehouse_id: str, horizon: int) -> list[dict]:
@@ -226,17 +227,22 @@ class ProductionForecastModel:
 
             model = self.model
 
-        model_input = pd.DataFrame([{
-            "sku_id": sku_id,
-            "warehouse_id": warehouse_id,
-            "horizon": horizon,
-        }])
+        model_input = pd.DataFrame(
+            [
+                {
+                    "sku_id": sku_id,
+                    "warehouse_id": warehouse_id,
+                    "horizon": horizon,
+                }
+            ]
+        )
         model_input["sku_id"] = model_input["sku_id"].astype("string")
         model_input["warehouse_id"] = model_input["warehouse_id"].astype("string")
         model_input["horizon"] = model_input["horizon"].astype("int64")
 
         result = model.predict(model_input)
 
+        points: list[dict] | None
         if isinstance(result, pd.DataFrame):
             points = result.to_dict(orient="records")
         elif isinstance(result, dict):
@@ -244,9 +250,8 @@ class ProductionForecastModel:
         elif isinstance(result, list):
             points = result
         else:
-            raise ValueError(
-                "MLflow pyfunc output must be a DataFrame, list, "
-                "or a dictionary containing 'forecast'."
+            raise TypeError(
+                "MLflow pyfunc output must be a DataFrame, list, or a dictionary containing 'forecast'."
             )
 
         if not isinstance(points, list) or len(points) != horizon:
@@ -272,7 +277,9 @@ class ProductionForecastModel:
 
             if not all(pd.notna(value) for value in (predicted, lower, upper)):
                 raise ValueError("Forecast values must be finite numbers.")
-            if not all(abs(value) != float("inf") for value in (predicted, lower, upper)):
+            if not all(
+                abs(value) != float("inf") for value in (predicted, lower, upper)
+            ):
                 raise ValueError("Forecast values must be finite numbers.")
             if lower < 0 or predicted < 0 or upper < 0:
                 raise ValueError("Forecast values cannot be negative.")
@@ -283,12 +290,14 @@ class ProductionForecastModel:
             if previous_date is not None and (date - previous_date).days != 1:
                 raise ValueError("Forecast dates must be consecutive and ascending.")
 
-            normalized.append({
-                "date": date.isoformat(),
-                "predicted": predicted,
-                "lower_bound": lower,
-                "upper_bound": upper,
-            })
+            normalized.append(
+                {
+                    "date": date.isoformat(),
+                    "predicted": predicted,
+                    "lower_bound": lower,
+                    "upper_bound": upper,
+                }
+            )
             previous_date = date
 
         return normalized

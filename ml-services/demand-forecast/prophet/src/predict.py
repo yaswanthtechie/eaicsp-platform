@@ -1,22 +1,21 @@
 import json
 import math
-import pickle
+import pickle  # nosec B403
 from pathlib import Path
 
 import pandas as pd
 from prophet.serialize import model_from_json
 
 from src.data import load_sales_data
+from src.ensemble import (
+    ensemble_interval,
+    weighted_ensemble,
+)
 from src.external_regressors import (
     add_external_regressors,
     validate_external_regressors,
 )
 from src.inference import predict_future_xgboost
-from src.ensemble import (
-    weighted_ensemble,
-    ensemble_interval,
-)
-
 
 # ============================================================
 # PROJECT PATHS
@@ -24,40 +23,27 @@ from src.ensemble import (
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-PROMOTED_DIR = (
-    PROJECT_ROOT / "models" / "promoted"
-)
+PROMOTED_DIR = PROJECT_ROOT / "models" / "promoted"
 
 # R5 promoted artifacts
-PROMOTED_PROPHET_MODEL_PATH = (
-    PROMOTED_DIR / "prophet_model.json"
-)
+PROMOTED_PROPHET_MODEL_PATH = PROMOTED_DIR / "prophet_model.json"
 
-PROMOTED_XGB_MODEL_PATH = (
-    PROMOTED_DIR / "xgb_model.pkl"
-)
+PROMOTED_XGB_MODEL_PATH = PROMOTED_DIR / "xgb_model.pkl"
 
-PROMOTED_WEIGHTS_PATH = (
-    PROMOTED_DIR / "ensemble_weights.json"
-)
+PROMOTED_WEIGHTS_PATH = PROMOTED_DIR / "ensemble_weights.json"
 
 # Legacy / fallback artifacts
-FALLBACK_PROPHET_MODEL_PATH = (
-    PROJECT_ROOT / "output" / "prophet_model.json"
-)
+FALLBACK_PROPHET_MODEL_PATH = PROJECT_ROOT / "output" / "prophet_model.json"
 
-FALLBACK_XGB_MODEL_PATH = (
-    PROJECT_ROOT / "models" / "xgb_model.pkl"
-)
+FALLBACK_XGB_MODEL_PATH = PROJECT_ROOT / "models" / "xgb_model.pkl"
 
-FALLBACK_WEIGHTS_PATH = (
-    PROJECT_ROOT / "models" / "best_weights.json"
-)
+FALLBACK_WEIGHTS_PATH = PROJECT_ROOT / "models" / "best_weights.json"
 
 
 # ============================================================
 # VALIDATE HISTORY
 # ============================================================
+
 
 def validate_prediction_history(
     history: pd.DataFrame,
@@ -79,96 +65,67 @@ def validate_prediction_history(
     # --------------------------------------------------------
 
     for column in required_columns:
-
         if column not in history.columns:
-
-            raise ValueError(
-                f"Invalid input: missing required column "
-                f"'{column}'."
-            )
+            raise ValueError(f"Invalid input: missing required column '{column}'.")
 
     # --------------------------------------------------------
     # Empty input
     # --------------------------------------------------------
 
     if history.empty:
-
-        raise ValueError(
-            "Invalid input: history data is empty."
-        )
+        raise ValueError("Invalid input: history data is empty.")
 
     # --------------------------------------------------------
     # Missing dates
     # --------------------------------------------------------
 
     if history["ds"].isna().any():
-
-        raise ValueError(
-            "Invalid input: missing dates found."
-        )
+        raise ValueError("Invalid input: missing dates found.")
 
     # --------------------------------------------------------
     # Missing demand
     # --------------------------------------------------------
 
     if history["y"].isna().any():
-
-        raise ValueError(
-            "Invalid input: missing demand values found."
-        )
+        raise ValueError("Invalid input: missing demand values found.")
 
     # --------------------------------------------------------
     # Numeric demand
     # --------------------------------------------------------
 
-    if not pd.api.types.is_numeric_dtype(
-        history["y"]
-    ):
-
-        raise ValueError(
-            "Invalid input: demand values must be numeric."
-        )
+    if not pd.api.types.is_numeric_dtype(history["y"]):
+        raise ValueError("Invalid input: demand values must be numeric.")
 
     # --------------------------------------------------------
     # Negative demand
     # --------------------------------------------------------
 
     if (history["y"] < 0).any():
-
-        raise ValueError(
-            "Invalid input: negative demand values found."
-        )
+        raise ValueError("Invalid input: negative demand values found.")
 
     # --------------------------------------------------------
     # Duplicate dates
     # --------------------------------------------------------
 
     if history["ds"].duplicated().any():
-
-        raise ValueError(
-            "Invalid input: duplicate dates found."
-        )
+        raise ValueError("Invalid input: duplicate dates found.")
 
     # --------------------------------------------------------
     # Infinite values
     # --------------------------------------------------------
 
-    if not history["y"].map(
-        lambda value: (
-            pd.notna(value)
-            and math.isfinite(float(value))
-        )
-    ).all():
-
-        raise ValueError(
-            "Invalid input: demand contains "
-            "infinite values."
-        )
+    if (
+        not history["y"]
+        .map(lambda value: pd.notna(value) and math.isfinite(float(value)))
+        .all()
+    ):
+        raise ValueError("Invalid input: demand contains infinite values.")
 
 
 # ============================================================
 # VALIDATE HORIZON
 # ============================================================
+
 
 def validate_horizon(
     horizon_months: int,
@@ -181,27 +138,19 @@ def validate_horizon(
         horizon_months,
         int,
     ):
-
-        raise ValueError(
-            "horizon_months must be an integer."
-        )
+        raise TypeError("horizon_months must be an integer.")
 
     if horizon_months <= 0:
-
-        raise ValueError(
-            "horizon_months must be greater than 0."
-        )
+        raise ValueError("horizon_months must be greater than 0.")
 
     if horizon_months > 120:
-
-        raise ValueError(
-            "horizon_months cannot exceed 120."
-        )
+        raise ValueError("horizon_months cannot exceed 120.")
 
 
 # ============================================================
 # LOAD PROPHET MODEL
 # ============================================================
+
 
 def load_prophet_model():
     """
@@ -217,31 +166,18 @@ def load_prophet_model():
     """
 
     if PROMOTED_PROPHET_MODEL_PATH.exists():
+        model_path = PROMOTED_PROPHET_MODEL_PATH
 
-        model_path = (
-            PROMOTED_PROPHET_MODEL_PATH
-        )
-
-        print(
-            "\nUsing promoted Prophet model:"
-        )
+        print("\nUsing promoted Prophet model:")
 
     elif FALLBACK_PROPHET_MODEL_PATH.exists():
+        model_path = FALLBACK_PROPHET_MODEL_PATH
 
-        model_path = (
-            FALLBACK_PROPHET_MODEL_PATH
-        )
+        print("\nPromoted Prophet model not found.")
 
-        print(
-            "\nPromoted Prophet model not found."
-        )
-
-        print(
-            "Using fallback Prophet model:"
-        )
+        print("Using fallback Prophet model:")
 
     else:
-
         raise FileNotFoundError(
             "No Prophet model found. Checked:\n"
             f"- {PROMOTED_PROPHET_MODEL_PATH}\n"
@@ -249,25 +185,17 @@ def load_prophet_model():
         )
 
     try:
-
         with open(
             model_path,
             "r",
             encoding="utf-8",
         ) as file:
-
             model_json = file.read()
 
-        model = model_from_json(
-            model_json
-        )
+        model = model_from_json(model_json)
 
     except Exception as exc:
-
-        raise RuntimeError(
-            "Failed to load Prophet model: "
-            f"{model_path}"
-        ) from exc
+        raise RuntimeError(f"Failed to load Prophet model: {model_path}") from exc
 
     return model
 
@@ -275,6 +203,7 @@ def load_prophet_model():
 # ============================================================
 # LOAD XGBOOST MODEL
 # ============================================================
+
 
 def load_xgb_package():
     """
@@ -299,31 +228,18 @@ def load_xgb_package():
     """
 
     if PROMOTED_XGB_MODEL_PATH.exists():
+        model_path = PROMOTED_XGB_MODEL_PATH
 
-        model_path = (
-            PROMOTED_XGB_MODEL_PATH
-        )
-
-        print(
-            "Using promoted XGBoost model:"
-        )
+        print("Using promoted XGBoost model:")
 
     elif FALLBACK_XGB_MODEL_PATH.exists():
+        model_path = FALLBACK_XGB_MODEL_PATH
 
-        model_path = (
-            FALLBACK_XGB_MODEL_PATH
-        )
+        print("Promoted XGBoost model not found.")
 
-        print(
-            "Promoted XGBoost model not found."
-        )
-
-        print(
-            "Using fallback XGBoost model:"
-        )
+        print("Using fallback XGBoost model:")
 
     else:
-
         raise FileNotFoundError(
             "No XGBoost model found. Checked:\n"
             f"- {PROMOTED_XGB_MODEL_PATH}\n"
@@ -331,20 +247,14 @@ def load_xgb_package():
         )
 
     try:
-
         with open(
             model_path,
             "rb",
         ) as file:
-
-            package = pickle.load(file)
+            package = pickle.load(file)  # nosec B301 - our own training output under models/, never user input
 
     except Exception as exc:
-
-        raise RuntimeError(
-            "Failed to load XGBoost model: "
-            f"{model_path}"
-        ) from exc
+        raise RuntimeError(f"Failed to load XGBoost model: {model_path}") from exc
 
     # --------------------------------------------------------
     # R5 promoted package
@@ -354,27 +264,14 @@ def load_xgb_package():
         package,
         dict,
     ):
-
         if "model" not in package:
-
-            raise ValueError(
-                "Invalid XGBoost artifact: "
-                "missing 'model'."
-            )
+            raise ValueError("Invalid XGBoost artifact: missing 'model'.")
 
         if "features" not in package:
-
-            raise ValueError(
-                "Invalid XGBoost artifact: "
-                "missing 'features'."
-            )
+            raise ValueError("Invalid XGBoost artifact: missing 'features'.")
 
         if "residual_std" not in package:
-
-            raise ValueError(
-                "Invalid XGBoost artifact: "
-                "missing 'residual_std'."
-            )
+            raise ValueError("Invalid XGBoost artifact: missing 'residual_std'.")
 
         return package
 
@@ -382,9 +279,7 @@ def load_xgb_package():
     # Legacy raw XGBoost model
     # --------------------------------------------------------
 
-    print(
-        "Legacy raw XGBoost model detected."
-    )
+    print("Legacy raw XGBoost model detected.")
 
     return {
         "model": package,
@@ -396,6 +291,7 @@ def load_xgb_package():
 # ============================================================
 # LOAD ENSEMBLE WEIGHTS
 # ============================================================
+
 
 def load_ensemble_weights():
     """
@@ -430,31 +326,18 @@ def load_ensemble_weights():
     # ========================================================
 
     if PROMOTED_WEIGHTS_PATH.exists():
+        weights_path = PROMOTED_WEIGHTS_PATH
 
-        weights_path = (
-            PROMOTED_WEIGHTS_PATH
-        )
-
-        print(
-            "Using promoted ensemble weights:"
-        )
+        print("Using promoted ensemble weights:")
 
     elif FALLBACK_WEIGHTS_PATH.exists():
+        weights_path = FALLBACK_WEIGHTS_PATH
 
-        weights_path = (
-            FALLBACK_WEIGHTS_PATH
-        )
+        print("Promoted ensemble weights not found.")
 
-        print(
-            "Promoted ensemble weights not found."
-        )
-
-        print(
-            "Using fallback ensemble weights:"
-        )
+        print("Using fallback ensemble weights:")
 
     else:
-
         raise FileNotFoundError(
             "No ensemble weights found. Checked:\n"
             f"- {PROMOTED_WEIGHTS_PATH}\n"
@@ -466,21 +349,15 @@ def load_ensemble_weights():
     # ========================================================
 
     try:
-
         with open(
             weights_path,
             "r",
             encoding="utf-8",
         ) as file:
-
             weights = json.load(file)
 
     except json.JSONDecodeError as exc:
-
-        raise ValueError(
-            "Invalid JSON in ensemble weights: "
-            f"{weights_path}"
-        ) from exc
+        raise ValueError(f"Invalid JSON in ensemble weights: {weights_path}") from exc
 
     # ========================================================
     # 3. Validate JSON structure
@@ -490,10 +367,7 @@ def load_ensemble_weights():
         weights,
         dict,
     ):
-
-        raise ValueError(
-            "Ensemble weights must be a JSON object."
-        )
+        raise TypeError("Ensemble weights must be a JSON object.")
 
     # ========================================================
     # 4. Read weight keys
@@ -512,29 +386,16 @@ def load_ensemble_weights():
     # Prefer the new promoted format when available.
     # ========================================================
 
-    if (
-        "prophet" in weights
-        and "xgb" in weights
-    ):
-
+    if "prophet" in weights and "xgb" in weights:
         prophet_weight = weights["prophet"]
         xgb_weight = weights["xgb"]
 
-    elif (
-        "prophet_weight" in weights
-        and "xgb_weight" in weights
-    ):
+    elif "prophet_weight" in weights and "xgb_weight" in weights:
+        prophet_weight = weights["prophet_weight"]
 
-        prophet_weight = (
-            weights["prophet_weight"]
-        )
-
-        xgb_weight = (
-            weights["xgb_weight"]
-        )
+        xgb_weight = weights["xgb_weight"]
 
     else:
-
         raise ValueError(
             "Ensemble weights must contain either:\n"
             "- 'prophet' and 'xgb'\n"
@@ -547,68 +408,41 @@ def load_ensemble_weights():
     # ========================================================
 
     try:
+        prophet_weight = float(prophet_weight)
 
-        prophet_weight = float(
-            prophet_weight
-        )
-
-        xgb_weight = float(
-            xgb_weight
-        )
+        xgb_weight = float(xgb_weight)
 
     except (
         TypeError,
         ValueError,
     ) as exc:
-
-        raise ValueError(
-            "Ensemble weights must be numeric."
-        ) from exc
+        raise ValueError("Ensemble weights must be numeric.") from exc
 
     # ========================================================
     # 6. Finite values
     # ========================================================
 
-    if not math.isfinite(
-        prophet_weight
-    ):
+    if not math.isfinite(prophet_weight):
+        raise ValueError("Prophet weight must be finite.")
 
-        raise ValueError(
-            "Prophet weight must be finite."
-        )
-
-    if not math.isfinite(
-        xgb_weight
-    ):
-
-        raise ValueError(
-            "XGBoost weight must be finite."
-        )
+    if not math.isfinite(xgb_weight):
+        raise ValueError("XGBoost weight must be finite.")
 
     # ========================================================
     # 7. Negative values
     # ========================================================
 
     if prophet_weight < 0:
-
-        raise ValueError(
-            "Prophet weight cannot be negative."
-        )
+        raise ValueError("Prophet weight cannot be negative.")
 
     if xgb_weight < 0:
-
-        raise ValueError(
-            "XGBoost weight cannot be negative."
-        )
+        raise ValueError("XGBoost weight cannot be negative.")
 
     # ========================================================
     # 8. Sum validation
     # ========================================================
 
-    total_weight = (
-        prophet_weight
-        + xgb_weight
-    )
+    total_weight = prophet_weight + xgb_weight
 
     if not math.isclose(
         total_weight,
@@ -616,7 +450,6 @@ def load_ensemble_weights():
         rel_tol=1e-9,
         abs_tol=1e-9,
     ):
-
         raise ValueError(
             "Ensemble weights must sum to 1. "
             f"Received: "
@@ -633,9 +466,11 @@ def load_ensemble_weights():
         xgb_weight,
     )
 
+
 # ============================================================
 # VALIDATE FORECAST DATES
 # ============================================================
+
 
 def validate_forecast_dates(
     prophet_future: pd.DataFrame,
@@ -653,25 +488,17 @@ def validate_forecast_dates(
     # Prophet dates
     # --------------------------------------------------------
 
-    prophet_dates = pd.Series(
-        pd.to_datetime(
-            prophet_future["ds"]
-        )
-    ).reset_index(drop=True)
+    prophet_dates = pd.Series(pd.to_datetime(prophet_future["ds"])).reset_index(
+        drop=True
+    )
 
     # --------------------------------------------------------
     # XGBoost dates
     # --------------------------------------------------------
 
     try:
-
         xgb_dates = pd.Series(
-            pd.to_datetime(
-                [
-                    row["date"]
-                    for row in xgb_future
-                ]
-            )
+            pd.to_datetime([row["date"] for row in xgb_future])
         ).reset_index(drop=True)
 
     except (
@@ -679,7 +506,6 @@ def validate_forecast_dates(
         TypeError,
         ValueError,
     ) as exc:
-
         raise ValueError(
             "Invalid XGBoost forecast output: "
             "each forecast row must contain a valid "
@@ -691,7 +517,6 @@ def validate_forecast_dates(
     # --------------------------------------------------------
 
     if len(prophet_dates) != len(xgb_dates):
-
         raise ValueError(
             "Prophet and XGBoost forecast date lengths "
             "do not match. "
@@ -703,21 +528,10 @@ def validate_forecast_dates(
     # Date equality check
     # --------------------------------------------------------
 
-    if not prophet_dates.equals(
-        xgb_dates
-    ):
+    if not prophet_dates.equals(xgb_dates):
+        prophet_date_list = prophet_dates.dt.strftime("%Y-%m-%d").tolist()
 
-        prophet_date_list = (
-            prophet_dates
-            .dt.strftime("%Y-%m-%d")
-            .tolist()
-        )
-
-        xgb_date_list = (
-            xgb_dates
-            .dt.strftime("%Y-%m-%d")
-            .tolist()
-        )
+        xgb_date_list = xgb_dates.dt.strftime("%Y-%m-%d").tolist()
 
         raise ValueError(
             "Prophet and XGBoost forecast dates do not "
@@ -725,9 +539,12 @@ def validate_forecast_dates(
             f"Prophet dates: {prophet_date_list}. "
             f"XGBoost dates: {xgb_date_list}."
         )
+
+
 # ============================================================
 # PREDICT
 # ============================================================
+
 
 def predict(
     horizon_months: int,
@@ -757,16 +574,13 @@ def predict(
     # 1. Validate Horizon
     # ========================================================
 
-    validate_horizon(
-        horizon_months
-    )
+    validate_horizon(horizon_months)
 
     # ========================================================
     # 2. Load History
     # ========================================================
 
     if history_df is None:
-
         history = load_sales_data()
 
         history = history.rename(
@@ -777,7 +591,6 @@ def predict(
         )
 
     else:
-
         history = history_df.copy()
 
     # ========================================================
@@ -785,7 +598,6 @@ def predict(
     # ========================================================
 
     if "ds" in history.columns:
-
         history["ds"] = pd.to_datetime(
             history["ds"],
             errors="coerce",
@@ -795,35 +607,25 @@ def predict(
     # 4. Validate History BEFORE Models
     # ========================================================
 
-    validate_prediction_history(
-        history
-    )
+    validate_prediction_history(history)
 
     # ========================================================
     # 5. Sort History
     # ========================================================
 
-    history = (
-        history
-        .sort_values("ds")
-        .reset_index(drop=True)
-    )
+    history = history.sort_values("ds").reset_index(drop=True)
 
     # ========================================================
     # 6. Load Prophet
     # ========================================================
 
-    prophet_model = (
-        load_prophet_model()
-    )
+    prophet_model = load_prophet_model()
 
     # ========================================================
     # 7. Load XGBoost
     # ========================================================
 
-    xgb_package = (
-        load_xgb_package()
-    )
+    xgb_package = load_xgb_package()
 
     # ========================================================
     # 8. Load Ensemble Weights
@@ -834,17 +636,11 @@ def predict(
         xgb_weight,
     ) = load_ensemble_weights()
 
-    print(
-        "\nUsing ensemble:"
-    )
+    print("\nUsing ensemble:")
 
-    print(
-        f"Prophet weight : {prophet_weight}"
-    )
+    print(f"Prophet weight : {prophet_weight}")
 
-    print(
-        f"XGBoost weight : {xgb_weight}"
-    )
+    print(f"XGBoost weight : {xgb_weight}")
 
     # ========================================================
     # 9. Prophet Forecast
@@ -862,86 +658,46 @@ def predict(
     # Instead, generate future dates from the latest date
     # in the actual input history.
 
-    last_actual_date = pd.to_datetime(
-        history["ds"]
-    ).max()
+    last_actual_date = pd.to_datetime(history["ds"]).max()
 
     prophet_future_dates = pd.date_range(
-        start=(
-            last_actual_date
-            + pd.offsets.MonthBegin(1)
-        ),
+        start=(last_actual_date + pd.offsets.MonthBegin(1)),
         periods=horizon_months,
         freq="MS",
     )
 
-    future = pd.DataFrame(
-        {
-            "ds": prophet_future_dates
-        }
-    )
+    future = pd.DataFrame({"ds": prophet_future_dates})
 
     # --------------------------------------------------------
     # Add external regressors
     # --------------------------------------------------------
 
-    future_regressors = (
-        future[["ds"]]
-        .copy()
-    )
+    future_regressors = future[["ds"]].copy()
 
-    future_regressors = (
-        future_regressors.rename(
-            columns={
-                "ds": "date"
-            }
-        )
-    )
+    future_regressors = future_regressors.rename(columns={"ds": "date"})
 
-    future_regressors = (
-        add_external_regressors(
-            future_regressors
-        )
-    )
+    future_regressors = add_external_regressors(future_regressors)
 
-    future = (
-        future_regressors.rename(
-            columns={
-                "date": "ds"
-            }
-        )
-    )
+    future = future_regressors.rename(columns={"date": "ds"})
 
-    validate_external_regressors(
-        future
-    )
+    validate_external_regressors(future)
 
     # --------------------------------------------------------
     # Prophet prediction
     # --------------------------------------------------------
 
-    prophet_forecast = (
-        prophet_model.predict(
-            future
-        )
-    )
+    prophet_forecast = prophet_model.predict(future)
 
-    prophet_future = (
-        prophet_forecast
-        .tail(horizon_months)
-        .reset_index(drop=True)
-    )
+    prophet_future = prophet_forecast.tail(horizon_months).reset_index(drop=True)
 
     # ========================================================
     # 10. XGBoost Forecast
     # ========================================================
 
-    xgb_future = (
-        predict_future_xgboost(
-            xgb_package,
-            history,
-            horizon_months,
-        )
+    xgb_future = predict_future_xgboost(
+        xgb_package,
+        history,
+        horizon_months,
     )
 
     # ========================================================
@@ -949,7 +705,6 @@ def predict(
     # ========================================================
 
     if len(prophet_future) != horizon_months:
-
         raise ValueError(
             "Prophet forecast length mismatch. "
             f"Expected {horizon_months}, "
@@ -957,7 +712,6 @@ def predict(
         )
 
     if len(xgb_future) != horizon_months:
-
         raise ValueError(
             "XGBoost forecast length mismatch. "
             f"Expected {horizon_months}, "
@@ -973,9 +727,7 @@ def predict(
         xgb_future,
     )
 
-    prophet_dates = pd.to_datetime(
-        prophet_future["ds"]
-    ).reset_index(drop=True)
+    prophet_dates = pd.to_datetime(prophet_future["ds"]).reset_index(drop=True)
 
     # ========================================================
     # 12. Ensemble Forecast
@@ -983,21 +735,12 @@ def predict(
 
     forecast = []
 
-    for i in range(
-        horizon_months
-    ):
+    for i in range(horizon_months):
+        prophet_row = prophet_future.iloc[i]
 
-        prophet_row = (
-            prophet_future.iloc[i]
-        )
+        xgb_row = xgb_future[i]
 
-        xgb_row = (
-            xgb_future[i]
-        )
-
-        forecast_date = (
-            prophet_dates.iloc[i]
-        )
+        forecast_date = prophet_dates.iloc[i]
 
         # ----------------------------------------------------
         # Ensemble prediction
@@ -1027,63 +770,35 @@ def predict(
         # Convert to float
         # ----------------------------------------------------
 
-        prediction = float(
-            prediction
-        )
+        prediction = float(prediction)
 
-        lower = float(
-            lower
-        )
+        lower = float(lower)
 
-        upper = float(
-            upper
-        )
+        upper = float(upper)
 
         # ----------------------------------------------------
         # Finite validation
         # ----------------------------------------------------
 
-        if not math.isfinite(
-            prediction
-        ):
+        if not math.isfinite(prediction):
+            raise ValueError("Predicted value is not finite.")
 
-            raise ValueError(
-                "Predicted value is not finite."
-            )
+        if not math.isfinite(lower):
+            raise ValueError("Lower prediction bound is not finite.")
 
-        if not math.isfinite(
-            lower
-        ):
-
-            raise ValueError(
-                "Lower prediction bound is not finite."
-            )
-
-        if not math.isfinite(
-            upper
-        ):
-
-            raise ValueError(
-                "Upper prediction bound is not finite."
-            )
+        if not math.isfinite(upper):
+            raise ValueError("Upper prediction bound is not finite.")
 
         # ----------------------------------------------------
         # Interval validation
         # ----------------------------------------------------
 
         if lower > upper:
-
             raise ValueError(
-                "Prediction interval invalid: "
-                "lower bound is greater than upper bound."
+                "Prediction interval invalid: lower bound is greater than upper bound."
             )
 
-        if not (
-            lower
-            <= prediction
-            <= upper
-        ):
-
+        if not (lower <= prediction <= upper):
             raise ValueError(
                 "Prediction interval sanity check failed: "
                 "lower <= predicted <= upper "
@@ -1096,20 +811,15 @@ def predict(
 
         forecast.append(
             {
-                "date": forecast_date.strftime(
-                    "%Y-%m-%d"
-                ),
-
+                "date": forecast_date.strftime("%Y-%m-%d"),
                 "predicted": round(
                     prediction,
                     2,
                 ),
-
                 "lower": round(
                     lower,
                     2,
                 ),
-
                 "upper": round(
                     upper,
                     2,
@@ -1121,6 +831,4 @@ def predict(
     # 13. Return
     # ========================================================
 
-    return {
-        "forecast": forecast
-    }
+    return {"forecast": forecast}

@@ -1,24 +1,22 @@
-import os
-import pickle
-import math
 import json
+import math
+import os
+import pickle  # nosec B403
+
 os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
 
 import mlflow
 import mlflow.prophet
 import mlflow.xgboost
-
 import numpy as np
 import pandas as pd
-
 from prophet import Prophet
 from prophet.serialize import model_to_json
-from xgboost import XGBRegressor
 from sklearn.metrics import mean_squared_error
+from xgboost import XGBRegressor
 
 from src.data import load_sales_data
 from src.inference import create_features
-
 
 # ============================================================
 # CONFIGURATION
@@ -89,6 +87,7 @@ XGB_PARAMS = {
 # DATA PREPARATION
 # ============================================================
 
+
 def prepare_data():
     df = load_sales_data()
 
@@ -101,38 +100,23 @@ def prepare_data():
 
     required_columns = ["ds", "y"]
 
-    missing_columns = [
-        col
-        for col in required_columns
-        if col not in df.columns
-    ]
+    missing_columns = [col for col in required_columns if col not in df.columns]
 
     if missing_columns:
-        raise ValueError(
-            f"Missing required columns: {missing_columns}"
-        )
+        raise ValueError(f"Missing required columns: {missing_columns}")
 
     df["ds"] = pd.to_datetime(df["ds"])
 
-    df = (
-        df
-        .sort_values("ds")
-        .drop_duplicates(subset=["ds"])
-        .reset_index(drop=True)
-    )
+    df = df.sort_values("ds").drop_duplicates(subset=["ds"]).reset_index(drop=True)
 
     if df.empty:
         raise ValueError("Dataset is empty.")
 
     if df["y"].isnull().any():
-        raise ValueError(
-            "Target column contains missing values."
-        )
+        raise ValueError("Target column contains missing values.")
 
     if (df["y"] < 0).any():
-        raise ValueError(
-            "Target column contains negative values."
-        )
+        raise ValueError("Target column contains negative values.")
 
     print("\nDataset validation passed.")
 
@@ -157,6 +141,7 @@ def prepare_data():
 # MAPE
 # ============================================================
 
+
 def calculate_mape(actual, predicted):
     actual = np.asarray(
         actual,
@@ -173,23 +158,13 @@ def calculate_mape(actual, predicted):
     if not np.any(mask):
         return float("inf")
 
-    return float(
-        np.mean(
-            np.abs(
-                (
-                    actual[mask]
-                    - predicted[mask]
-                )
-                / actual[mask]
-            )
-        )
-        * 100
-    )
+    return float(np.mean(np.abs((actual[mask] - predicted[mask]) / actual[mask])) * 100)
 
 
 # ============================================================
 # PROPHET
 # ============================================================
+
 
 def train_prophet_model(train_df):
     model = Prophet(
@@ -198,9 +173,7 @@ def train_prophet_model(train_df):
         daily_seasonality=False,
     )
 
-    model.fit(
-        train_df[["ds", "y"]]
-    )
+    model.fit(train_df[["ds", "y"]])
 
     return model
 
@@ -209,6 +182,7 @@ def train_prophet_model(train_df):
 # XGBOOST
 # ============================================================
 
+
 def train_xgb_model(train_df):
     feature_df = create_features(
         train_df.copy(),
@@ -216,17 +190,13 @@ def train_xgb_model(train_df):
     )
 
     if feature_df.empty:
-        raise ValueError(
-            "Not enough data to create XGBoost features."
-        )
+        raise ValueError("Not enough data to create XGBoost features.")
 
     X_train = feature_df[FEATURES]
 
     y_train = feature_df["y"]
 
-    model = XGBRegressor(
-        **XGB_PARAMS
-    )
+    model = XGBRegressor(**XGB_PARAMS)
 
     model.fit(
         X_train,
@@ -238,18 +208,11 @@ def train_xgb_model(train_df):
     # training predictions.
     # --------------------------------------------------------
 
-    train_predictions = model.predict(
-        X_train
-    )
+    train_predictions = model.predict(X_train)
 
-    residuals = (
-        y_train.to_numpy()
-        - train_predictions
-    )
+    residuals = y_train.to_numpy() - train_predictions
 
-    residual_std = float(
-        np.std(residuals)
-    )
+    residual_std = float(np.std(residuals))
 
     return model, residual_std
 
@@ -257,6 +220,7 @@ def train_xgb_model(train_df):
 # ============================================================
 # XGBOOST VALIDATION
 # ============================================================
+
 
 def predict_xgb_validation(
     xgb_model,
@@ -271,62 +235,34 @@ def predict_xgb_validation(
         ignore_index=True,
     )
 
-    combined = (
-        combined
-        .sort_values("ds")
-        .reset_index(drop=True)
-    )
+    combined = combined.sort_values("ds").reset_index(drop=True)
 
     feature_df = create_features(
         combined,
         drop_missing=True,
     )
 
-    validation_dates = set(
-        validation_df["ds"]
-    )
+    validation_dates = set(validation_df["ds"])
 
-    validation_features = feature_df[
-        feature_df["ds"].isin(
-            validation_dates
-        )
-    ].copy()
+    validation_features = feature_df[feature_df["ds"].isin(validation_dates)].copy()
 
-    if len(validation_features) != len(
-        validation_df
-    ):
-        raise ValueError(
-            "Could not create XGBoost "
-            "features for all validation dates."
-        )
+    if len(validation_features) != len(validation_df):
+        raise ValueError("Could not create XGBoost features for all validation dates.")
 
-    validation_features = (
-        validation_features
-        .sort_values("ds")
-        .reset_index(drop=True)
-    )
+    validation_features = validation_features.sort_values("ds").reset_index(drop=True)
 
-    validation_df_sorted = (
-        validation_df
-        .sort_values("ds")
-        .reset_index(drop=True)
-    )
+    validation_df_sorted = validation_df.sort_values("ds").reset_index(drop=True)
 
-    if not validation_features["ds"].equals(
-        validation_df_sorted["ds"]
-    ):
-        raise ValueError(
-            "Validation dates are not aligned."
-        )
+    if not validation_features["ds"].equals(validation_df_sorted["ds"]):
+        raise ValueError("Validation dates are not aligned.")
 
-    return xgb_model.predict(
-        validation_features[FEATURES]
-    )
+    return xgb_model.predict(validation_features[FEATURES])
 
 
 # ============================================================
 # ENSEMBLE
 # ============================================================
+
 
 def create_ensemble_prediction(
     prophet_prediction,
@@ -335,9 +271,7 @@ def create_ensemble_prediction(
     xgb_weight,
 ):
     if prophet_weight < 0 or xgb_weight < 0:
-        raise ValueError(
-            "Ensemble weights cannot be negative."
-        )
+        raise ValueError("Ensemble weights cannot be negative.")
 
     if not math.isclose(
         prophet_weight + xgb_weight,
@@ -345,19 +279,15 @@ def create_ensemble_prediction(
         rel_tol=1e-9,
         abs_tol=1e-9,
     ):
-        raise ValueError(
-            "Ensemble weights must sum to 1."
-        )
+        raise ValueError("Ensemble weights must sum to 1.")
 
-    return (
-        prophet_weight * prophet_prediction
-        + xgb_weight * xgb_prediction
-    )
+    return prophet_weight * prophet_prediction + xgb_weight * xgb_prediction
 
 
 # ============================================================
 # EVALUATE ONE WEIGHT COMBINATION
 # ============================================================
+
 
 def evaluate_weight_combination(
     prophet_prediction,
@@ -366,13 +296,11 @@ def evaluate_weight_combination(
     prophet_weight,
     xgb_weight,
 ):
-    ensemble_prediction = (
-        create_ensemble_prediction(
-            prophet_prediction,
-            xgb_prediction,
-            prophet_weight,
-            xgb_weight,
-        )
+    ensemble_prediction = create_ensemble_prediction(
+        prophet_prediction,
+        xgb_prediction,
+        prophet_weight,
+        xgb_weight,
     )
 
     mape = calculate_mape(
@@ -402,11 +330,10 @@ def evaluate_weight_combination(
 # FIND BEST GRID RESULT
 # ============================================================
 
+
 def select_best_result(results):
     if not results:
-        raise ValueError(
-            "No ensemble weight combinations were evaluated."
-        )
+        raise ValueError("No ensemble weight combinations were evaluated.")
 
     # Primary metric: MAPE
     # Secondary metric: RMSE
@@ -416,7 +343,7 @@ def select_best_result(results):
         key=lambda result: (
             result["mape"],
             result["rmse"],
-        )
+        ),
     )
 
 
@@ -424,87 +351,57 @@ def select_best_result(results):
 # TRAIN MODELS + GRID SEARCH
 # ============================================================
 
+
 def train_and_tune(
     train_df,
     validation_df,
     yearly_run,
 ):
-    print(
-        "\n----------------------------------------"
-    )
+    print("\n----------------------------------------")
 
-    print(
-        "Training candidate models"
-    )
+    print("Training candidate models")
 
-    print(
-        "----------------------------------------"
-    )
+    print("----------------------------------------")
 
     # ========================================================
     # PROPHET
     # ========================================================
 
-    prophet_model = train_prophet_model(
-        train_df
-    )
+    prophet_model = train_prophet_model(train_df)
 
-    prophet_forecast = prophet_model.predict(
-        validation_df[["ds"]]
-    )
+    prophet_forecast = prophet_model.predict(validation_df[["ds"]])
 
-    prophet_prediction = (
-        prophet_forecast["yhat"]
-        .to_numpy()
-    )
+    prophet_prediction = prophet_forecast["yhat"].to_numpy()
 
     # ========================================================
     # XGBOOST
     # ========================================================
 
-    xgb_model, residual_std = (
-        train_xgb_model(
-            train_df
-        )
-    )
+    xgb_model, residual_std = train_xgb_model(train_df)
 
-    xgb_prediction = (
-        predict_xgb_validation(
-            xgb_model,
-            train_df,
-            validation_df,
-        )
+    xgb_prediction = predict_xgb_validation(
+        xgb_model,
+        train_df,
+        validation_df,
     )
 
     # ========================================================
     # ACTUAL VALUES
     # ========================================================
 
-    actual = (
-        validation_df
-        .sort_values("ds")["y"]
-        .to_numpy()
-    )
+    actual = validation_df.sort_values("ds")["y"].to_numpy()
 
     # ========================================================
     # GRID SEARCH
     # ========================================================
 
-    print(
-        "\n========================================"
-    )
+    print("\n========================================")
 
-    print(
-        "ENSEMBLE WEIGHT GRID SEARCH"
-    )
+    print("ENSEMBLE WEIGHT GRID SEARCH")
 
-    print(
-        "========================================"
-    )
+    print("========================================")
 
-    print(
-        f"Total combinations: {len(WEIGHT_GRID)}"
-    )
+    print(f"Total combinations: {len(WEIGHT_GRID)}")
 
     results = []
 
@@ -515,21 +412,13 @@ def train_and_tune(
         WEIGHT_GRID,
         start=1,
     ):
-        print(
-            "\n----------------------------------------"
-        )
+        print("\n----------------------------------------")
 
-        print(
-            f"Combination {index}/{len(WEIGHT_GRID)}"
-        )
+        print(f"Combination {index}/{len(WEIGHT_GRID)}")
 
-        print(
-            f"Prophet weight: {prophet_weight}"
-        )
+        print(f"Prophet weight: {prophet_weight}")
 
-        print(
-            f"XGBoost weight: {xgb_weight}"
-        )
+        print(f"XGBoost weight: {xgb_weight}")
 
         result = evaluate_weight_combination(
             prophet_prediction,
@@ -546,53 +435,25 @@ def train_and_tune(
         # ----------------------------------------------------
 
         with mlflow.start_run(
-            run_name=(
-                "grid_"
-                f"prophet_{prophet_weight:.2f}_"
-                f"xgb_{xgb_weight:.2f}"
-            ),
+            run_name=(f"grid_prophet_{prophet_weight:.2f}_xgb_{xgb_weight:.2f}"),
             nested=True,
         ):
             mlflow.log_params(
                 {
-                    "search_type":
-                        "ensemble_weight_grid",
-
-                    "prophet_weight":
-                        prophet_weight,
-
-                    "xgb_weight":
-                        xgb_weight,
-
-                    "training_start":
-                        train_df["ds"]
-                        .min()
-                        .strftime("%Y-%m-%d"),
-
-                    "training_end":
-                        train_df["ds"]
-                        .max()
-                        .strftime("%Y-%m-%d"),
-
-                    "validation_start":
-                        validation_df["ds"]
-                        .min()
-                        .strftime("%Y-%m-%d"),
-
-                    "validation_end":
-                        validation_df["ds"]
-                        .max()
-                        .strftime("%Y-%m-%d"),
+                    "search_type": "ensemble_weight_grid",
+                    "prophet_weight": prophet_weight,
+                    "xgb_weight": xgb_weight,
+                    "training_start": train_df["ds"].min().strftime("%Y-%m-%d"),
+                    "training_end": train_df["ds"].max().strftime("%Y-%m-%d"),
+                    "validation_start": validation_df["ds"].min().strftime("%Y-%m-%d"),
+                    "validation_end": validation_df["ds"].max().strftime("%Y-%m-%d"),
                 }
             )
 
             mlflow.log_metrics(
                 {
-                    "validation_mape":
-                        result["mape"],
-
-                    "validation_rmse":
-                        result["rmse"],
+                    "validation_mape": result["mape"],
+                    "validation_rmse": result["rmse"],
                 }
             )
 
@@ -606,33 +467,21 @@ def train_and_tune(
                 yearly_run.info.run_id,
             )
 
-        print(
-            f"MAPE: {result['mape']:.4f}%"
-        )
+        print(f"MAPE: {result['mape']:.4f}%")
 
-        print(
-            f"RMSE: {result['rmse']:.4f}"
-        )
+        print(f"RMSE: {result['rmse']:.4f}")
 
     # ========================================================
     # BEST COMBINATION
     # ========================================================
 
-    best_result = select_best_result(
-        results
-    )
+    best_result = select_best_result(results)
 
-    print(
-        "\n========================================"
-    )
+    print("\n========================================")
 
-    print(
-        "GRID SEARCH WINNER"
-    )
+    print("GRID SEARCH WINNER")
 
-    print(
-        "========================================"
-    )
+    print("========================================")
 
     print(
         "Prophet weight:",
@@ -644,44 +493,26 @@ def train_and_tune(
         best_result["xgb_weight"],
     )
 
-    print(
-        f"MAPE: {best_result['mape']:.4f}%"
-    )
+    print(f"MAPE: {best_result['mape']:.4f}%")
 
-    print(
-        f"RMSE: {best_result['rmse']:.4f}"
-    )
+    print(f"RMSE: {best_result['rmse']:.4f}")
 
     return {
-        "prophet_model":
-            prophet_model,
-
-        "xgb_model":
-            xgb_model,
-
-        "residual_std":
-            residual_std,
-
-        "prophet_weight":
-            best_result["prophet_weight"],
-
-        "xgb_weight":
-            best_result["xgb_weight"],
-
-        "mape":
-            best_result["mape"],
-
-        "rmse":
-            best_result["rmse"],
-
-        "grid_results":
-            results,
+        "prophet_model": prophet_model,
+        "xgb_model": xgb_model,
+        "residual_std": residual_std,
+        "prophet_weight": best_result["prophet_weight"],
+        "xgb_weight": best_result["xgb_weight"],
+        "mape": best_result["mape"],
+        "rmse": best_result["rmse"],
+        "grid_results": results,
     }
 
 
 # ============================================================
 # PROMOTION DECISION
 # ============================================================
+
 
 def is_better_model(
     new_mape,
@@ -722,22 +553,17 @@ def is_better_model(
 # LOAD EXISTING PROMOTED BASELINE
 # ============================================================
 
+
 def load_existing_baseline():
     metadata_path = os.path.join(
         PROMOTED_DIR,
         "model_metadata.json",
     )
 
-    if not os.path.exists(
-        metadata_path
-    ):
-        print(
-            "\nNo previous promoted model found."
-        )
+    if not os.path.exists(metadata_path):
+        print("\nNo previous promoted model found.")
 
-        print(
-            "Starting with empty baseline."
-        )
+        print("Starting with empty baseline.")
 
         return (
             float("inf"),
@@ -765,39 +591,25 @@ def load_existing_baseline():
             )
         )
 
-        print(
-            "\nExisting promoted baseline found."
-        )
+        print("\nExisting promoted baseline found.")
 
-        print(
-            f"Previous MAPE: {old_mape:.4f}%"
-        )
+        print(f"Previous MAPE: {old_mape:.4f}%")
 
-        print(
-            f"Previous RMSE: {old_rmse:.4f}"
-        )
+        print(f"Previous RMSE: {old_rmse:.4f}")
 
-        print(
-            "Baseline will be used for "
-            "auto-promotion comparison."
-        )
+        print("Baseline will be used for auto-promotion comparison.")
 
         return old_mape, old_rmse
 
-    except Exception as exc:
-        print(
-            "\nWARNING: Could not read "
-            "previous promoted metadata."
-        )
+    except Exception as exc:  # noqa: BLE001 - handle metadata read failures and use empty baseline
+        print("\nWARNING: Could not read previous promoted metadata.")
 
         print(
             "Reason:",
             exc,
         )
 
-        print(
-            "Starting with empty baseline."
-        )
+        print("Starting with empty baseline.")
 
         return (
             float("inf"),
@@ -808,6 +620,7 @@ def load_existing_baseline():
 # ============================================================
 # SAVE PROMOTED MODEL
 # ============================================================
+
 
 def promote_model(candidate):
     os.makedirs(
@@ -828,11 +641,7 @@ def promote_model(candidate):
         prophet_path,
         "w",
     ) as file:
-        file.write(
-            model_to_json(
-                candidate["prophet_model"]
-            )
-        )
+        file.write(model_to_json(candidate["prophet_model"]))
 
     # ========================================================
     # XGBOOST
@@ -844,14 +653,9 @@ def promote_model(candidate):
     )
 
     xgb_package = {
-        "model":
-            candidate["xgb_model"],
-
-        "features":
-            FEATURES,
-
-        "residual_std":
-            candidate["residual_std"],
+        "model": candidate["xgb_model"],
+        "features": FEATURES,
+        "residual_std": candidate["residual_std"],
     }
 
     with open(
@@ -873,11 +677,8 @@ def promote_model(candidate):
     )
 
     weights = {
-        "prophet_weight":
-            candidate["prophet_weight"],
-
-        "xgb_weight":
-            candidate["xgb_weight"],
+        "prophet_weight": candidate["prophet_weight"],
+        "xgb_weight": candidate["xgb_weight"],
     }
 
     with open(
@@ -900,23 +701,12 @@ def promote_model(candidate):
     )
 
     metadata = {
-        "model_version":
-            MODEL_VERSION,
-
-        "status":
-            "promoted",
-
-        "mape":
-            candidate["mape"],
-
-        "rmse":
-            candidate["rmse"],
-
-        "prophet_weight":
-            candidate["prophet_weight"],
-
-        "xgb_weight":
-            candidate["xgb_weight"],
+        "model_version": MODEL_VERSION,
+        "status": "promoted",
+        "mape": candidate["mape"],
+        "rmse": candidate["rmse"],
+        "prophet_weight": candidate["prophet_weight"],
+        "xgb_weight": candidate["xgb_weight"],
     }
 
     with open(
@@ -929,9 +719,7 @@ def promote_model(candidate):
             indent=4,
         )
 
-    print(
-        "\nNEW MODEL PROMOTED."
-    )
+    print("\nNEW MODEL PROMOTED.")
 
     print(
         "Saved:",
@@ -953,6 +741,7 @@ def promote_model(candidate):
 # ONE YEARLY RETRAINING CYCLE
 # ============================================================
 
+
 def retrain_once(
     data,
     trigger_date,
@@ -963,20 +752,12 @@ def retrain_once(
     # DATA AVAILABLE UNTIL TRIGGER DATE
     # ========================================================
 
-    available = data[
-        data["ds"] <= trigger_date
-    ].copy()
+    available = data[data["ds"] <= trigger_date].copy()
 
-    required_rows = (
-        WINDOW_MONTHS
-        + VALIDATION_MONTHS
-    )
+    required_rows = WINDOW_MONTHS + VALIDATION_MONTHS
 
     if len(available) < required_rows:
-        print(
-            f"\n{trigger_date.strftime('%Y-%m-%d')}: "
-            "Not enough data. SKIP."
-        )
+        print(f"\n{trigger_date.strftime('%Y-%m-%d')}: Not enough data. SKIP.")
 
         return old_mape, old_rmse
 
@@ -984,74 +765,48 @@ def retrain_once(
     # SLIDING WINDOW
     # ========================================================
 
-    window = available.tail(
-        required_rows
-    ).copy()
+    window = available.tail(required_rows).copy()
 
-    train_df = window.iloc[
-        :WINDOW_MONTHS
-    ].copy()
+    train_df = window.iloc[:WINDOW_MONTHS].copy()
 
-    validation_df = window.iloc[
-        WINDOW_MONTHS:
-    ].copy()
+    validation_df = window.iloc[WINDOW_MONTHS:].copy()
 
     # ========================================================
     # DISPLAY
     # ========================================================
 
-    print(
-        "\n========================================"
-    )
+    print("\n========================================")
 
     print(
         "YEARLY RETRAINING:",
         trigger_date.strftime("%Y-%m-%d"),
     )
 
-    print(
-        "========================================"
-    )
+    print("========================================")
 
     print(
         "Training:",
-        train_df["ds"].min().strftime(
-            "%Y-%m-%d"
-        ),
+        train_df["ds"].min().strftime("%Y-%m-%d"),
         "to",
-        train_df["ds"].max().strftime(
-            "%Y-%m-%d"
-        ),
+        train_df["ds"].max().strftime("%Y-%m-%d"),
     )
 
     print(
         "Validation:",
-        validation_df["ds"].min().strftime(
-            "%Y-%m-%d"
-        ),
+        validation_df["ds"].min().strftime("%Y-%m-%d"),
         "to",
-        validation_df["ds"].max().strftime(
-            "%Y-%m-%d"
-        ),
+        validation_df["ds"].max().strftime("%Y-%m-%d"),
     )
 
     # ========================================================
     # MLflow PARENT RUN
     # ========================================================
 
-    mlflow.set_experiment(
-        EXPERIMENT_NAME
-    )
+    mlflow.set_experiment(EXPERIMENT_NAME)
 
-    run_name = (
-        "yearly_retrain_"
-        + trigger_date.strftime("%Y")
-    )
+    run_name = "yearly_retrain_" + trigger_date.strftime("%Y")
 
-    with mlflow.start_run(
-        run_name=run_name
-    ) as yearly_run:
-
+    with mlflow.start_run(run_name=run_name) as yearly_run:
         candidate = train_and_tune(
             train_df,
             validation_df,
@@ -1067,49 +822,18 @@ def retrain_once(
 
         mlflow.log_params(
             {
-                "model_version":
-                    MODEL_VERSION,
-
-                "window_months":
-                    WINDOW_MONTHS,
-
-                "validation_months":
-                    VALIDATION_MONTHS,
-
-                "data_frequency":
-                    DATA_FREQUENCY,
-
-                "retrain_frequency":
-                    "yearly",
-
-                "grid_combinations":
-                    len(WEIGHT_GRID),
-
-                "selected_prophet_weight":
-                    candidate["prophet_weight"],
-
-                "selected_xgb_weight":
-                    candidate["xgb_weight"],
-
-                "training_start":
-                    train_df["ds"]
-                    .min()
-                    .strftime("%Y-%m-%d"),
-
-                "training_end":
-                    train_df["ds"]
-                    .max()
-                    .strftime("%Y-%m-%d"),
-
-                "validation_start":
-                    validation_df["ds"]
-                    .min()
-                    .strftime("%Y-%m-%d"),
-
-                "validation_end":
-                    validation_df["ds"]
-                    .max()
-                    .strftime("%Y-%m-%d"),
+                "model_version": MODEL_VERSION,
+                "window_months": WINDOW_MONTHS,
+                "validation_months": VALIDATION_MONTHS,
+                "data_frequency": DATA_FREQUENCY,
+                "retrain_frequency": "yearly",
+                "grid_combinations": len(WEIGHT_GRID),
+                "selected_prophet_weight": candidate["prophet_weight"],
+                "selected_xgb_weight": candidate["xgb_weight"],
+                "training_start": train_df["ds"].min().strftime("%Y-%m-%d"),
+                "training_end": train_df["ds"].max().strftime("%Y-%m-%d"),
+                "validation_start": validation_df["ds"].min().strftime("%Y-%m-%d"),
+                "validation_end": validation_df["ds"].max().strftime("%Y-%m-%d"),
             }
         )
 
@@ -1119,25 +843,10 @@ def retrain_once(
 
         mlflow.log_metrics(
             {
-                "new_mape":
-                    new_mape,
-
-                "new_rmse":
-                    new_rmse,
-
-                "old_mape":
-                    (
-                        old_mape
-                        if old_mape != float("inf")
-                        else new_mape
-                    ),
-
-                "old_rmse":
-                    (
-                        old_rmse
-                        if old_rmse != float("inf")
-                        else new_rmse
-                    ),
+                "new_mape": new_mape,
+                "new_rmse": new_rmse,
+                "old_mape": (old_mape if old_mape != float("inf") else new_mape),
+                "old_rmse": (old_rmse if old_rmse != float("inf") else new_rmse),
             }
         )
 
@@ -1148,17 +857,10 @@ def retrain_once(
         grid_df = pd.DataFrame(
             [
                 {
-                    "prophet_weight":
-                        result["prophet_weight"],
-
-                    "xgb_weight":
-                        result["xgb_weight"],
-
-                    "mape":
-                        result["mape"],
-
-                    "rmse":
-                        result["rmse"],
+                    "prophet_weight": result["prophet_weight"],
+                    "xgb_weight": result["xgb_weight"],
+                    "mape": result["mape"],
+                    "rmse": result["rmse"],
                 }
                 for result in candidate["grid_results"]
             ]
@@ -1169,10 +871,7 @@ def retrain_once(
             exist_ok=True,
         )
 
-        grid_filename = (
-            f"grid_search_results_"
-            f"{trigger_date.strftime('%Y')}.csv"
-        )
+        grid_filename = f"grid_search_results_{trigger_date.strftime('%Y')}.csv"
 
         grid_path = os.path.join(
             PROMOTED_DIR,
@@ -1215,9 +914,7 @@ def retrain_once(
         )
 
         if better:
-            promote_model(
-                candidate
-            )
+            promote_model(candidate)
 
             mlflow.set_tag(
                 "promotion_status",
@@ -1229,38 +926,22 @@ def retrain_once(
                 "winner_selected",
             )
 
-            print(
-                "\nSTATUS: PROMOTED"
-            )
+            print("\nSTATUS: PROMOTED")
 
             if old_mape != float("inf"):
-                print(
-                    f"Old MAPE: {old_mape:.4f}%"
-                )
+                print(f"Old MAPE: {old_mape:.4f}%")
 
-                print(
-                    f"Old RMSE: {old_rmse:.4f}"
-                )
+                print(f"Old RMSE: {old_rmse:.4f}")
             else:
-                print(
-                    "Old MAPE: NONE"
-                )
+                print("Old MAPE: NONE")
 
-                print(
-                    "Old RMSE: NONE"
-                )
+                print("Old RMSE: NONE")
 
-            print(
-                f"New MAPE: {new_mape:.4f}%"
-            )
+            print(f"New MAPE: {new_mape:.4f}%")
 
-            print(
-                f"New RMSE: {new_rmse:.4f}"
-            )
+            print(f"New RMSE: {new_rmse:.4f}")
 
-            print(
-                "Auto-promotion decision: ACCEPT"
-            )
+            print("Auto-promotion decision: ACCEPT")
 
             return new_mape, new_rmse
 
@@ -1278,29 +959,17 @@ def retrain_once(
             "winner_rejected",
         )
 
-        print(
-            "\nSTATUS: REJECTED"
-        )
+        print("\nSTATUS: REJECTED")
 
-        print(
-            f"Old MAPE: {old_mape:.4f}%"
-        )
+        print(f"Old MAPE: {old_mape:.4f}%")
 
-        print(
-            f"New MAPE: {new_mape:.4f}%"
-        )
+        print(f"New MAPE: {new_mape:.4f}%")
 
-        print(
-            f"Old RMSE: {old_rmse:.4f}"
-        )
+        print(f"Old RMSE: {old_rmse:.4f}")
 
-        print(
-            f"New RMSE: {new_rmse:.4f}"
-        )
+        print(f"New RMSE: {new_rmse:.4f}")
 
-        print(
-            "Auto-promotion decision: REJECT"
-        )
+        print("Auto-promotion decision: REJECT")
 
         return old_mape, old_rmse
 
@@ -1309,25 +978,17 @@ def retrain_once(
 # YEARLY AUTOMATED RETRAINING
 # ============================================================
 
+
 def run_retraining():
-    print(
-        "\n========================================"
-    )
+    print("\n========================================")
 
-    print(
-        "R5 AUTOMATED RETRAINING"
-    )
+    print("R5 AUTOMATED RETRAINING")
 
-    print(
-        "========================================"
-    )
+    print("========================================")
 
     data = prepare_data()
 
-    required_rows = (
-        WINDOW_MONTHS
-        + VALIDATION_MONTHS
-    )
+    required_rows = WINDOW_MONTHS + VALIDATION_MONTHS
 
     if len(data) < required_rows:
         raise ValueError(
@@ -1339,13 +1000,9 @@ def run_retraining():
     # FIRST ELIGIBLE POINT
     # ========================================================
 
-    first_index = (
-        required_rows - 1
-    )
+    first_index = required_rows - 1
 
-    first_date = data.iloc[
-        first_index
-    ]["ds"]
+    first_date = data.iloc[first_index]["ds"]
 
     # ========================================================
     # YEARLY TRIGGER DATES
@@ -1357,9 +1014,7 @@ def run_retraining():
         freq=RETRAIN_FREQUENCY,
     )
 
-    print(
-        "\nRetraining frequency: Yearly"
-    )
+    print("\nRetraining frequency: Yearly")
 
     print(
         "Training window:",
@@ -1387,9 +1042,7 @@ def run_retraining():
     # LOAD PREVIOUS PROMOTED BASELINE
     # ========================================================
 
-    best_mape, best_rmse = (
-        load_existing_baseline()
-    )
+    best_mape, best_rmse = load_existing_baseline()
 
     # ========================================================
     # YEARLY CYCLES
@@ -1399,17 +1052,14 @@ def run_retraining():
     rejected_count = 0
 
     for trigger_date in yearly_dates:
-
         old_mape = best_mape
         old_rmse = best_rmse
 
-        new_mape, new_rmse = (
-            retrain_once(
-                data,
-                trigger_date,
-                old_mape,
-                old_rmse,
-            )
+        new_mape, new_rmse = retrain_once(
+            data,
+            trigger_date,
+            old_mape,
+            old_rmse,
         )
 
         # ----------------------------------------------------
@@ -1444,35 +1094,20 @@ def run_retraining():
     # FINAL SUMMARY
     # ========================================================
 
-    print(
-        "\n========================================"
-    )
+    print("\n========================================")
 
-    print(
-        "R5 RETRAINING SIMULATION COMPLETE"
-    )
+    print("R5 RETRAINING SIMULATION COMPLETE")
 
-    print(
-        "========================================"
-    )
+    print("========================================")
 
-    print(
-        f"Promoted cycles: {promoted_count}"
-    )
+    print(f"Promoted cycles: {promoted_count}")
 
-    print(
-        f"Rejected cycles: {rejected_count}"
-    )
+    print(f"Rejected cycles: {rejected_count}")
 
     if best_mape != float("inf"):
+        print(f"Best MAPE: {best_mape:.4f}%")
 
-        print(
-            f"Best MAPE: {best_mape:.4f}%"
-        )
-
-        print(
-            f"Best RMSE: {best_rmse:.4f}"
-        )
+        print(f"Best RMSE: {best_rmse:.4f}")
 
         print(
             "Promoted model directory:",
@@ -1480,10 +1115,7 @@ def run_retraining():
         )
 
     else:
-
-        print(
-            "No model was promoted."
-        )
+        print("No model was promoted.")
 
 
 # ============================================================

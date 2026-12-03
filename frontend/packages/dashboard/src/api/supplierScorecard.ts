@@ -42,6 +42,17 @@ export interface SupplierScorecardRow {
   risk_error: string | null;
 }
 
+/** A non-2xx response. Keeps the status so callers can tell 5xx from 401/403. */
+export class HttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`Request failed (${status}).`);
+    this.name = "HttpError";
+    this.status = status;
+  }
+}
+
 const API_TIMEOUT_MS = 30000;
 const RISK_API_TIMEOUT_MS = 2000;
 const MAX_CONCURRENT_RISK_REQUESTS = 5;
@@ -95,7 +106,7 @@ async function fetchJson<T>(
     }
 
     if (!response.ok) {
-      throw new Error(`Request failed (${response.status}).`);
+      throw new HttpError(response.status);
     }
 
     return (await response.json()) as T;

@@ -1,68 +1,55 @@
-
 import json
-import pickle
-
-import mlflow
-import holidays
-import numpy as np
-import pandas as pd
-
+import pickle  # nosec B403
 from pathlib import Path
 
+import holidays
+import mlflow
+import numpy as np
+import pandas as pd
 from prophet import Prophet
 from prophet.serialize import model_to_json
-from xgboost import XGBRegressor
-
 from sklearn.metrics import (
     mean_absolute_error,
     mean_squared_error,
     r2_score,
 )
-
-from src.ensemble import weighted_ensemble
+from xgboost import XGBRegressor
 
 from src.conformal import (
-    evaluate_interval_methods,
     calibration_radius,
+    evaluate_interval_methods,
 )
-
+from src.ensemble import weighted_ensemble
 from src.multi_horizon import (
     load_ensemble_weights,
     prepare_history,
 )
-
 from src.multi_horizon_config import (
+    BACKTEST_CUTOFFS,
+    BACKTEST_RESULTS_PATH,
+    BACKTEST_STEP_DAYS,
+    CALIBRATION_CUTOFFS,
+    HORIZONS,
+    INTERVAL_QUANTILES,
+    INTERVALS_PATH,
+    MIN_TRAINING_DAYS,
+    MLFLOW_EXPERIMENT,
     MODEL_DIR,
     PROPHET_MODEL_PATH,
+    PROPHET_PARAMS,
     XGB_MODEL_PATH,
     XGB_PARAMS,
-    HORIZONS,
-    INTERVALS_PATH,
-    BACKTEST_CUTOFFS,
-    BACKTEST_STEP_DAYS,
-    BACKTEST_RESULTS_PATH,
-    MLFLOW_EXPERIMENT,
-    MIN_TRAINING_DAYS,
-    INTERVAL_QUANTILES,
-    PROPHET_PARAMS,
-    CALIBRATION_CUTOFFS,
 )
-
 from src.multi_horizon_data import load_daily_data
-
 from src.multi_horizon_inference import (
-    create_daily_features,
-    FEATURES,
     DATE_COLUMN,
+    FEATURES,
     TARGET_COLUMN,
+    create_daily_features,
     predict_future_xgboost,
 )
 
-
 _US_HOLIDAYS = holidays.US()
-
-
-
 
 
 def train_prophet_daily(df):
@@ -71,9 +58,7 @@ def train_prophet_daily(df):
     the complete available history.
     """
 
-    print(
-        "\n========== Training Daily Prophet =========="
-    )
+    print("\n========== Training Daily Prophet ==========")
 
     df = df.copy()
 
@@ -86,9 +71,7 @@ def train_prophet_daily(df):
         **PROPHET_PARAMS,
     )
 
-    model.add_regressor(
-        "is_holiday"
-    )
+    model.add_regressor("is_holiday")
 
     training_columns = [
         DATE_COLUMN,
@@ -96,9 +79,7 @@ def train_prophet_daily(df):
         "is_holiday",
     ]
 
-    prophet_df = feature_df[
-        training_columns
-    ].copy()
+    prophet_df = feature_df[training_columns].copy()
 
     prophet_df = prophet_df.rename(
         columns={
@@ -107,9 +88,7 @@ def train_prophet_daily(df):
         }
     )
 
-    model.fit(
-        prophet_df
-    )
+    model.fit(prophet_df)
 
     MODEL_DIR.mkdir(
         parents=True,
@@ -121,10 +100,7 @@ def train_prophet_daily(df):
         "w",
         encoding="utf-8",
     ) as file:
-
-        file.write(
-            model_to_json(model)
-        )
+        file.write(model_to_json(model))
 
     print(
         "Daily Prophet saved:",
@@ -155,28 +131,20 @@ def fit_xgboost(df):
     )
 
     if feature_df.empty:
-        raise ValueError(
-            "Not enough history to create XGBoost features."
-        )
+        raise ValueError("Not enough history to create XGBoost features.")
 
     X = feature_df[FEATURES]
     y = feature_df[TARGET_COLUMN]
 
-    model = XGBRegressor(
-        **XGB_PARAMS
-    )
+    model = XGBRegressor(**XGB_PARAMS)
 
     model.fit(X, y)
 
     train_predictions = model.predict(X)
 
-    residuals = (
-        y.to_numpy() - train_predictions
-    )
+    residuals = y.to_numpy() - train_predictions
 
-    residual_std = float(
-        np.std(residuals)
-    )
+    residual_std = float(np.std(residuals))
 
     return {
         "model": model,
@@ -190,9 +158,7 @@ def train_xgboost_daily(df):
     Train and persist the daily XGBoost model.
     """
 
-    print(
-        "\n========== Training Daily XGBoost=========="
-    )
+    print("\n========== Training Daily XGBoost==========")
 
     feature_df = create_daily_features(
         df,
@@ -200,9 +166,7 @@ def train_xgboost_daily(df):
     )
 
     if feature_df.empty:
-        raise ValueError(
-            "Not enough history to create XGBoost features."
-        )
+        raise ValueError("Not enough history to create XGBoost features.")
 
     print(
         "XGBoost feature rows:",
@@ -220,7 +184,6 @@ def train_xgboost_daily(df):
         XGB_MODEL_PATH,
         "wb",
     ) as file:
-
         pickle.dump(
             package,
             file,
@@ -245,9 +208,7 @@ def evaluate_xgboost_daily(
     full-history model used for forecasting.
     """
 
-    print(
-        "\n========== Daily XGBoost Evaluation =========="
-    )
+    print("\n========== Daily XGBoost Evaluation ==========")
 
     df = df.copy()
 
@@ -257,31 +218,21 @@ def evaluate_xgboost_daily(
     )
 
     if len(feature_df) <= test_days:
-        print(
-            "Not enough rows for evaluation."
-        )
+        print("Not enough rows for evaluation.")
         return None
 
-    train = feature_df.iloc[
-        :-test_days
-    ].copy()
+    train = feature_df.iloc[:-test_days].copy()
 
-    test = feature_df.iloc[
-        -test_days:
-    ].copy()
+    test = feature_df.iloc[-test_days:].copy()
 
-    model = XGBRegressor(
-        **XGB_PARAMS
-    )
+    model = XGBRegressor(**XGB_PARAMS)
 
     model.fit(
         train[FEATURES],
         train[TARGET_COLUMN],
     )
 
-    predictions = model.predict(
-        test[FEATURES]
-    )
+    predictions = model.predict(test[FEATURES])
 
     mae = mean_absolute_error(
         test[TARGET_COLUMN],
@@ -300,21 +251,13 @@ def evaluate_xgboost_daily(
         predictions,
     )
 
-    print(
-        f"Evaluation days: {test_days}"
-    )
+    print(f"Evaluation days: {test_days}")
 
-    print(
-        f"MAE : {mae:.2f}"
-    )
+    print(f"MAE : {mae:.2f}")
 
-    print(
-        f"RMSE: {rmse:.2f}"
-    )
+    print(f"RMSE: {rmse:.2f}")
 
-    print(
-        f"R2  : {r2:.4f}"
-    )
+    print(f"R2  : {r2:.4f}")
 
     return {
         "mae": float(mae),
@@ -338,9 +281,7 @@ def _train_backtest_prophet(train_df):
         **PROPHET_PARAMS,
     )
 
-    model.add_regressor(
-        "is_holiday"
-    )
+    model.add_regressor("is_holiday")
 
     prophet_df = feature_df[
         [
@@ -357,9 +298,7 @@ def _train_backtest_prophet(train_df):
         }
     )
 
-    model.fit(
-        prophet_df
-    )
+    model.fit(prophet_df)
 
     return model
 
@@ -376,35 +315,20 @@ def _forecast_backtest_prophet(
     future = pd.DataFrame(
         {
             "ds": pd.date_range(
-                start=(
-                    train_df[DATE_COLUMN].max()
-                    + pd.Timedelta(days=1)
-                ),
+                start=(train_df[DATE_COLUMN].max() + pd.Timedelta(days=1)),
                 periods=horizon_days,
                 freq="D",
             )
         }
     )
 
-    future["is_holiday"] = (
-        future["ds"]
-        .dt.date
-        .map(
-            lambda d: int(
-                d in _US_HOLIDAYS
-            )
-        )
-    )
+    future["is_holiday"] = future["ds"].dt.date.map(lambda d: int(d in _US_HOLIDAYS))
 
-    forecast = model.predict(
-        future
-    )
+    forecast = model.predict(future)
 
     return np.maximum(
         0.0,
-        forecast["yhat"].to_numpy(
-            dtype=float
-        ),
+        forecast["yhat"].to_numpy(dtype=float),
     )
 
 
@@ -421,13 +345,10 @@ def _train_backtest_xgboost(train_df):
 
     if feature_df.empty:
         raise ValueError(
-            "Not enough history to train XGBoost "
-            "during interval calibration."
+            "Not enough history to train XGBoost during interval calibration."
         )
 
-    model = XGBRegressor(
-        **XGB_PARAMS
-    )
+    model = XGBRegressor(**XGB_PARAMS)
 
     model.fit(
         feature_df[FEATURES],
@@ -464,36 +385,24 @@ def summarise_backtest(backtest: pd.DataFrame) -> dict:
 
     low_q, high_q = INTERVAL_QUANTILES
 
-    coverage_pct = round(
-        (high_q - low_q) * 100
-    )
+    coverage_pct = round((high_q - low_q) * 100)
 
     ratio_quantiles = {}
     metrics = {}
 
     for horizon_name in HORIZONS:
-
-        rows = backtest[
-            backtest["horizon"] == horizon_name
-        ]
+        rows = backtest[backtest["horizon"] == horizon_name]
 
         if len(rows) < 3:
             raise ValueError(
-                f"Not enough calibration observations "
-                f"for {horizon_name}: {len(rows)}"
+                f"Not enough calibration observations for {horizon_name}: {len(rows)}"
             )
 
-        actual = rows[
-            "actual"
-        ].to_numpy(dtype=float)
+        actual = rows["actual"].to_numpy(dtype=float)
 
-        predicted = rows[
-            "predicted"
-        ].to_numpy(dtype=float)
+        predicted = rows["predicted"].to_numpy(dtype=float)
 
-        signed_error = (
-            actual / predicted - 1.0
-        )
+        signed_error = actual / predicted - 1.0
 
         low = max(
             0.0,
@@ -520,55 +429,31 @@ def summarise_backtest(backtest: pd.DataFrame) -> dict:
             ),
         )
 
-        inside = (
-            (actual >= predicted * low)
-            & (actual <= predicted * high)
-        )
+        inside = (actual >= predicted * low) & (actual <= predicted * high)
 
-        ratio_quantiles[
-            horizon_name
-        ] = {
+        ratio_quantiles[horizon_name] = {
             "low": round(low, 6),
             "high": round(high, 6),
         }
 
-        metrics[
-            horizon_name
-        ] = {
+        metrics[horizon_name] = {
             "mape": round(
-                float(
-                    np.mean(
-                        np.abs(actual - predicted)
-                        / actual
-                    )
-                )
-                * 100,
+                float(np.mean(np.abs(actual - predicted) / actual)) * 100,
                 2,
             ),
             "bias_pct": round(
-                float(
-                    np.mean(
-                        signed_error
-                    )
-                )
-                * 100,
+                float(np.mean(signed_error)) * 100,
                 2,
             ),
             "coverage": round(
-                float(
-                    np.mean(inside)
-                ),
+                float(np.mean(inside)),
                 3,
             ),
-            "observations": int(
-                len(rows)
-            ),
+            "observations": len(rows),
         }
 
     return {
-        "interval_label": (
-            f"{coverage_pct}% empirical interval"
-        ),
+        "interval_label": (f"{coverage_pct}% empirical interval"),
         "ratio_quantiles": ratio_quantiles,
         "backtest_metrics": metrics,
         "quantiles": {
@@ -600,19 +485,13 @@ def _split_backtest_calibration_evaluation(
     """
 
     if calibration_cutoffs <= 0:
-        raise ValueError(
-            "calibration_cutoffs must be positive."
-        )
+        raise ValueError("calibration_cutoffs must be positive.")
 
     if gap_days < 0:
-        raise ValueError(
-            "gap_days cannot be negative."
-        )
+        raise ValueError("gap_days cannot be negative.")
 
     if backtest.empty:
-        raise ValueError(
-            "backtest cannot be empty."
-        )
+        raise ValueError("backtest cannot be empty.")
 
     required_columns = {
         "cutoff",
@@ -621,20 +500,12 @@ def _split_backtest_calibration_evaluation(
         "predicted",
     }
 
-    missing = (
-        required_columns
-        - set(backtest.columns)
-    )
+    missing = required_columns - set(backtest.columns)
 
     if missing:
-        raise ValueError(
-            f"backtest missing required columns: "
-            f"{sorted(missing)}"
-        )
+        raise ValueError(f"backtest missing required columns: {sorted(missing)}")
 
-    cutoffs = sorted(
-        backtest["cutoff"].unique()
-    )
+    cutoffs = sorted(backtest["cutoff"].unique())
 
     if len(cutoffs) <= calibration_cutoffs:
         raise ValueError(
@@ -642,13 +513,9 @@ def _split_backtest_calibration_evaluation(
             "calibration and held-out evaluation period."
         )
 
-    calibration_cutoff_values = cutoffs[
-        :calibration_cutoffs
-    ]
+    calibration_cutoff_values = cutoffs[:calibration_cutoffs]
 
-    evaluation_cutoff_values = cutoffs[
-        calibration_cutoffs:
-    ]
+    evaluation_cutoff_values = cutoffs[calibration_cutoffs:]
 
     # ---------------------------------------------------------
     # Fix 5:
@@ -656,21 +523,14 @@ def _split_backtest_calibration_evaluation(
     # from overlapping.
     # ---------------------------------------------------------
     if gap_days > 0:
-
-        first_allowed = (
-            pd.Timestamp(
-                calibration_cutoff_values[-1]
-            )
-            + pd.Timedelta(
-                days=gap_days
-            )
+        first_allowed = pd.Timestamp(calibration_cutoff_values[-1]) + pd.Timedelta(
+            days=gap_days
         )
 
         evaluation_cutoff_values = [
             cutoff
             for cutoff in evaluation_cutoff_values
-            if pd.Timestamp(cutoff)
-            >= first_allowed
+            if pd.Timestamp(cutoff) >= first_allowed
         ]
 
     if not evaluation_cutoff_values:
@@ -680,28 +540,16 @@ def _split_backtest_calibration_evaluation(
         )
 
     calibration = (
-        backtest[
-            backtest["cutoff"].isin(
-                calibration_cutoff_values
-            )
-        ]
+        backtest[backtest["cutoff"].isin(calibration_cutoff_values)]
         .copy()
-        .sort_values(
-            ["cutoff", "horizon"]
-        )
+        .sort_values(["cutoff", "horizon"])
         .reset_index(drop=True)
     )
 
     evaluation = (
-        backtest[
-            backtest["cutoff"].isin(
-                evaluation_cutoff_values
-            )
-        ]
+        backtest[backtest["cutoff"].isin(evaluation_cutoff_values)]
         .copy()
-        .sort_values(
-            ["cutoff", "horizon"]
-        )
+        .sort_values(["cutoff", "horizon"])
         .reset_index(drop=True)
     )
 
@@ -774,7 +622,6 @@ def log_training_run(
     )
 
     if conformal_evaluation:
-
         mlflow.log_param(
             "calibration_cutoffs",
             int(
@@ -804,10 +651,7 @@ def log_training_run(
         {},
     )
 
-    for horizon_name, metrics in (
-        backtest_metrics.items()
-    ):
-
+    for horizon_name, metrics in backtest_metrics.items():
         safe_name = horizon_name.replace(
             "-",
             "_",
@@ -835,31 +679,21 @@ def log_training_run(
     # Conformal before / after metrics
     # =========================================================
 
-    conformal_results = (
-        conformal_evaluation.get(
-            "results",
-            {},
-        )
+    conformal_results = conformal_evaluation.get(
+        "results",
+        {},
     )
 
-    for horizon_name, horizon_results in (
-        conformal_results.items()
-    ):
-
+    for horizon_name, horizon_results in conformal_results.items():
         safe_horizon = horizon_name.replace(
             "-",
             "_",
         )
 
-        for coverage_name, result in (
-            horizon_results.items()
-        ):
-
-            safe_coverage = (
-                coverage_name.replace(
-                    "%",
-                    "",
-                )
+        for coverage_name, result in horizon_results.items():
+            safe_coverage = coverage_name.replace(
+                "%",
+                "",
             )
 
             before = result.get(
@@ -874,64 +708,32 @@ def log_training_run(
 
             if "coverage" in before:
                 mlflow.log_metric(
-                    (
-                        f"{safe_horizon}_"
-                        f"before_coverage_"
-                        f"{safe_coverage}"
-                    ),
-                    float(
-                        before["coverage"]
-                    ),
+                    (f"{safe_horizon}_before_coverage_{safe_coverage}"),
+                    float(before["coverage"]),
                 )
 
             if "coverage" in after:
                 mlflow.log_metric(
-                    (
-                        f"{safe_horizon}_"
-                        f"after_coverage_"
-                        f"{safe_coverage}"
-                    ),
-                    float(
-                        after["coverage"]
-                    ),
+                    (f"{safe_horizon}_after_coverage_{safe_coverage}"),
+                    float(after["coverage"]),
                 )
 
             if "pinball_loss" in before:
                 mlflow.log_metric(
-                    (
-                        f"{safe_horizon}_"
-                        f"before_pinball_"
-                        f"{safe_coverage}"
-                    ),
-                    float(
-                        before["pinball_loss"]
-                    ),
+                    (f"{safe_horizon}_before_pinball_{safe_coverage}"),
+                    float(before["pinball_loss"]),
                 )
 
             if "pinball_loss" in after:
                 mlflow.log_metric(
-                    (
-                        f"{safe_horizon}_"
-                        f"after_pinball_"
-                        f"{safe_coverage}"
-                    ),
-                    float(
-                        after["pinball_loss"]
-                    ),
+                    (f"{safe_horizon}_after_pinball_{safe_coverage}"),
+                    float(after["pinball_loss"]),
                 )
 
             if "calibration_radius" in result:
                 mlflow.log_metric(
-                    (
-                        f"{safe_horizon}_"
-                        f"conformal_radius_"
-                        f"{safe_coverage}"
-                    ),
-                    float(
-                        result[
-                            "calibration_radius"
-                        ]
-                    ),
+                    (f"{safe_horizon}_conformal_radius_{safe_coverage}"),
+                    float(result["calibration_radius"]),
                 )
 
     # =========================================================
@@ -946,13 +748,9 @@ def log_training_run(
     ]
 
     for artifact_path in artifact_paths:
-
-        artifact_path = Path(
-            artifact_path
-        )
+        artifact_path = Path(artifact_path)
 
         if artifact_path.exists():
-
             mlflow.log_artifact(
                 str(artifact_path),
                 artifact_path="multi_horizon",
@@ -994,30 +792,19 @@ def calibrate_horizon_intervals(df):
       - 95%
     """
 
-    print(
-        "\n========== Horizon Interval Calibration =========="
-    )
+    print("\n========== Horizon Interval Calibration ==========")
 
     # ---------------------------------------------------------
     # 1. Prepare data
     # ---------------------------------------------------------
 
-    df = (
-        df.copy()
-        .sort_values(DATE_COLUMN)
-        .reset_index(drop=True)
-    )
+    df = df.copy().sort_values(DATE_COLUMN).reset_index(drop=True)
 
     total_rows = len(df)
 
-    max_forecast_days = max(
-        HORIZONS.values()
-    )
+    max_forecast_days = max(HORIZONS.values())
 
-    required_rows = (
-        MIN_TRAINING_DAYS
-        + max_forecast_days
-    )
+    required_rows = MIN_TRAINING_DAYS + max_forecast_days
 
     if total_rows < required_rows:
         raise ValueError(
@@ -1034,32 +821,17 @@ def calibrate_horizon_intervals(df):
 
     cutoff_positions = []
 
-    position = (
-        total_rows
-        - max_forecast_days
-    )
+    position = total_rows - max_forecast_days
 
-    while (
-        position >= MIN_TRAINING_DAYS
-        and len(cutoff_positions)
-        < BACKTEST_CUTOFFS
-    ):
+    while position >= MIN_TRAINING_DAYS and len(cutoff_positions) < BACKTEST_CUTOFFS:
+        cutoff_positions.append(position)
 
-        cutoff_positions.append(
-            position
-        )
-
-        position -= (
-            BACKTEST_STEP_DAYS
-        )
+        position -= BACKTEST_STEP_DAYS
 
     cutoff_positions.sort()
 
     if not cutoff_positions:
-        raise ValueError(
-            "No valid rolling-origin backtest "
-            "cutoffs available."
-        )
+        raise ValueError("No valid rolling-origin backtest cutoffs available.")
 
     if len(cutoff_positions) <= CALIBRATION_CUTOFFS:
         raise ValueError(
@@ -1085,8 +857,7 @@ def calibrate_horizon_intervals(df):
     # is determined after applying the gap.
     expected_evaluation_cutoffs = max(
         0,
-        len(cutoff_positions)
-        - CALIBRATION_CUTOFFS,
+        len(cutoff_positions) - CALIBRATION_CUTOFFS,
     )
 
     print(
@@ -1109,73 +880,40 @@ def calibrate_horizon_intervals(df):
         cutoff_positions,
         start=1,
     ):
+        train_df = df.iloc[:cutoff_position].copy()
 
-        train_df = (
-            df.iloc[:cutoff_position]
-            .copy()
-        )
+        test_df = df.iloc[cutoff_position : cutoff_position + max_forecast_days].copy()
 
-        test_df = (
-            df.iloc[
-                cutoff_position:
-                cutoff_position + max_forecast_days
-            ]
-            .copy()
-        )
+        cutoff_date = train_df[DATE_COLUMN].max().date()
 
-        cutoff_date = (
-            train_df[DATE_COLUMN]
-            .max()
-            .date()
-        )
-
-        print(
-            f"Backtest {cycle}/"
-            f"{len(cutoff_positions)} "
-            f"(cutoff {cutoff_date})"
-        )
+        print(f"Backtest {cycle}/{len(cutoff_positions)} (cutoff {cutoff_date})")
 
         # -----------------------------------------------------
         # Prophet
         # -----------------------------------------------------
 
-        prophet_model = (
-            _train_backtest_prophet(
-                train_df
-            )
-        )
+        prophet_model = _train_backtest_prophet(train_df)
 
-        prophet_predictions = (
-            _forecast_backtest_prophet(
-                prophet_model,
-                train_df,
-                max_forecast_days,
-            )
+        prophet_predictions = _forecast_backtest_prophet(
+            prophet_model,
+            train_df,
+            max_forecast_days,
         )
 
         # -----------------------------------------------------
         # XGBoost
         # -----------------------------------------------------
 
-        xgb_package = (
-            _train_backtest_xgboost(
-                train_df
-            )
-        )
+        xgb_package = _train_backtest_xgboost(train_df)
 
-        xgb_forecast = (
-            predict_future_xgboost(
-                model_info=xgb_package,
-                history_df=train_df,
-                horizon_days=max_forecast_days,
-            )
+        xgb_forecast = predict_future_xgboost(
+            model_info=xgb_package,
+            history_df=train_df,
+            horizon_days=max_forecast_days,
         )
 
         xgb_predictions = np.asarray(
-            [
-                float(row["prediction"])
-                for row in xgb_forecast
-            ],
+            [float(row["prediction"]) for row in xgb_forecast],
             dtype=float,
         )
 
@@ -1184,16 +922,10 @@ def calibrate_horizon_intervals(df):
         # -----------------------------------------------------
 
         if len(prophet_predictions) != max_forecast_days:
-            raise ValueError(
-                "Prophet backtest forecast "
-                "length mismatch."
-            )
+            raise ValueError("Prophet backtest forecast length mismatch.")
 
         if len(xgb_predictions) != max_forecast_days:
-            raise ValueError(
-                "XGBoost backtest forecast "
-                "length mismatch."
-            )
+            raise ValueError("XGBoost backtest forecast length mismatch.")
 
         # -----------------------------------------------------
         # Ensemble prediction
@@ -1207,8 +939,7 @@ def calibrate_horizon_intervals(df):
                     weights["prophet"],
                     weights["xgb"],
                 )
-                for prophet_prediction, xgb_prediction
-                in zip(
+                for prophet_prediction, xgb_prediction in zip(
                     prophet_predictions,
                     xgb_predictions,
                 )
@@ -1216,15 +947,11 @@ def calibrate_horizon_intervals(df):
             dtype=float,
         )
 
-        actual_values = (
-            test_df[TARGET_COLUMN]
-            .to_numpy(dtype=float)
-        )
+        actual_values = test_df[TARGET_COLUMN].to_numpy(dtype=float)
 
         if len(actual_values) < max_forecast_days:
             raise ValueError(
-                "Backtest test window is shorter "
-                "than the maximum forecast horizon."
+                "Backtest test window is shorter than the maximum forecast horizon."
             )
 
         # -----------------------------------------------------
@@ -1232,27 +959,11 @@ def calibrate_horizon_intervals(df):
         # -----------------------------------------------------
 
         for horizon_name, horizon_days in HORIZONS.items():
+            predicted_total = float(np.sum(ensemble_predictions[:horizon_days]))
 
-            predicted_total = float(
-                np.sum(
-                    ensemble_predictions[
-                        :horizon_days
-                    ]
-                )
-            )
+            actual_total = float(np.sum(actual_values[:horizon_days]))
 
-            actual_total = float(
-                np.sum(
-                    actual_values[
-                        :horizon_days
-                    ]
-                )
-            )
-
-            if (
-                predicted_total <= 0
-                or actual_total <= 0
-            ):
+            if predicted_total <= 0 or actual_total <= 0:
                 continue
 
             records.append(
@@ -1268,31 +979,22 @@ def calibrate_horizon_intervals(df):
     # 5. Convert backtest records to DataFrame
     # ---------------------------------------------------------
 
-    backtest = pd.DataFrame(
-        records
-    )
+    backtest = pd.DataFrame(records)
 
     if backtest.empty:
-        raise ValueError(
-            "Rolling-origin backtest produced "
-            "no valid records."
-        )
+        raise ValueError("Rolling-origin backtest produced no valid records.")
 
     # ---------------------------------------------------------
     # 6. Split calibration vs held-out evaluation
     # ---------------------------------------------------------
 
-    calibration_df, evaluation_df = (
-        _split_backtest_calibration_evaluation(
-            backtest,
-            calibration_cutoffs=CALIBRATION_CUTOFFS,
-            gap_days=max_forecast_days,
-        )
+    calibration_df, evaluation_df = _split_backtest_calibration_evaluation(
+        backtest,
+        calibration_cutoffs=CALIBRATION_CUTOFFS,
+        gap_days=max_forecast_days,
     )
 
-    evaluation_cutoff_count = int(
-        evaluation_df["cutoff"].nunique()
-    )
+    evaluation_cutoff_count = int(evaluation_df["cutoff"].nunique())
 
     print(
         "\nCalibration rows:",
@@ -1320,9 +1022,7 @@ def calibrate_horizon_intervals(df):
     # calibration period, not the held-out period.
     # ---------------------------------------------------------
 
-    calibration = summarise_backtest(
-        calibration_df
-    )
+    calibration = summarise_backtest(calibration_df)
 
     # ---------------------------------------------------------
     # 8. Conformal evaluation
@@ -1331,32 +1031,15 @@ def calibrate_horizon_intervals(df):
     conformal_evaluation = {}
 
     for horizon_name in HORIZONS:
+        calibration_rows = calibration_df[calibration_df["horizon"] == horizon_name]
 
-        calibration_rows = (
-            calibration_df[
-                calibration_df["horizon"]
-                == horizon_name
-            ]
-        )
-
-        evaluation_rows = (
-            evaluation_df[
-                evaluation_df["horizon"]
-                == horizon_name
-            ]
-        )
+        evaluation_rows = evaluation_df[evaluation_df["horizon"] == horizon_name]
 
         if calibration_rows.empty:
-            raise ValueError(
-                f"No calibration rows for "
-                f"{horizon_name}."
-            )
+            raise ValueError(f"No calibration rows for {horizon_name}.")
 
         if evaluation_rows.empty:
-            raise ValueError(
-                f"No held-out evaluation rows "
-                f"for {horizon_name}."
-            )
+            raise ValueError(f"No held-out evaluation rows for {horizon_name}.")
 
         horizon_results = {}
 
@@ -1368,60 +1051,32 @@ def calibrate_horizon_intervals(df):
             0.80,
             0.95,
         ):
-
             result = evaluate_interval_methods(
-                calibration_actual=(
-                    calibration_rows[
-                        "actual"
-                    ].to_numpy(dtype=float)
-                ),
+                calibration_actual=(calibration_rows["actual"].to_numpy(dtype=float)),
                 calibration_predicted=(
-                    calibration_rows[
-                        "predicted"
-                    ].to_numpy(dtype=float)
+                    calibration_rows["predicted"].to_numpy(dtype=float)
                 ),
-                evaluation_actual=(
-                    evaluation_rows[
-                        "actual"
-                    ].to_numpy(dtype=float)
-                ),
+                evaluation_actual=(evaluation_rows["actual"].to_numpy(dtype=float)),
                 evaluation_predicted=(
-                    evaluation_rows[
-                        "predicted"
-                    ].to_numpy(dtype=float)
+                    evaluation_rows["predicted"].to_numpy(dtype=float)
                 ),
                 coverage=coverage,
             )
 
-            horizon_results[
-                f"{int(coverage * 100)}%"
-            ] = result
+            horizon_results[f"{int(coverage * 100)}%"] = result
 
-        conformal_evaluation[
-            horizon_name
-        ] = horizon_results
+        conformal_evaluation[horizon_name] = horizon_results
 
     # ---------------------------------------------------------
     # 9. Print before vs after results
     # ---------------------------------------------------------
 
-    print(
-        "\n========== Conformal Evaluation "
-        "on Held-out Windows =========="
-    )
+    print("\n========== Conformal Evaluation on Held-out Windows ==========")
 
-    for horizon_name, results in (
-        conformal_evaluation.items()
-    ):
+    for horizon_name, results in conformal_evaluation.items():
+        print(f"\n{horizon_name}")
 
-        print(
-            f"\n{horizon_name}"
-        )
-
-        for coverage, result in (
-            results.items()
-        ):
-
+        for coverage, result in results.items():
             print(
                 f"  {coverage}: "
                 f"before coverage="
@@ -1458,66 +1113,37 @@ def calibrate_horizon_intervals(df):
                 "high": round(1.0 + radius, 6),
             }
 
-    calibration["conformal_intervals"] = conformal_intervals        
+    calibration["conformal_intervals"] = conformal_intervals
 
     # ---------------------------------------------------------
     # 10. Save M1 evaluation metadata
     # ---------------------------------------------------------
 
-    calibration[
-        "conformal_evaluation"
-    ] = {
-        "calibration_cutoffs": (
-            CALIBRATION_CUTOFFS
-        ),
-        "evaluation_cutoffs": (
-            evaluation_cutoff_count
-        ),
-        "gap_days": int(
-            max_forecast_days
-        ),
+    calibration["conformal_evaluation"] = {
+        "calibration_cutoffs": (CALIBRATION_CUTOFFS),
+        "evaluation_cutoffs": (evaluation_cutoff_count),
+        "gap_days": int(max_forecast_days),
         "results": conformal_evaluation,
     }
 
-    calibration[
-        "backtest_cutoffs"
-    ] = len(cutoff_positions)
+    calibration["backtest_cutoffs"] = len(cutoff_positions)
 
-    calibration[
-        "backtest_step_days"
-    ] = BACKTEST_STEP_DAYS
+    calibration["backtest_step_days"] = BACKTEST_STEP_DAYS
 
-    calibration[
-        "min_training_days"
-    ] = MIN_TRAINING_DAYS
+    calibration["min_training_days"] = MIN_TRAINING_DAYS
 
-    calibration[
-        "first_cutoff"
-    ] = backtest["cutoff"].min()
+    calibration["first_cutoff"] = backtest["cutoff"].min()
 
-    calibration[
-        "last_cutoff"
-    ] = backtest["cutoff"].max()
+    calibration["last_cutoff"] = backtest["cutoff"].max()
 
     # ---------------------------------------------------------
     # 11. Print existing calibration metrics
     # ---------------------------------------------------------
 
-    print(
-        "\n========== Calibration Metrics =========="
-    )
+    print("\n========== Calibration Metrics ==========")
 
-    for horizon_name, metrics in (
-        calibration[
-            "backtest_metrics"
-        ].items()
-    ):
-
-        quantiles = (
-            calibration[
-                "ratio_quantiles"
-            ][horizon_name]
-        )
+    for horizon_name, metrics in calibration["backtest_metrics"].items():
+        quantiles = calibration["ratio_quantiles"][horizon_name]
 
         print(
             f"{horizon_name}: "
@@ -1552,7 +1178,6 @@ def calibrate_horizon_intervals(df):
         "w",
         encoding="utf-8",
     ) as file:
-
         json.dump(
             calibration,
             file,
@@ -1576,40 +1201,23 @@ def train_all():
     df = load_daily_data()
 
     print("\nDataset:")
-    print(
-        f"Rows : {len(df)}"
-    )
-    print(
-        f"Start: {df[DATE_COLUMN].min().date()}"
-    )
-    print(
-        f"End  : {df[DATE_COLUMN].max().date()}"
-    )
+    print(f"Rows : {len(df)}")
+    print(f"Start: {df[DATE_COLUMN].min().date()}")
+    print(f"End  : {df[DATE_COLUMN].max().date()}")
 
-    mlflow.set_experiment(
-        MLFLOW_EXPERIMENT
-    )
+    mlflow.set_experiment(MLFLOW_EXPERIMENT)
 
-    with mlflow.start_run(
-        run_name="multi_horizon_training"
-    ):
-
+    with mlflow.start_run(run_name="multi_horizon_training"):
         evaluate_xgboost_daily(
             df,
             test_days=90,
         )
 
-        prophet_model = train_prophet_daily(
-            df
-        )
+        prophet_model = train_prophet_daily(df)
 
-        xgb_package = train_xgboost_daily(
-            df
-        )
+        xgb_package = train_xgboost_daily(df)
 
-        calibration = calibrate_horizon_intervals(
-            df
-        )
+        calibration = calibrate_horizon_intervals(df)
 
         log_training_run(
             calibration,
@@ -1617,21 +1225,13 @@ def train_all():
             len(df),
         )
 
-    print(
-        "\n========================================"
-    )
+    print("\n========================================")
 
-    print(
-        "Daily multi-horizon models trained."
-    )
+    print("Daily multi-horizon models trained.")
 
-    print(
-        "Horizon intervals calibrated and logged to MLflow."
-    )
+    print("Horizon intervals calibrated and logged to MLflow.")
 
-    print(
-        "========================================"
-    )
+    print("========================================")
 
     return {
         "prophet": prophet_model,
