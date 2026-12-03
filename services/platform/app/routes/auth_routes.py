@@ -111,8 +111,19 @@ def login(
 
 
 @router.post("/refresh", response_model=AccessTokenResponse)
-def refresh_token(body: RefreshRequest, db: Session = Depends(get_db)):
-    return rotate_refresh_token(db=db, raw_token=body.refresh_token)
+def refresh_token(
+    request: Request,
+    body: RefreshRequest,
+    db: Session = Depends(get_db),
+):
+    client_ip = get_client_ip(request)
+    user_agent = request.headers.get("user-agent")
+    return rotate_refresh_token(
+        db=db,
+        raw_token=body.refresh_token,
+        client_ip=client_ip,
+        user_agent=user_agent,
+    )
 
 
 # ============================================================

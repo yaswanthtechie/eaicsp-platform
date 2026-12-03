@@ -8,10 +8,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.database import SessionLocal
+from app.core import config as app_config
+from app.database import SessionLocal, get_db_now
 from app.main import app
 from app.models.auth_audit_logs import AuthAuditLog
 from app.models.failed_login_attempts import FailedLoginAttempt
+from app.models.refresh_token import RefreshToken
 from app.models.users import User
 from app.services.audit_service import (
     ACCOUNT_LOCKED,
@@ -29,6 +31,7 @@ from app.services.audit_service import (
     create_audit_log,
     sanitize_audit_details,
 )
+from app.services.auth_service import hash_token
 
 client = TestClient(app)
 
@@ -272,7 +275,18 @@ def test_token_refresh_and_reuse_auditing():
         assert ref_log.outcome == "SUCCESS"
         assert ref_log.actor == email.lower()
 
-        # Replay the already-revoked refresh token
+        # Backdate revoked_at beyond the grace period so replay triggers reuse detection
+        old_token_row = (
+            db.query(RefreshToken)
+            .filter(RefreshToken.token == hash_token(first_refresh))
+            .one()
+        )
+        old_token_row.revoked_at = get_db_now(db) - timedelta(
+            seconds=app_config.REFRESH_TOKEN_GRACE_PERIOD_SECONDS + 5
+        )
+        db.commit()
+
+        # Replay the already-revoked refresh token after grace period expiry
         replay_resp = client.post(
             "/api/v1/auth/refresh",
             json={"refresh_token": first_refresh},
@@ -3047,7 +3061,6 @@ def test_password_reset_concurrency_and_transaction_rollback(monkeypatch):
     from app.core.security import verify_password
     from app.core.token_cache import token_cache
     from app.models.password_reset_tokens import PasswordResetToken
-    from app.models.refresh_token import RefreshToken
     from app.services import auth_service, rate_limit_service
 
     # Test-scoped fake Redis so rate limiting & token cache work without an
@@ -3110,6 +3123,7 @@ def test_password_reset_concurrency_and_transaction_rollback(monkeypatch):
     )
     assert user_login.status_code == 200
     old_refresh = user_login.json()["refresh_token"]
+    old_refresh_hash = hash_token(old_refresh)
 
     # Seed failed attempts for BOTH target user and bystander, and lock target user
     db = SessionLocal()
@@ -3194,7 +3208,7 @@ def test_password_reset_concurrency_and_transaction_rollback(monkeypatch):
         )
         r_after = (
             db_after_fail.query(RefreshToken)
-            .filter(RefreshToken.token == old_refresh)
+            .filter(RefreshToken.token == old_refresh_hash)
             .one()
         )
         assert u_after.password == orig_hash
@@ -3247,7 +3261,9 @@ def test_password_reset_concurrency_and_transaction_rollback(monkeypatch):
             == 1
         )
         assert (
-            db_ok.query(RefreshToken).filter(RefreshToken.token == old_refresh).one()
+            db_ok.query(RefreshToken)
+            .filter(RefreshToken.token == old_refresh_hash)
+            .one()
         ).is_revoked is True
         assert (
             db_ok.query(AuthAuditLog)

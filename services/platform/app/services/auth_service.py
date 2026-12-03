@@ -59,6 +59,8 @@ from app.services.audit_service import (
     MFA_FAILED,
     MFA_VERIFIED,
     PASSWORD_RESET,
+    REFRESH_TOKEN_REUSE,
+    TOKEN_REFRESH,
     TOKEN_REVOKED,
     create_audit_log,
 )
@@ -250,7 +252,12 @@ def logout_family(
         )
 
 
-def rotate_refresh_token(db: Session, raw_token: str) -> dict[str, str]:
+def rotate_refresh_token(
+    db: Session,
+    raw_token: str,
+    client_ip: str | None = None,
+    user_agent: str | None = None,
+) -> dict[str, str]:
     """Rotate a refresh token atomically under the same family.
 
     Enforces:
@@ -365,21 +372,52 @@ def rotate_refresh_token(db: Session, raw_token: str) -> dict[str, str]:
                 )
             )
             if active_descendants > 0:
-                # Active tokens were compromised/revoked by this reuse attempt
+                try:
+                    existing_user = (
+                        db.query(User).filter(User.id == existing.user_id).first()
+                    )
+                    sub_claim = payload.get("sub")
+                    reuse_email = (
+                        existing_user.email
+                        if existing_user is not None
+                        else (sub_claim if isinstance(sub_claim, str) else None)
+                    )
+                    logger.warning(
+                        "Refresh token reuse detected: user_id=%s, family_id=%s. Entire token family revoked.",
+                        existing.user_id,
+                        fam_id,
+                    )
+                    create_audit_log(
+                        db=db,
+                        event_type=REFRESH_TOKEN_REUSE,
+                        user_id=existing.user_id,
+                        email=reuse_email,
+                        actor=reuse_email,
+                        target=reuse_email,
+                        ip_address=client_ip,
+                        user_agent=user_agent,
+                        details=f"Revoked refresh token reuse detected for family_id={fam_id}",
+                        outcome=AUDIT_OUTCOME_FAILURE,
+                    )
+                    create_audit_log(
+                        db=db,
+                        event_type=TOKEN_REVOKED,
+                        user_id=existing.user_id,
+                        email=reuse_email,
+                        actor=reuse_email,
+                        target=reuse_email,
+                        ip_address=client_ip,
+                        user_agent=user_agent,
+                        details=f"Token reuse detected for family_id={fam_id}. Entire token family revoked.",
+                        outcome=AUDIT_OUTCOME_SUCCESS,
+                    )
+                    db.commit()
+                except Exception:
+                    db.rollback()
+                    raise
+
+                # Invalidate caches strictly AFTER DB commit
                 token_cache.invalidate_user(existing.user_id)
-                logger.warning(
-                    "Refresh token reuse detected: user_id=%s, family_id=%s. Entire token family revoked.",
-                    existing.user_id,
-                    fam_id,
-                )
-                create_audit_log(
-                    db=db,
-                    event_type=TOKEN_REVOKED,
-                    user_id=existing.user_id,
-                    details=f"Token reuse detected for family_id={fam_id}. Entire token family revoked.",
-                )
-                db.commit()
-                # Redis family-revocation cache write strictly AFTER PostgreSQL commit
                 revoke_family_cache(
                     fam_id,
                     ttl_seconds=app_config.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
@@ -437,16 +475,33 @@ def rotate_refresh_token(db: Session, raw_token: str) -> dict[str, str]:
         days=app_config.REFRESH_TOKEN_EXPIRE_DAYS
     )
 
-    # Save new refresh token under the same family
-    save_refresh_token(
-        db=db,
-        user_id=user.id,
-        token=new_refresh_token,
-        expires_at=new_refresh_expires_at,
-        family_id=family_id,
-    )
+    # Save new refresh token under the same family and audit rotation atomically
+    try:
+        save_refresh_token(
+            db=db,
+            user_id=user.id,
+            token=new_refresh_token,
+            expires_at=new_refresh_expires_at,
+            family_id=family_id,
+        )
 
-    db.commit()
+        create_audit_log(
+            db=db,
+            event_type=TOKEN_REFRESH,
+            user_id=user.id,
+            email=user.email,
+            actor=user.email,
+            target=user.email,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            details=f"Refresh token rotated for family_id={family_id}",
+            outcome=AUDIT_OUTCOME_SUCCESS,
+        )
+
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
     # Update active token hash in Redis cache (best-effort, after DB commit)
     new_token_hash = hash_token(new_refresh_token)
