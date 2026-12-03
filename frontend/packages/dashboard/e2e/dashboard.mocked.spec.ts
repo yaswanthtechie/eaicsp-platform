@@ -1,0 +1,479 @@
+import { expect, test } from "@playwright/test";
+import { alertEventFixtures } from "../src/test/fixtures/alertEventFixtures";
+import type { AnalyticsEventEnvelope } from "../src/types/forecast";
+import { supplierScorecardResponse } from "../src/mocks/supplierScorecardResponses";
+
+const dashboardFixture = {
+  kpis: {
+    totalSkus: 100,
+    totalUnits: 500,
+    reorderItems: 5,
+    alerts: 2,
+  },
+  inventory: [
+    {
+      sku_id: "SKU-000100",
+      product_name: "Solis Whiteboard - Set of 4",
+      category: "Office Furniture",
+      warehouse_id: "WH-BLR-01",
+      quantity_on_hand: 5,
+      reorder_point: 40,
+      needs_reorder: true,
+      avg_daily_demand: 5,
+    },
+    {
+      sku_id: "SKU-000276",
+      product_name: "Brightline Gel Pen - Pack of 5",
+      category: "Office Furniture",
+      warehouse_id: "WH-BLR-01",
+      quantity_on_hand: 5,
+      reorder_point: 40,
+      needs_reorder: true,
+      avg_daily_demand: 5,
+    },
+    {
+      sku_id: "SKU-000452",
+      product_name: "Kestrel Wireless Mouse - Pack of 2",
+      category: "Office Furniture",
+      warehouse_id: "WH-BLR-01",
+      quantity_on_hand: 5,
+      reorder_point: 40,
+      needs_reorder: true,
+      avg_daily_demand: 5,
+    },
+  ],
+  forecast: [],
+  forecastAccuracy: [],
+  inventoryHealth: [],
+  supplierRisk: [],
+  shipmentStatus: {
+    total: 10,
+    pending: 2,
+    delivered: 5,
+    in_transit: 2,
+    delayed: 1,
+    cancelled: 0,
+  },
+};
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    const payload = btoa(
+      JSON.stringify({
+        role: "ceo",
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      }),
+    )
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+
+    sessionStorage.setItem(
+      "dashboard_auth",
+      JSON.stringify({
+        access_token: `test.${payload}.signature`,
+        refresh_token: "test-refresh-token",
+        token_type: "bearer",
+        role: "ceo",
+      }),
+    );
+  });
+
+  // Mock the dashboard GraphQL response.
+  await page.route("**/graphql", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        data: {
+          dashboard: dashboardFixture,
+        },
+      }),
+    });
+  });
+
+  await page.route("**/api/v1/inventory/products**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        items: [
+          {
+            sku_id: "SKU-000100",
+            name: "Solis Whiteboard - Set of 4",
+          },
+          {
+            sku_id: "SKU-000276",
+            name: "Brightline Gel Pen - Pack of 5",
+          },
+          {
+            sku_id: "SKU-000452",
+            name: "Kestrel Wireless Mouse - Pack of 2",
+          },
+        ],
+        total: 3,
+      }),
+    });
+  });
+
+  await page.route("**/api/v1/inventory/warehouses**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        items: [
+          {
+            warehouse_id: "WH-BLR-01",
+            name: "Bangalore DC",
+          },
+        ],
+        total: 1,
+      }),
+    });
+  });
+});
+
+test("loads the dashboard using mocked API data", async ({ page }) => {
+  await page.goto("/");
+
+  await expect(page.getByText("Total shipments: 10")).toBeVisible();
+
+  await expect(
+    page.getByRole("heading", { name: "Executive Dashboard" }),
+  ).toBeVisible();
+});
+
+test("displays an alert pushed through the mocked WebSocket", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  await expect(page.getByText("Live updates paused")).toBeHidden();
+
+  await page.evaluate((event) => {
+    const mockWindow = window as Window & {
+      __pushAlert?: (event: AnalyticsEventEnvelope) => void;
+    };
+
+    if (!mockWindow.__pushAlert) {
+      throw new Error("Mock WebSocket push hook is unavailable");
+    }
+
+    mockWindow.__pushAlert(event);
+  }, alertEventFixtures.iot);
+
+  await expect(
+    page.getByRole("heading", { name: "Cold-Chain Anomaly" }),
+  ).toBeVisible();
+});
+
+test("shows critical alerts before warning alerts with the correct badges", async ({
+  page,
+}) => {
+  const warningEvent = {
+    ...alertEventFixtures.eta,
+    severity: "warning",
+  } satisfies AnalyticsEventEnvelope;
+
+  const criticalEvent = {
+    ...alertEventFixtures.iot,
+    severity: "critical",
+  } satisfies AnalyticsEventEnvelope;
+
+  await page.goto("/");
+
+  const pushAlert = async (event: AnalyticsEventEnvelope) => {
+    await page.evaluate((alert) => {
+      const mockWindow = window as Window & {
+        __pushAlert?: (event: AnalyticsEventEnvelope) => void;
+      };
+
+      if (!mockWindow.__pushAlert) {
+        throw new Error("Mock WebSocket push hook is unavailable");
+      }
+
+      mockWindow.__pushAlert(alert);
+    }, event);
+  };
+
+  await pushAlert(warningEvent);
+  await pushAlert(criticalEvent);
+
+  const alertCards = page.locator('[aria-label="Live alerts"] article');
+
+  await expect(alertCards).toHaveCount(2);
+
+  await expect(
+    alertCards.nth(0).getByRole("heading", { name: "Cold-Chain Anomaly" }),
+  ).toBeVisible();
+
+  await expect(alertCards.nth(0).getByText("Critical")).toBeVisible();
+
+  await expect(
+    alertCards.nth(1).getByRole("heading", { name: "Shipment ETA Update" }),
+  ).toBeVisible();
+
+  await expect(alertCards.nth(1).getByText("Warning")).toBeVisible();
+});
+
+test("filters alerts by selected severity", async ({ page }) => {
+  const warningEvent = {
+    ...alertEventFixtures.eta,
+    severity: "warning",
+  } satisfies AnalyticsEventEnvelope;
+
+  const criticalEvent = {
+    ...alertEventFixtures.iot,
+    severity: "critical",
+  } satisfies AnalyticsEventEnvelope;
+
+  await page.goto("/");
+
+  for (const event of [warningEvent, criticalEvent]) {
+    await page.evaluate((alert) => {
+      const mockWindow = window as Window & {
+        __pushAlert?: (event: AnalyticsEventEnvelope) => void;
+      };
+
+      if (!mockWindow.__pushAlert) {
+        throw new Error("Mock WebSocket push hook is unavailable");
+      }
+
+      mockWindow.__pushAlert(alert);
+    }, event);
+  }
+
+  const alertCards = page.locator('[aria-label="Live alerts"] article');
+
+  await expect(alertCards).toHaveCount(2);
+
+  await page.getByRole("button", { name: "critical", exact: true }).click();
+
+  await expect(alertCards).toHaveCount(1);
+  await expect(alertCards.getByText("Critical")).toBeVisible();
+  await expect(
+    alertCards.getByRole("heading", { name: "Cold-Chain Anomaly" }),
+  ).toBeVisible();
+});
+
+test("opens alert details and closes with Escape", async ({ page }) => {
+  const event = {
+    ...alertEventFixtures.iot,
+    severity: "critical",
+  } satisfies AnalyticsEventEnvelope;
+
+  await page.goto("/");
+
+  await page.evaluate((alert) => {
+    const mockWindow = window as Window & {
+      __pushAlert?: (event: AnalyticsEventEnvelope) => void;
+    };
+
+    if (!mockWindow.__pushAlert) {
+      throw new Error("Mock WebSocket push hook is unavailable");
+    }
+
+    mockWindow.__pushAlert(alert);
+  }, event);
+
+  const alertButton = page.getByRole("button", {
+    name: /Cold-Chain Anomaly/,
+  });
+
+  await expect(alertButton).toBeVisible();
+  await alertButton.click();
+
+  const dialog = page.getByRole("dialog");
+
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("Alert Details")).toBeVisible();
+  await expect(dialog.getByText("iot.anomaly.detected")).toBeVisible();
+  await expect(dialog.getByText(event.producer, { exact: true })).toBeVisible();
+
+  await page.keyboard.press("Escape");
+
+  await expect(dialog).toBeHidden();
+});
+
+test("displays product and warehouse names from mocked inventory APIs", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  await expect(
+    page.getByRole("cell", {
+      name: "Solis Whiteboard - Set of 4 (SKU-000100)",
+    }),
+  ).toBeVisible();
+
+  await expect(
+    page
+      .getByRole("cell", {
+        name: "Bangalore DC (WH-BLR-01)",
+      })
+      .first(),
+  ).toBeVisible();
+});
+
+test("falls back to product and warehouse IDs when names are missing", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/inventory/products**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        items: [
+          { sku_id: "SKU-000100" },
+          { sku_id: "SKU-000276" },
+          { sku_id: "SKU-000452" },
+        ],
+        total: 3,
+      }),
+    });
+  });
+
+  await page.route("**/api/v1/inventory/warehouses**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        items: [{ warehouse_id: "WH-BLR-01" }],
+        total: 1,
+      }),
+    });
+  });
+
+  await page.goto("/");
+
+  await expect(
+    page.getByRole("cell", { name: "SKU-000100", exact: true }),
+  ).toBeVisible();
+
+  await expect(
+    page.getByRole("cell", { name: "WH-BLR-01", exact: true }).first(),
+  ).toBeVisible();
+});
+
+test("sorts supplier risk scores and shows Not tracked for missing on-time delivery", async ({
+  page,
+}) => {
+  const suppliers = supplierScorecardResponse;
+
+  await page.route(
+    "**/api/v1/inventory/suppliers/performance",
+    async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          suppliers.map((supplier) => ({
+            supplier_id: supplier.supplier_id,
+            supplier_name: supplier.supplier_name,
+            received_po_count: 10,
+            on_time_po_count: 8,
+            on_time_delivery_percent: supplier.on_time_delivery_percent,
+            total_po_count: 10,
+            open_po_count: 0,
+            late_po_count: 2,
+          })),
+        ),
+      });
+    },
+  );
+
+  await page.route("**/api/v1/suppliers/*/risk-score", async (route) => {
+    const supplierId = new URL(route.request().url()).pathname
+      .split("/")
+      .at(-2);
+
+    const supplier = suppliers.find((item) => item.supplier_id === supplierId);
+
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(supplier?.risk),
+    });
+  });
+
+  await page.goto("/suppliers");
+
+  const rows = page.locator("tbody tr");
+
+  await expect(rows.first()).toContainText("SUP-00007");
+  await expect(rows.nth(1)).toContainText("SUP-00023");
+  await expect(rows.nth(2)).toContainText("SUP-00022");
+
+  await expect(rows.filter({ hasText: "SUP-00023" })).toContainText(
+    "Not tracked",
+  );
+
+  await page
+    .getByRole("button", {
+      name: /Risk score, currently sorted descending/i,
+    })
+    .click();
+
+  await expect(rows.nth(0)).toContainText("SUP-00019");
+  await expect(rows.nth(1)).toContainText("SUP-00022");
+  await expect(rows.nth(2)).toContainText("SUP-00007");
+  await expect(rows.nth(3)).toContainText("SUP-00023");
+  await expect(rows.nth(4)).toContainText("SUP-00021");
+});
+
+test("shows an error state when the supplier performance API returns 500", async ({
+  page,
+}) => {
+  await page.route(
+    "**/api/v1/inventory/suppliers/performance",
+    async (route) => {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "Internal Server Error" }),
+      });
+    },
+  );
+
+  await page.goto("/suppliers");
+
+  const error = page.getByRole("alert");
+
+  await expect(error).toBeVisible();
+  await expect(error).toContainText(
+    "Supplier list and on-time data are unavailable",
+  );
+  await expect(error.getByRole("button", { name: "Retry" })).toBeVisible();
+
+  await expect(page.locator("tbody")).toHaveCount(0);
+});
+
+test("reconnects after the mocked WebSocket connection drops", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  await page.evaluate(() => {
+    const mockWindow = window as Window & {
+      __dropWebSocket?: () => void;
+    };
+
+    mockWindow.__dropWebSocket?.();
+  });
+
+  await expect(page.getByText("Live updates paused")).toBeVisible();
+
+  await expect(page.getByText("Live updates paused")).toBeHidden();
+
+  await page.evaluate((event) => {
+    const mockWindow = window as Window & {
+      __pushAlert?: (event: AnalyticsEventEnvelope) => void;
+    };
+
+    mockWindow.__pushAlert?.(event);
+  }, alertEventFixtures.iot);
+
+  await expect(
+    page.getByRole("button", { name: /Cold-Chain Anomaly/ }),
+  ).toBeVisible();
+});

@@ -45,7 +45,11 @@ import {
 import { useOnlineStatus } from "./hooks/useOnlineStatus";
 import { useWebSocket } from "./hooks/useWebSocket";
 import { mockUser, type UserRole } from "./mocks/user";
-import { startMockWebSocketServer } from "./mocks/wsServer";
+import { 
+  startMockWebSocketServer,
+  pushMockAlert,
+  dropMockWebSocketConnections,
+} from "./mocks/wsServer";
 import { colors, radius, space } from "./tokens";
 import type {
   AlertMessage,
@@ -236,9 +240,26 @@ function DashboardApp({
   }, []);
 
   useEffect(() => {
-    if (import.meta.env.DEV && import.meta.env.VITE_USE_MOCK_WS === "true") {
-      startMockWebSocketServer();
+    if (
+      !import.meta.env.DEV ||
+      import.meta.env.VITE_USE_MOCK_WS !== "true"
+    ) {
+      return;
     }
+      startMockWebSocketServer();
+
+      const mockWindow = window as Window & {
+        __pushAlert?: typeof pushMockAlert;
+        __dropWebSocket?: typeof dropMockWebSocketConnections;
+      };
+
+      mockWindow.__pushAlert = pushMockAlert;
+      mockWindow.__dropWebSocket = dropMockWebSocketConnections;
+
+      return () => {
+        delete mockWindow.__pushAlert;
+        delete mockWindow.__dropWebSocket;
+      };
   }, []);
 
   const handleMessage = useCallback((data: WebSocketMessage) => {
