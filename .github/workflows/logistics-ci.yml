@@ -1,0 +1,59 @@
+name: Logistics Service CI
+
+# Uses shared reusable workflow: .github/workflows/python-service-ci.yml
+# Safe initial onboarding: Ruff, Mypy, Bandit, pip-audit, Trivy, and coverage
+# threshold are report-only/baseline until the service owner adds pyproject.toml
+# and requirements-dev.txt.
+
+on:
+  push:
+    branches:
+      - develop
+    paths:
+      - "services/logistics/**"
+      - ".github/workflows/logistics-ci.yml"
+      - ".github/workflows/python-service-ci.yml"
+      - "contracts/**"
+  pull_request:
+    paths:
+      - "services/logistics/**"
+      - ".github/workflows/logistics-ci.yml"
+      - ".github/workflows/python-service-ci.yml"
+      - "contracts/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    uses: ./.github/workflows/python-service-ci.yml
+    with:
+      service_path: services/logistics
+      image_name: logistics-service
+      python_version: "3.12"
+      source_dir: app
+      coverage_floor: 0
+      ruff_continue_on_error: true
+      mypy_continue_on_error: true
+      compileall_quiet: true
+      bandit_continue_on_error: true
+      pip_audit_continue_on_error: true
+      pytest_args: ""
+      coverage_summary_ignore_errors: true
+      smoke_test_script: |
+        docker run -d --name smoke -p 8002:8002 "$IMAGE_REF"
+        for i in $(seq 1 30); do
+          if curl -sf http://127.0.0.1:8002/health > /dev/null; then
+            echo "Container is serving"
+            exit 0
+          fi
+          sleep 2
+        done
+        echo "Container did not start:"
+        docker logs smoke
+        exit 1
+      trivy_continue_on_error: true
