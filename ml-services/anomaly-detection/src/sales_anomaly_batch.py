@@ -477,14 +477,22 @@ def run(
 
     if incident_engine is not None:
         # Also when there is no anomaly today: quiet incidents must resolve.
-        summary["incident_tracking"] = sales_incidents.track(
-            incident_engine,
-            anomalies,
-            scores["date"].max(),
-            publisher=incident_publisher,
-            last_days=last_days,
-            dry_run=dry_run,
-        )
+        # A failure here (database, Kafka) must not stop anomaly.sales.detected.
+        # Events already written stay pending and are sent, with the same
+        # event_id, by the next run.
+        try:
+            summary["incident_tracking"] = sales_incidents.track(
+                incident_engine,
+                anomalies,
+                scores["date"].max(),
+                publisher=incident_publisher,
+                last_days=last_days,
+                dry_run=dry_run,
+            )
+        except Exception as error:
+            log.exception("Incident tracking failed; the sales events go on.")
+            summary["incident_tracking"] = None
+            summary["incident_error"] = type(error).__name__
 
     if incidents.empty:
         return summary
@@ -553,8 +561,11 @@ def run(
     return summary
 
 
-def _incident_line(tracking, dry_run):
+def _incident_line(tracking, dry_run, error=None):
     """The part of the run line about incidents (empty without --incidents)."""
+
+    if error is not None:
+        return f"  incidents: FAILED ({error}); sales events not affected"
 
     if tracking is None:
         return ""
@@ -771,7 +782,11 @@ def main(argv=None):
         f"older than --last-days: {summary['outside_window']}  "
         f"not canonical ids: {summary['skipped_ids']}  "
         f"drift: {drift_label}"
-        + _incident_line(summary.get("incident_tracking"), args.dry_run)
+        + _incident_line(
+            summary.get("incident_tracking"),
+            args.dry_run,
+            summary.get("incident_error"),
+        )
         + (
             "  causes: " + ", ".join(f"{n} {c}" for n, c in summary["causes"].items())
             if summary["causes"]

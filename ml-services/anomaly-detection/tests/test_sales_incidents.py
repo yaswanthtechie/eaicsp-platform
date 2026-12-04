@@ -1012,3 +1012,109 @@ def test_there_is_one_migration_and_it_has_a_downgrade():
 
     assert [f.name for f in files] == ["001_anomaly_incident_tables.py"]
     assert "def downgrade" in files[0].read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------
+# review round 1: incidents never stop anomaly.sales.detected
+# ---------------------------------------------------------------------
+
+
+def test_a_non_canonical_id_is_skipped_and_the_good_one_becomes_an_incident(engine):
+
+    mixed = pd.concat(
+        [anomalies(1, 2), anomalies(1, 2, sku="WIDGET-7")], ignore_index=True
+    )
+
+    summary, _ = go(engine, mixed, 2)
+
+    assert summary["opened"] == 1
+    assert summary["skipped_ids"] == 2
+    assert [i["sku_id"] for i in incidents_in(engine)] == [SKU]
+
+
+def test_a_non_canonical_warehouse_is_skipped_too(engine):
+
+    summary, _ = go(engine, anomalies(1, wh="BLR-01"), 1)
+
+    assert summary["opened"] == 0
+    assert summary["skipped_ids"] == 1
+    assert incidents_in(engine) == []
+
+
+def test_the_batch_with_a_bad_sku_next_to_a_good_one_still_publishes(tmp_path, engine):
+
+    good = drop_sales()
+    bad = drop_sales().assign(sku_id="WIDGET-7")
+    sales = pd.concat([good, bad], ignore_index=True)
+
+    summary, sales_out, incident_out = batch_run(tmp_path, engine, sales)
+
+    assert len(sales_out.events) == 1
+    assert sales_out.events[0]["payload"]["sku_id"] == SKU
+    assert len(incident_out.events) == 1
+    assert summary["incident_tracking"]["skipped_ids"] >= 1
+    assert summary["skipped_ids"] == 1
+
+
+def test_a_broken_incident_publisher_does_not_stop_the_sales_events(tmp_path, engine):
+
+    sales_out = Collect()
+    ledger = PublishedLedger(tmp_path / "ledger.jsonl")
+    summary = run(
+        drop_sales(),
+        sales_out,
+        ledger,
+        incident_engine=engine,
+        incident_publisher=Broken(),
+    )
+    ledger.close()
+
+    assert len(sales_out.events) == 1
+    assert summary["incident_tracking"] is None
+    assert summary["incident_error"] == "RuntimeError"
+    # The incident was stored; its event waits and goes out with the same id.
+    (incident,) = incidents_in(engine)
+    assert incident["anomaly_count"] == 5
+
+    again = Collect()
+    ledger = PublishedLedger(tmp_path / "ledger.jsonl")
+    run(
+        drop_sales(),
+        Collect(),
+        ledger,
+        incident_engine=engine,
+        incident_publisher=again,
+    )
+    ledger.close()
+
+    assert len(again.events) == 1
+
+
+def test_a_database_error_does_not_stop_the_sales_events(tmp_path, monkeypatch, engine):
+
+    def broken_track(*args, **kwargs):
+        raise sa.exc.OperationalError("select", {}, Exception("db down"))
+
+    monkeypatch.setattr(batch.sales_incidents, "track", broken_track)
+
+    sales_out = Collect()
+    ledger = PublishedLedger(tmp_path / "ledger.jsonl")
+    summary = run(
+        drop_sales(),
+        sales_out,
+        ledger,
+        incident_engine=engine,
+        incident_publisher=Collect(),
+    )
+    ledger.close()
+
+    assert len(sales_out.events) == 1
+    assert summary["incident_error"] == "OperationalError"
+
+
+def test_the_run_line_says_when_incident_tracking_failed():
+
+    line = batch._incident_line(None, False, "RuntimeError")
+
+    assert "FAILED (RuntimeError)" in line
+    assert "sales events not affected" in line

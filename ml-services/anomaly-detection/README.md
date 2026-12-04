@@ -2642,6 +2642,7 @@ An incident is the anomaly days of one SKU, one warehouse and one type (`spike` 
 | `resolved` | M quiet days |
 
 - M must be larger than N (checked at start-up). Keep it larger than N + 1 as well: a day just outside the gap then opens a second incident while the first is quiet but not resolved yet (both are open for a few days, the old one resolves on schedule). With M = N + 1 the same day would resolve the first incident and fall into its cooldown.
+- **Cooldown and the days before resolving.** The cooldown starts when the incident resolves (`last_seen` + M), not at its last day. With the defaults (N = 3, M = 7, K = 7) a low-severity day 4 to 6 days after the last one is too far to join but the old incident is not resolved yet, so it opens a second incident straight away; a day 7 to 13 days after the last one is held by the cooldown; from day 14 on it opens a new incident. A recurrence that comes sooner is therefore announced and one that comes later is held. To make the whole period behave the same, set M = N + 1 (for example M = 4): the first incident then resolves at the first day outside the gap, and every later low-severity day is held for K days. A `high` severity day always opens a new incident.
 - A day inside the cooldown is not stored; the run summary counts it (`held by cooldown`). The same days are held again on a re-run.
 - A `resolved` incident keeps `last_seen` = its last anomaly day, not the day it resolved.
 - These grouping numbers are separate from `RUN_GAP_DAYS` (7), which decides the first-day-only `anomaly.sales.detected` events and is not changed. One long run can therefore be one sales event and two incidents.
@@ -2694,9 +2695,16 @@ From `ml-services/anomaly-detection`, with `ANOMALY_DATABASE_URL` set:
 
 `tests/test_sales_incidents_postgres.py` runs the Alembic migration on a real Postgres, checks that it matches the table definitions in the code (`alembic check`), that it can be undone, and the same scenarios. It is marked `integration` and skipped without a throwaway database:
 
-    $env:ANOMALY_TEST_DATABASE_URL = "postgresql+psycopg2://<user>:<password>@localhost:5432/<throwaway database>"
+    set ANOMALY_TEST_DATABASE_URL=postgresql+psycopg2://<user>:<password>@localhost:5432/<throwaway database>
     python -m pytest tests/test_sales_incidents_postgres.py -o addopts= -m integration
-    
+
+## Incidents never stop the sales events
+
+Incident tracking runs before the `anomaly.sales.detected` events are sent, but it cannot stop them:
+
+- Rows whose SKU or warehouse is not canonical (`SKU-...`, `WH-...`) are skipped by the incident tracker too, and counted (`skipped_ids` in the incident summary), exactly as for the sales events.
+- If incident tracking fails (the database, Kafka or anything else), the error is logged with its traceback, the run line says `incidents: FAILED (<error class>); sales events not affected`, `summary["incident_error"]` holds the class name, and the sales events are sent as usual. Incident events that were already written stay `pending` and go out, with the same `event_id`, on the next run. The command still exits with 0 in that case; watch the log line.
+
 ## Not done / limits
 
 - The anomaly CI workflow has no Postgres service, so the Postgres tests do not run there (they run locally); adding one is a change to the workflow, which belongs to its owner.
@@ -2826,7 +2834,7 @@ The validated continuous-lifecycle results are:
 ## Test suite
 
 ```text
-1107 passed
+985 passed
 3 warnings
 0 failures
 ```

@@ -27,6 +27,9 @@ Rules (all numbers are in src/config.py):
   from the last event of that incident (state, severity, last day or count).
   The first event of an incident says "open" (or "resolved" when it is already
   over). A run that covers several days sends the net change once.
+* Rows whose SKU or warehouse is not canonical (SKU-..., WH-...) are skipped
+  and counted in skipped_ids, as for anomaly.sales.detected; they never stop
+  the run.
 * Incidents that were never announced and whose last day is older than
   --last-days are stored but their event is recorded as skipped and never sent,
   as for anomaly.sales.detected. An incident that was announced always gets
@@ -44,6 +47,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from . import config
 from . import sales_incident_store as store
+from .sales_anomaly_events import SKU_PATTERN, WAREHOUSE_PATTERN
 from .sales_incident_events import (
     build_incident_event,
     incident_payload,
@@ -127,20 +131,33 @@ def _snapshot(incident, announced):
 
 
 def _rows(anomalies):
-    """Anomaly days as (sku, warehouse, type, day, severity), in key and day order."""
+    """
+    Anomaly days as (sku, warehouse, type, day, severity), in key and day
+    order, and the number of rows skipped because their ids are not canonical
+    (SKU-... and WH-..., the same rule as the anomaly.sales.detected events).
+    """
 
-    rows = [
-        (
-            str(row.product),
-            str(row.warehouse),
-            str(row.direction),
-            _as_date(row.date),
-            str(row.severity),
+    rows, skipped = [], 0
+
+    for row in anomalies.itertuples():
+        if not (
+            SKU_PATTERN.fullmatch(str(row.product))
+            and WAREHOUSE_PATTERN.fullmatch(str(row.warehouse))
+        ):
+            skipped += 1
+            continue
+
+        rows.append(
+            (
+                str(row.product),
+                str(row.warehouse),
+                str(row.direction),
+                _as_date(row.date),
+                str(row.severity),
+            )
         )
-        for row in anomalies.itertuples()
-    ]
 
-    return sorted(rows, key=lambda r: (r[0], r[1], r[2], r[3]))
+    return sorted(rows, key=lambda r: (r[0], r[1], r[2], r[3])), skipped
 
 
 def apply_anomalies(conn, anomalies, as_of, settings=None, now=None):
@@ -166,6 +183,7 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None):
         "resolved": 0,
         "suppressed_by_cooldown": 0,
         "ignored_days": 0,
+        "skipped_ids": 0,
     }
     touched = set()
     new_ids = set()
@@ -185,7 +203,9 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None):
 
     keys = {}
 
-    for sku, warehouse, kind, day, severity in _rows(anomalies):
+    rows, summary["skipped_ids"] = _rows(anomalies)
+
+    for sku, warehouse, kind, day, severity in rows:
         key = (sku, warehouse, kind)
 
         if key not in keys:
