@@ -322,7 +322,11 @@ function DashboardApp({
   }, [refetch]);
 
   const { connected, isConnecting, failed, retryConnection } = useWebSocket({
-    url: import.meta.env.VITE_ALERTS_WS_URL || "",
+    url:
+      import.meta.env.VITE_ALERTS_WS_URL ||
+      (import.meta.env.DEV && import.meta.env.VITE_USE_MOCK_WS === "true"
+        ? "ws://localhost:8080"
+        : ""),
     onMessage: handleMessage,
     autoReconnect: true,
     maxRetries: 5,

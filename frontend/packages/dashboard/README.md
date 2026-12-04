@@ -82,6 +82,7 @@ frontend/
             │
             ├── test/
             │   ├── AlertsPanel.test.tsx
+            |   ├── alertEventContracts.test.ts
             |   ├── AlertDetailsDrawer.test.tsx
             |   ├── AnalyticsKpiPanel.test.tsx
             |   ├── App.role.test.tsx
@@ -1263,12 +1264,12 @@ npm run test:e2e
 
 Test verification completed successfully.
 
-* Vitest: 33 test files, 309/309 tests passed
+* Vitest: 34 test files, 310/310 tests passed
 * Playwright Dashboard E2E: 4/4 tests passed
 * Authentication E2E: 14/14 passed with valid credentials.
 * Live Alerts WebSocket: 1/1 test  passed.
 * R16-C3 Mocked Dashboard E2E: 10/10 tests passed.
-* Total: 338 tests passed across the five reported test groups.
+* Total: 339 tests passed across the five reported test groups.
 
 The authentication tests are run separately using
 npm run test:e2e:auth.

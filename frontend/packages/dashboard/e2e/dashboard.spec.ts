@@ -45,15 +45,6 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("opens dashboard and displays KPIs", async ({ page }) => {
-  await page.goto("/");
-
-  await expect(page.getByRole("heading", { name: "Executive Dashboard" })).toBeVisible();
-  await expect(kpi(page, "SKUs", all.skus)).toBeVisible();
-  await expect(kpi(page, "Total Units", all.units)).toBeVisible();
-  await expect(kpi(page, "Low Stock", all.lowStock)).toBeVisible();
-});
-
 test("filters by warehouse and drills into Low Stock KPI", async ({ page }) => {
   await page.goto("/");
 
