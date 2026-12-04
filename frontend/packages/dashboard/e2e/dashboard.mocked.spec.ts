@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { alertEventFixtures } from "../src/test/fixtures/alertEventFixtures";
 import type { AnalyticsEventEnvelope } from "../src/types/forecast";
 import { supplierScorecardResponse } from "../src/mocks/supplierScorecardResponses";
@@ -56,6 +56,48 @@ const dashboardFixture = {
   },
 };
 
+async function waitForMockWebSocket(page: Page) {
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const mockWindow = window as Window & {
+          __pushAlert?: unknown;
+        };
+
+        return typeof mockWindow.__pushAlert === "function";
+      }),
+    )
+    .toBe(true);
+}
+
+async function pushAlert(page: Page, event: AnalyticsEventEnvelope) {
+  await page.evaluate((alert) => {
+    const mockWindow = window as Window & {
+      __pushAlert?: (event: AnalyticsEventEnvelope) => void;
+    };
+
+    if (!mockWindow.__pushAlert) {
+      throw new Error("Mock WebSocket push hook is unavailable");
+    }
+
+    mockWindow.__pushAlert(alert);
+  }, event);
+}
+
+async function dropWebSocket(page: Page) {
+  await page.evaluate(() => {
+    const mockWindow = window as Window & {
+      __dropWebSocket?: () => void;
+    };
+
+    if (!mockWindow.__dropWebSocket) {
+      throw new Error("Mock WebSocket drop hook is unavailable");
+    }
+
+    mockWindow.__dropWebSocket();
+  });
+}
+
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     const payload = btoa(
@@ -101,14 +143,20 @@ test.beforeEach(async ({ page }) => {
           {
             sku_id: "SKU-000100",
             name: "Solis Whiteboard - Set of 4",
+            category: "Office Furniture",
+            unit_of_measure: "PCS",
           },
           {
             sku_id: "SKU-000276",
             name: "Brightline Gel Pen - Pack of 5",
+            category: "Office Furniture",
+            unit_of_measure: "PCS",
           },
           {
             sku_id: "SKU-000452",
             name: "Kestrel Wireless Mouse - Pack of 2",
+            category: "Office Furniture",
+            unit_of_measure: "PCS",
           },
         ],
         total: 3,
@@ -124,7 +172,10 @@ test.beforeEach(async ({ page }) => {
         items: [
           {
             warehouse_id: "WH-BLR-01",
-            name: "Bangalore DC",
+            name: "Bangalore Warehouse",
+            city: "Bangalore",
+            state: "Karnataka",
+            country: "India",
           },
         ],
         total: 1,
@@ -136,10 +187,24 @@ test.beforeEach(async ({ page }) => {
 test("loads the dashboard using mocked API data", async ({ page }) => {
   await page.goto("/");
 
-  await expect(page.getByText("Total shipments: 10")).toBeVisible();
-
   await expect(
     page.getByRole("heading", { name: "Executive Dashboard" }),
+  ).toBeVisible();
+
+  await expect(
+    page.getByRole("article", { name: "Order Fill Rate: 94.8%" }),
+  ).toBeVisible();
+
+  await expect(
+    page.getByRole("article", { name: "Inventory Stockouts: 14" }),
+  ).toBeVisible();
+
+  await expect(
+    page.getByRole("article", { name: "Open Purchase Orders: 42" }),
+  ).toBeVisible();
+
+  await expect(
+    page.getByRole("article", { name: "On-Time Delivery: 92.4%" }),
   ).toBeVisible();
 });
 
@@ -147,20 +212,11 @@ test("displays an alert pushed through the mocked WebSocket", async ({
   page,
 }) => {
   await page.goto("/");
+  await waitForMockWebSocket(page);
 
   await expect(page.getByText("Live updates paused")).toBeHidden();
 
-  await page.evaluate((event) => {
-    const mockWindow = window as Window & {
-      __pushAlert?: (event: AnalyticsEventEnvelope) => void;
-    };
-
-    if (!mockWindow.__pushAlert) {
-      throw new Error("Mock WebSocket push hook is unavailable");
-    }
-
-    mockWindow.__pushAlert(event);
-  }, alertEventFixtures.iot);
+  await pushAlert(page, alertEventFixtures.iot);
 
   await expect(
     page.getByRole("heading", { name: "Cold-Chain Anomaly" }),
@@ -181,23 +237,12 @@ test("shows critical alerts before warning alerts with the correct badges", asyn
   } satisfies AnalyticsEventEnvelope;
 
   await page.goto("/");
+  await waitForMockWebSocket(page);
 
-  const pushAlert = async (event: AnalyticsEventEnvelope) => {
-    await page.evaluate((alert) => {
-      const mockWindow = window as Window & {
-        __pushAlert?: (event: AnalyticsEventEnvelope) => void;
-      };
+  await expect(page.getByText("Live updates paused")).toBeHidden();
 
-      if (!mockWindow.__pushAlert) {
-        throw new Error("Mock WebSocket push hook is unavailable");
-      }
-
-      mockWindow.__pushAlert(alert);
-    }, event);
-  };
-
-  await pushAlert(warningEvent);
-  await pushAlert(criticalEvent);
+  await pushAlert(page, warningEvent);
+  await pushAlert(page, criticalEvent);
 
   const alertCards = page.locator('[aria-label="Live alerts"] article');
 
@@ -228,20 +273,12 @@ test("filters alerts by selected severity", async ({ page }) => {
   } satisfies AnalyticsEventEnvelope;
 
   await page.goto("/");
+  await waitForMockWebSocket(page);
 
-  for (const event of [warningEvent, criticalEvent]) {
-    await page.evaluate((alert) => {
-      const mockWindow = window as Window & {
-        __pushAlert?: (event: AnalyticsEventEnvelope) => void;
-      };
+  await expect(page.getByText("Live updates paused")).toBeHidden();
 
-      if (!mockWindow.__pushAlert) {
-        throw new Error("Mock WebSocket push hook is unavailable");
-      }
-
-      mockWindow.__pushAlert(alert);
-    }, event);
-  }
+  await pushAlert(page, warningEvent);
+  await pushAlert(page, criticalEvent);
 
   const alertCards = page.locator('[aria-label="Live alerts"] article');
 
@@ -263,18 +300,11 @@ test("opens alert details and closes with Escape", async ({ page }) => {
   } satisfies AnalyticsEventEnvelope;
 
   await page.goto("/");
+  await waitForMockWebSocket(page);
 
-  await page.evaluate((alert) => {
-    const mockWindow = window as Window & {
-      __pushAlert?: (event: AnalyticsEventEnvelope) => void;
-    };
+  await expect(page.getByText("Live updates paused")).toBeHidden();
 
-    if (!mockWindow.__pushAlert) {
-      throw new Error("Mock WebSocket push hook is unavailable");
-    }
-
-    mockWindow.__pushAlert(alert);
-  }, event);
+  await pushAlert(page, event);
 
   const alertButton = page.getByRole("button", {
     name: /Cold-Chain Anomaly/,
@@ -309,7 +339,7 @@ test("displays product and warehouse names from mocked inventory APIs", async ({
   await expect(
     page
       .getByRole("cell", {
-        name: "Bangalore DC (WH-BLR-01)",
+        name: "Bangalore Warehouse (WH-BLR-01)",
       })
       .first(),
   ).toBeVisible();
@@ -376,6 +406,8 @@ test("sorts supplier risk scores and shows Not tracked for missing on-time deliv
             total_po_count: 10,
             open_po_count: 0,
             late_po_count: 2,
+            cancelled_po_count: 0,
+            unverified_po_count: 0,
           })),
         ),
       });
@@ -452,26 +484,16 @@ test("reconnects after the mocked WebSocket connection drops", async ({
   page,
 }) => {
   await page.goto("/");
-
-  await page.evaluate(() => {
-    const mockWindow = window as Window & {
-      __dropWebSocket?: () => void;
-    };
-
-    mockWindow.__dropWebSocket?.();
-  });
-
-  await expect(page.getByText("Live updates paused")).toBeVisible();
+  await waitForMockWebSocket(page);
 
   await expect(page.getByText("Live updates paused")).toBeHidden();
 
-  await page.evaluate((event) => {
-    const mockWindow = window as Window & {
-      __pushAlert?: (event: AnalyticsEventEnvelope) => void;
-    };
+  await dropWebSocket(page);
 
-    mockWindow.__pushAlert?.(event);
-  }, alertEventFixtures.iot);
+  await expect(page.getByText("Live updates paused")).toBeVisible();
+  await expect(page.getByText("Live updates paused")).toBeHidden();
+
+  await pushAlert(page, alertEventFixtures.iot);
 
   await expect(
     page.getByRole("button", { name: /Cold-Chain Anomaly/ }),

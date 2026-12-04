@@ -88,7 +88,7 @@ export const alertEventFixtures = {
       supporting_articles: [
         {
           headline:
-            "Regulators launch an investigation into supplieraccounting practices.",
+            "Regulators launch an investigation into supplier accounting practices.",
           date: "2026-10-14",
           score: 65.0,
         },
@@ -101,7 +101,7 @@ export const alertEventFixtures = {
       ],
       evidence_count: 2,
       explanation:
-        "Supplier 'Unity Manufacturing GmbH' (SUP-00019) risk tier transitioned from 'medium'to 'high' with accepted score 78.50 backed by 2 supporting article(s).",
+        "Supplier 'Unity Manufacturing GmbH' (SUP-00019) risk tier transitioned from 'medium' to 'high' with accepted score 78.50 backed by 2 supporting article(s).",
     },
   },
 
@@ -128,7 +128,7 @@ export const alertEventFixtures = {
       duration_seconds: 142.6,
       destination_mart: "clickhouse.demand_forecast_history",
       message:
-        "Daily demand forecast BATCH-20261015-01 completed for500 SKUs across 6 warehouses (MAPE11.8%).",
+        "Daily demand forecast BATCH-20261015-01 completed for 500 SKUs across 6 warehouses (MAPE 11.8%).",
     },
   },
 
@@ -276,6 +276,7 @@ export const alertEventFixtures = {
     },
   },
 
+  // No contract example exists yet; this fixture follows the producer code until the event contract lands.
   inventoryStockLow: {
     event_id: "c7e9f1a3-b5d7-4c9e-8f1a-3b5d7f9a1c3e",
     event_type: "inventory.stock.low",

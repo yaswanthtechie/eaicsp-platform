@@ -38,18 +38,10 @@ import KpiGrid from "./components/KpiGrid";
 import OfflineBanner from "./components/OfflineBanner";
 import { mergeAlert } from "./utils/mergeAlert";
 import AnalyticsKpiPanel from "./components/AnalyticsKpiPanel";
-import {
-  fetchInventoryNames,
-  type InventoryNameMaps,
-} from "./api/inventory";
+import { fetchInventoryNames, type InventoryNameMaps } from "./api/inventory";
 import { useOnlineStatus } from "./hooks/useOnlineStatus";
 import { useWebSocket } from "./hooks/useWebSocket";
 import { mockUser, type UserRole } from "./mocks/user";
-import { 
-  startMockWebSocketServer,
-  pushMockAlert,
-  dropMockWebSocketConnections,
-} from "./mocks/wsServer";
 import { colors, radius, space } from "./tokens";
 import type {
   AlertMessage,
@@ -60,11 +52,12 @@ import { getKpiSnapshot, saveKpiSnapshot } from "./utils/kpiSnapshot";
 import { clearUserData } from "./utils/clearUserData";
 import PWAUpdatePrompt from "./components/PWAUpdatePrompt";
 
-
 const ForecastChart = lazy(() => import("./components/ForecastChart"));
 const ForecastAccuracy = lazy(() => import("./components/ForecastAccuracy"));
 const SupplierScorecard = lazy(() => import("./pages/SupplierScorecard"));
-const SupplierRiskDistribution = lazy(() => import("./components/SupplierRiskDistribution"));
+const SupplierRiskDistribution = lazy(
+  () => import("./components/SupplierRiskDistribution"),
+);
 const USE_MOCK_AUTH = import.meta.env.VITE_USE_MOCK_AUTH === "true";
 // Refresh this long before the access token expires.
 const REFRESH_BEFORE_EXPIRY_MS = 60_000;
@@ -240,12 +233,21 @@ function DashboardApp({
   }, []);
 
   useEffect(() => {
-    if (
-      !import.meta.env.DEV ||
-      import.meta.env.VITE_USE_MOCK_WS !== "true"
-    ) {
+    if (!import.meta.env.DEV || import.meta.env.VITE_USE_MOCK_WS !== "true") {
       return;
     }
+
+    let active = true;
+
+    void import("./mocks/wsServer").then((mockModule) => {
+      if (!active) return;
+
+      const {
+        startMockWebSocketServer,
+        pushMockAlert,
+        dropMockWebSocketConnections,
+      } = mockModule;
+
       startMockWebSocketServer();
 
       const mockWindow = window as Window & {
@@ -255,11 +257,18 @@ function DashboardApp({
 
       mockWindow.__pushAlert = pushMockAlert;
       mockWindow.__dropWebSocket = dropMockWebSocketConnections;
+    });
 
-      return () => {
-        delete mockWindow.__pushAlert;
-        delete mockWindow.__dropWebSocket;
+    return () => {
+      active = false;
+
+      const mockWindow = window as Window & {
+        __pushAlert?: unknown;
+        __dropWebSocket?: unknown;
       };
+      delete mockWindow.__pushAlert;
+      delete mockWindow.__dropWebSocket;
+    };
   }, []);
 
   const handleMessage = useCallback((data: WebSocketMessage) => {
@@ -313,11 +322,7 @@ function DashboardApp({
   }, [refetch]);
 
   const { connected, isConnecting, failed, retryConnection } = useWebSocket({
-    url:
-      import.meta.env.VITE_ALERTS_WS_URL ||
-      (import.meta.env.VITE_USE_MOCK_WS === "true"
-        ? "ws://localhost:8080"
-        : ""),
+    url: import.meta.env.VITE_ALERTS_WS_URL || "",
     onMessage: handleMessage,
     autoReconnect: true,
     maxRetries: 5,
@@ -344,9 +349,9 @@ function DashboardApp({
     connected,
     isConnecting,
     refreshDashboardData,
-    retryConnection
+    retryConnection,
   ]);
-  
+
   const effectiveWarehouse =
     role === "warehouse_manager"
       ? (mockUser.warehouse ?? "")
