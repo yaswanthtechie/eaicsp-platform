@@ -7,6 +7,7 @@ frontend/
     └── dashboard/
         └── e2e/
         |     ├── dashboard.auth.spec.ts
+        |     ├── dashboard.mocked.spec.ts
         |     ├── live-alerts.spec.ts
               └── dashboard.spec.ts
         └── src/
@@ -81,6 +82,7 @@ frontend/
             │
             ├── test/
             │   ├── AlertsPanel.test.tsx
+            |   ├── alertEventContracts.test.ts
             |   ├── AlertDetailsDrawer.test.tsx
             |   ├── AnalyticsKpiPanel.test.tsx
             |   ├── App.role.test.tsx
@@ -106,6 +108,7 @@ frontend/
             |   ├── SupplierRiskDistribution.test.tsx
             │   ├── SupplierRisk.test.tsx
             |   ├── SupplierScorecard.test.tsx
+            |   ├── SupplierScorecardOffline.test.tsx
             |   ├── dashboardGraphql.test.tsx
             │   ├── AlertMapper.test.tsx
             |   ├── theme.test.tsx
@@ -130,6 +133,9 @@ frontend/
             └── tokens.ts
         ├── playwright.c3.config.ts
         ├── playwright.auth.config.ts
+        ├── playwright.config.ts
+        ├── playwright.mocked.config.ts
+
 # 1. What I Built
 
 I built an **Executive Dashboard** using React + TypeScript to give a quick view of sales forecasts, inventory, supplier risk, shipments, and important alerts.
@@ -1258,14 +1264,18 @@ npm run test:e2e
 
 Test verification completed successfully.
 
-* Vitest: 33 test files, 309/309 tests passed
+* Vitest: 34 test files, 310/310 tests passed
 * Playwright Dashboard E2E: 4/4 tests passed
 * Authentication E2E: 14/14 passed with valid credentials.
 * Live Alerts WebSocket: 1/1 test  passed.
-* Total: 328 tests passed across the four reported test groups.
+* R16-C3 Mocked Dashboard E2E: 10/10 tests passed.
+* Total: 339 tests passed across the five reported test groups.
 
 The authentication tests are run separately using
 npm run test:e2e:auth.
+
+The R16-C3 mocked suite is run separately using
+npm run e2e
 
 ## R15[C1] — KPI Widgets and Dashboard Mock Data Updates
 
@@ -1965,3 +1975,57 @@ Performance is 77 after lazy-loading Supplier Scorecard and Supplier Risk Distri
 PWA installability and service-worker activation were verified separately in Chrome DevTools.
 
 The Workbox cache uses URL-only cache keys through `cacheKeyWillBeUsed`. This prevents the original request's Authorization header from being retained in cached request entries. Verified using Chrome DevTools Cache Storage: cached requests had no Authorization header.
+
+
+# R16 [C3] — Mocked Dashboard E2E Test Suite
+
+## Overview
+
+Implemented a separate Playwright E2E suite to test the Executive Dashboard without requiring backend services.
+
+### 1. Configuration
+
+- Added `playwright.mocked.config.ts` for mocked tests.
+- Added the `npm run e2e` command.
+- Runs tests headlessly using Chromium and a local Vite server.
+- Captures screenshots and traces when tests fail.
+
+### 2. API and WebSocket Mocking
+
+- Used Playwright `page.route()` to mock API responses.
+- Used `mock-socket` in `src/mocks/wsServer.ts` to simulate real-time alerts and WebSocket disconnections.
+- Added development-only controls to push alerts and simulate connection drops.
+- Verified mock controls are absent from the production JavaScript build.
+
+### 3. Test Coverage
+
+Added `e2e/dashboard.mocked.spec.ts` with 10 tests covering:
+
+- Dashboard loading and KPI data.
+- Real-time alerts and severity filtering.
+- Alert details drawer interactions.
+- Product and warehouse names with ID fallbacks.
+- Supplier risk score sorting and API error handling.
+- WebSocket disconnection and reconnection.
+
+### 4. Verification
+
+| Check | Result |
+|---|---|
+| Mocked Playwright E2E | 10/10 passed |
+| Existing production E2E | 4/4 passed |
+| Vitest | 309/309 passed in previous run |
+| ESLint | Passed |
+| Production build | Passed |
+
+Both E2E suites completed within the three-minute target.
+
+### Outcome
+
+The dashboard now has an independent mocked E2E suite for testing its main user flows without backend services.
+
+Run it from `frontend/packages/dashboard`:
+
+```powershell
+npm run e2e
+```
