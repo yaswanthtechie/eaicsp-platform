@@ -4,7 +4,6 @@
   "producer": "anomaly-detection-service",
   "occurred_at": "2026-10-15T10:46:12.418532+00:00",
   "event_version": 1,
-  "trace_id": null,
   "payload": {
     "episode_id": "WH-BLR-01-S1|2026-10-15T10:05:00+00:00",
     "sensor_id": "WH-BLR-01-S1",
