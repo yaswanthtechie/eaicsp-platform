@@ -1254,6 +1254,12 @@ def _apply_inventory_snapshots(
         else:
             changed: dict[str, Any] = {}
             if existing_obj.quantity_on_hand != item.quantity_on_hand:
+                if item.quantity_on_hand < int(existing_obj.reserved_quantity):
+                    raise ValueError(
+                        f"Cannot set quantity_on_hand ({item.quantity_on_hand}) below "
+                        f"reserved_quantity ({existing_obj.reserved_quantity}) for "
+                        f"{item.sku_id} at {item.warehouse_id}"
+                    )
                 changed["quantity_on_hand"] = item.quantity_on_hand
             if existing_obj.safety_stock != ss_val:
                 changed["safety_stock"] = ss_val

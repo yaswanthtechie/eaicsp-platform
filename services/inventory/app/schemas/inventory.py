@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal, Optional
 
 from pydantic import (
@@ -5,6 +6,8 @@ from pydantic import (
     ConfigDict,
     Field,
 )
+
+from app.core.config import settings
 
 
 class InventoryCreate(BaseModel):
@@ -257,3 +260,27 @@ class SafetyStockResponse(BaseModel):
     method: str
     is_fallback: bool
     fallback_reason: Optional[str] = None
+
+
+class ReservationCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sku_id: str = Field(min_length=1)
+    warehouse_id: str = Field(min_length=1)
+    quantity: int = Field(gt=0)
+    ttl_seconds: Optional[int] = Field(
+        default=None, gt=0, le=settings.RESERVATION_MAX_TTL_SECONDS
+    )
+
+
+class ReservationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    reservation_id: str
+    sku_id: str
+    warehouse_id: str
+    quantity: int
+    status: str
+    expires_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
