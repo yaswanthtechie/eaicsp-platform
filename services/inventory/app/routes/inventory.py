@@ -99,7 +99,7 @@ from app.services.reservation_service import (
     ReservationNotFoundError,
     ReservationStateError,
     confirm_reservation,
-    expire_stale_reservations_for_inventory,
+    ensure_available_stock,
     release_reservation,
     reserve_stock,
 )
@@ -763,13 +763,13 @@ def decrement_inventory_route(
                 detail="Inventory not found",
             )
 
-        expire_stale_reservations_for_inventory(db=db, inventory=item)
-
-        if item.available_quantity < quantity:
+        try:
+            ensure_available_stock(db=db, inventory=item, quantity=quantity)
+        except InsufficientAvailableStockError as exc:
             raise HTTPException(
                 status_code=409,
-                detail="Insufficient available stock",
-            )
+                detail=str(exc),
+            ) from exc
 
         # Consume FIFO cost layers before changing
         # the inventory quantity.

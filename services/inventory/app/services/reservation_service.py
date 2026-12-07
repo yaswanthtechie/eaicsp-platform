@@ -7,7 +7,10 @@ from app.core.config import settings
 from app.models.inventory import Inventory
 from app.models.stock_reservation import StockReservation
 from app.services.cache_service import invalidate_inventory_cache
-from app.services.inventory_service import check_and_record_low_stock
+from app.services.inventory_service import (
+    check_and_record_low_stock,
+    generate_draft_po_if_required,
+)
 from app.services.valuation_service import consume_cost_layers
 
 logger = logging.getLogger(__name__)
@@ -19,6 +22,18 @@ class ReservationNotFoundError(LookupError):
 
 class InsufficientAvailableStockError(ValueError):
     """Raised when unreserved stock cannot satisfy the requested reservation."""
+
+
+def ensure_available_stock(
+    *,
+    db: Session,
+    inventory: Inventory,
+    quantity: int,
+) -> None:
+    """Expire stale reservations under lock and ensure enough unreserved stock exists."""
+    expire_stale_reservations_for_inventory(db=db, inventory=inventory)
+    if inventory.available_quantity < quantity:
+        raise InsufficientAvailableStockError("Insufficient available stock")
 
 
 class ReservationStateError(ValueError):
@@ -365,9 +380,18 @@ def confirm_reservation(
             warehouse_id,
             version=inventory.version,
         )
-        from app.services.inventory_service import generate_draft_po_if_required
-
-        generate_draft_po_if_required(db=db, inventory=inventory)
+        try:
+            generate_draft_po_if_required(db=db, inventory=inventory)
+        except ValueError:
+            # The reservation is already committed: a missing supplier must
+            # not turn a successful confirm into an error.
+            logger.warning(
+                "Reservation %s confirmed; automatic draft PO skipped for %s at %s.",
+                reservation_id,
+                sku_id,
+                warehouse_id,
+                exc_info=True,
+            )
         return reservation
 
     except ReservationExpiredError:

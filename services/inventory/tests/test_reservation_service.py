@@ -410,3 +410,18 @@ def test_50_parallel_reservations_against_10_units_postgres(db_session):
             warehouse_id=warehouse_id,
         ).delete()
         db_session.commit()
+
+
+def test_confirm_below_reorder_point_without_supplier_still_succeeds(db_session):
+    _seed_inventory(db_session, sku_id="SKU-000777", quantity_on_hand=12)
+    res = reserve_stock(
+        db=db_session,
+        sku_id="SKU-000777",
+        warehouse_id="WH-BLR-01",
+        quantity=10,
+    )
+    confirmed = confirm_reservation(db=db_session, reservation_id=res.reservation_id)
+    assert confirmed.status == "COMMITTED"
+    item = _get_inventory(db_session, "SKU-000777", "WH-BLR-01")
+    assert item.quantity_on_hand == 2
+    assert item.reserved_quantity == 0

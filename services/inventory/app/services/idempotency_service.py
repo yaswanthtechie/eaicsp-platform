@@ -152,6 +152,7 @@ def execute_idempotent(
             for (row_id,) in (
                 db.query(IdempotencyRecord.id)
                 .filter(IdempotencyRecord.expires_at <= now)
+                .order_by(IdempotencyRecord.id)
                 .limit(100)
                 .all()
             )
