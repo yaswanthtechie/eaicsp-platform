@@ -26,6 +26,7 @@ from app.services.compliance_client import (
     ComplianceServiceUnavailableError,
 )
 from app.services.idempotency_service import (
+    caller_scope,
     execute_idempotent,
 )
 from app.services.purchase_order_service import (
@@ -68,7 +69,7 @@ def create_purchase_order(
         return execute_idempotent(
             db=db,
             idempotency_key=idempotency_key,
-            scope="POST:/api/v1/inventory/purchase-orders/draft",
+            scope=caller_scope("POST:/api/v1/inventory/purchase-orders/draft", auth),
             request_payload=data,
             success_status_code=status.HTTP_201_CREATED,
             action=lambda: create_automatic_draft_po(

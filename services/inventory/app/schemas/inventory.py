@@ -7,6 +7,8 @@ from pydantic import (
     Field,
 )
 
+from app.core.config import settings
+
 
 class InventoryCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -266,7 +268,9 @@ class ReservationCreateRequest(BaseModel):
     sku_id: str = Field(min_length=1)
     warehouse_id: str = Field(min_length=1)
     quantity: int = Field(gt=0)
-    ttl_seconds: Optional[int] = Field(default=None, gt=0)
+    ttl_seconds: Optional[int] = Field(
+        default=None, gt=0, le=settings.RESERVATION_MAX_TTL_SECONDS
+    )
 
 
 class ReservationResponse(BaseModel):

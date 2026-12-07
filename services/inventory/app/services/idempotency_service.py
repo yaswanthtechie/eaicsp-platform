@@ -20,6 +20,12 @@ def _as_utc(dt: datetime) -> datetime:
     return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
 
+def caller_scope(scope: str, auth: object) -> str:
+    """Tie a key to the caller, so two users with the same key never share a record."""
+    user_id = auth.get("user_id") if isinstance(auth, dict) else None
+    return f"{scope}:user:{user_id}"
+
+
 def compute_request_hash(payload: BaseModel | dict[str, Any]) -> str:
     """Compute canonical SHA-256 hash of a request body (excludes headers and secrets)."""
     raw_data = (
@@ -141,6 +147,20 @@ def execute_idempotent(
                 db.rollback()
                 return replay
 
+        expired_ids = [
+            row_id
+            for (row_id,) in (
+                db.query(IdempotencyRecord.id)
+                .filter(IdempotencyRecord.expires_at <= now)
+                .limit(100)
+                .all()
+            )
+        ]
+        if expired_ids:
+            db.query(IdempotencyRecord).filter(
+                IdempotencyRecord.id.in_(expired_ids)
+            ).delete(synchronize_session=False)
+
         record = IdempotencyRecord(
             idempotency_key=key,
             scope=scope,
@@ -179,7 +199,14 @@ def execute_idempotent(
                     expires_at=expires_at,
                 )
                 db.add(record)
-                db.flush()
+                try:
+                    db.flush()
+                except IntegrityError:
+                    db.rollback()
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Concurrent idempotency conflict; retry request",
+                    ) from None
             else:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,

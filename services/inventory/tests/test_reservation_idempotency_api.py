@@ -871,3 +871,57 @@ def test_concurrent_same_idempotency_key_postgres(db_session):
             sku_id=sku_id, warehouse_id=warehouse_id
         ).delete()
         db_session.commit()
+
+
+def test_same_idempotency_key_from_two_users_creates_two_receipts(db_session):
+    _seed_inventory(db_session, sku_id="SKU-000790", quantity_on_hand=10)
+    db_session.add(
+        PurchaseOrder(
+            po_id="PO-2026-000790",
+            sku_id="SKU-000790",
+            warehouse_id="WH-BLR-01",
+            supplier_id="SUP-00045",
+            quantity=40,
+            unit_cost=50.0,
+            expected_cost=2000.0,
+            status="acknowledged",
+            approval_status="approved",
+        )
+    )
+    db_session.commit()
+    gr_req = GoodsReceiptCreate(
+        po_id="PO-2026-000790",
+        warehouse_id="WH-BLR-01",
+        items=[
+            GoodsReceiptItemCreate(
+                sku_id="SKU-000790", quantity_received=10, unit_cost=50.0
+            )
+        ],
+    )
+    first = create_goods_receipt(
+        data=gr_req,
+        idempotency_key="shared-key",
+        db=db_session,
+        auth={"user_id": 1, "role": "warehouse_manager"},
+    )
+    second = create_goods_receipt(
+        data=gr_req,
+        idempotency_key="shared-key",
+        db=db_session,
+        auth={"user_id": 2, "role": "warehouse_manager"},
+    )
+    # User 2 gets their own receipt, not a replay of user 1's.
+    assert isinstance(second, GoodsReceipt)
+    assert second.receipt_id != first.receipt_id
+    assert second.received_by == "2"
+    assert db_session.query(GoodsReceipt).filter_by(po_id="PO-2026-000790").count() == 2
+
+
+def test_reservation_ttl_above_the_configured_maximum_is_rejected():
+    with pytest.raises(ValidationError):
+        ReservationCreateRequest(
+            sku_id="SKU-000701",
+            warehouse_id="WH-BLR-01",
+            quantity=1,
+            ttl_seconds=settings.RESERVATION_MAX_TTL_SECONDS + 1,
+        )

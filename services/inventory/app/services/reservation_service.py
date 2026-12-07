@@ -365,6 +365,9 @@ def confirm_reservation(
             warehouse_id,
             version=inventory.version,
         )
+        from app.services.inventory_service import generate_draft_po_if_required
+
+        generate_draft_po_if_required(db=db, inventory=inventory)
         return reservation
 
     except ReservationExpiredError:

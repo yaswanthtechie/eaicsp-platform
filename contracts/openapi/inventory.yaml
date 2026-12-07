@@ -2013,6 +2013,7 @@ components:
           anyOf:
           - type: integer
             exclusiveMinimum: 0.0
+            maximum: 86400.0
           - type: 'null'
           title: Ttl Seconds
       additionalProperties: false

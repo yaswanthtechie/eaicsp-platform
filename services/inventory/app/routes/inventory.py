@@ -59,6 +59,7 @@ from app.services.cache_service import (
     set_cached_inventory,
 )
 from app.services.idempotency_service import (
+    caller_scope,
     execute_idempotent,
 )
 from app.services.inventory_service import (
@@ -1038,7 +1039,6 @@ def get_safety_stock_route(
     "/reservations",
     response_model=ReservationResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_permission("inventory:write"))],
     summary="Create a stock reservation (R16-B3)",
     description=(
         "Reserves available inventory for a SKU and warehouse. Supports optional "
@@ -1063,12 +1063,13 @@ def create_reservation_route(
         description="Optional idempotency key for safe request retries.",
     ),
     db: Session = Depends(get_db),
+    auth=Depends(require_permission("inventory:write")),
 ):
     try:
         return execute_idempotent(
             db=db,
             idempotency_key=idempotency_key,
-            scope="POST:/api/v1/inventory/reservations",
+            scope=caller_scope("POST:/api/v1/inventory/reservations", auth),
             request_payload=data,
             success_status_code=status.HTTP_201_CREATED,
             action=lambda: reserve_stock(

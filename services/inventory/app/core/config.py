@@ -83,6 +83,8 @@ class Settings(BaseSettings):
 
     # Stock Reservations (R16-B3)
     RESERVATION_EXPIRATION_SECONDS: int = Field(default=900, gt=0)
+    # Longest hold a client may ask for with ttl_seconds.
+    RESERVATION_MAX_TTL_SECONDS: int = Field(default=86400, gt=0)
 
     # Idempotency Retention (R16-B3)
     IDEMPOTENCY_RETENTION_SECONDS: int = Field(default=86400, gt=0)

@@ -10,7 +10,7 @@ from app.services.goods_receipt_service import (
     invalidate_receipt_cache,
     record_goods_receipt,
 )
-from app.services.idempotency_service import execute_idempotent
+from app.services.idempotency_service import caller_scope, execute_idempotent
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ def create_goods_receipt(
         return execute_idempotent(
             db=db,
             idempotency_key=idempotency_key,
-            scope="POST:/api/v1/inventory/goods-receipts",
+            scope=caller_scope("POST:/api/v1/inventory/goods-receipts", auth),
             request_payload=data,
             success_status_code=status.HTTP_201_CREATED,
             action=lambda: record_goods_receipt(
