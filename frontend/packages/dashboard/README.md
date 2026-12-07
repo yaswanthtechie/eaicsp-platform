@@ -1262,20 +1262,20 @@ npm run test:e2e
 ```
 ### Latest Test Verification
 
-Test verification completed successfully.
+Run the following commands to verify the dashboard:
 
-* Vitest: 34 test files, 310/310 tests passed
-* Playwright Dashboard E2E: 4/4 tests passed
-* Authentication E2E: 14/14 passed with valid credentials.
-* Live Alerts WebSocket: 1/1 test  passed.
-* R16-C3 Mocked Dashboard E2E: 10/10 tests passed.
-* Total: 339 tests passed across the five reported test groups.
+- `npm run test` — Vitest unit and component tests.
+- `npm run test:e2e` — Dashboard Playwright E2E tests.
+- `npm run test:e2e:auth` — Authentication E2E tests (requires valid credentials).
+- `npm run test:e2e:alerts` — Live Alerts WebSocket test.
+- `npm run e2e` — R16-C3 mocked Dashboard E2E tests.
 
-The authentication tests are run separately using
-npm run test:e2e:auth.
+Additional checks:
 
-The R16-C3 mocked suite is run separately using
-npm run e2e
+- `npm run typecheck:e2e` — Type-checks E2E tests.
+- `npm run lint` — Runs ESLint.
+- `npm run build` — Builds the production dashboard.
+- `npm run check:production-mocks` — Verifies development-only mock hooks are excluded from the production build.
 
 ## R15[C1] — KPI Widgets and Dashboard Mock Data Updates
 

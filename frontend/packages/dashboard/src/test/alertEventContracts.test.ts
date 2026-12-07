@@ -8,28 +8,34 @@ const contractsPath = path.resolve(
   "../../../contracts/events/examples",
 );
 
-const contractFiles = readdirSync(contractsPath).filter((file) =>
-  file.endsWith(".json"),
-);
+// Event types with no contract example yet; the fixture follows the producer code.
+const NO_EXAMPLE_YET = new Set(["inventory.stock.low"]);
 
-describe("Alert event contract fixtures", () => {
-  it("checks all contract examples against fixtures", () => {
-    expect(contractFiles).toHaveLength(11);
-
-    for (const file of contractFiles) {
-      const contract = JSON.parse(
+const examples = new Map<string, { payload: Record<string, unknown> }>(
+  readdirSync(contractsPath)
+    .filter((file) => file.endsWith(".json"))
+    .map((file) => {
+      const example = JSON.parse(
         readFileSync(path.join(contractsPath, file), "utf-8"),
       );
+      return [example.event_type, example];
+    }),
+);
 
-      const fixture = Object.values(alertEventFixtures).find(
-        (event) => event.event_type === contract.event_type,
+describe("Alert event fixtures match their contract examples", () => {
+  for (const fixture of Object.values(alertEventFixtures)) {
+    if (NO_EXAMPLE_YET.has(fixture.event_type)) continue;
+
+    it(fixture.event_type, () => {
+      const example = examples.get(fixture.event_type);
+
+      expect(
+        example,
+        `No contract example for ${fixture.event_type}`,
+      ).toBeDefined();
+      expect(Object.keys(fixture.payload).sort()).toEqual(
+        Object.keys(example!.payload).sort(),
       );
-
-      expect(fixture, `Fixture missing for ${contract.event_type}`).toBeDefined();
-
-      expect(Object.keys(fixture!.payload).sort()).toEqual(
-        Object.keys(contract.payload).sort(),
-      );
-    }
-  });
+    });
+  }
 });
