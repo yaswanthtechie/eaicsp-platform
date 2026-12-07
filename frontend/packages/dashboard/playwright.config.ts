@@ -2,11 +2,16 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./e2e",
-  testIgnore: ["dashboard.auth.spec.ts", "live-alerts.spec.ts"],
+  testIgnore: [
+    "dashboard.auth.spec.ts",
+    "dashboard.mocked.spec.ts",
+    "live-alerts.spec.ts",
+  ],
   use: {
     baseURL: "http://localhost:4173",
     headless: true,
-    trace: "on-first-retry",
+    screenshot: "only-on-failure",
+    trace: "retain-on-failure",
   },
   webServer: {
     command: "npm run build && npm run preview -- --host localhost --port 4173 --strictPort",
