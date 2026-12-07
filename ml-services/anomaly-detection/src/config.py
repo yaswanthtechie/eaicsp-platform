@@ -137,3 +137,32 @@ LIFT_UNCERTAINTY = 0.15
 # A snapshot value at or below the floor means the shelf was empty (or nearly).
 STOCKOUT_ON_HAND_FLOOR = 0
 STOCKOUT_WINDOW_DAYS = 1
+
+
+# Anomaly incidents: grouping, cooldown and lifecycle (R16-K3)
+# Anomaly days of the same SKU, warehouse and type (spike or drop) form one
+# incident, stored in the `anomaly` schema in Postgres.
+#
+# A day joins the open incident of its key when it comes at most
+# INCIDENT_MAX_GAP_DAYS after the incident's last anomaly day (1 = only the
+# next day, 3 = up to two quiet days in between). A day further away starts a
+# new incident of its own.
+INCIDENT_MAX_GAP_DAYS = 3
+
+# An incident is resolved when INCIDENT_RESOLVE_AFTER_DAYS days have passed
+# since its last anomaly day with no new one (the data's last day counts).
+# Must be larger than INCIDENT_MAX_GAP_DAYS. Keep it larger than
+# INCIDENT_MAX_GAP_DAYS + 1 too: a day just outside the gap then opens a second
+# incident while the first is still quiet-open, instead of landing in the
+# cooldown of an incident that has just resolved.
+INCIDENT_RESOLVE_AFTER_DAYS = 7
+
+# After an incident resolves, no new incident is opened for the same key for
+# this many days unless the new anomaly has severity high. Anomaly days that
+# fall in the cooldown are not opened (they are counted in the run summary).
+INCIDENT_COOLDOWN_DAYS = 7
+
+# Where the incident tables live. The URL comes from the environment, never
+# from code: ANOMALY_DATABASE_URL (see .env.example).
+INCIDENT_DATABASE_ENV = "ANOMALY_DATABASE_URL"
+INCIDENT_DB_SCHEMA = "anomaly"
