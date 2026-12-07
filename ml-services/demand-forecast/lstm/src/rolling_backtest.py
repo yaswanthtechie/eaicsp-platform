@@ -1,0 +1,425 @@
+"""Round 16 unified rolling-origin backtest runner."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import holidays
+import mlflow
+import numpy as np
+import pandas as pd
+import torch
+from prophet import Prophet
+from torch import nn
+from torch.utils.data import DataLoader
+from xgboost import XGBRegressor
+
+from src.common import fit_with_early_stopping
+from src.global_data import load_global_data
+from src.global_model import GlobalDemandLSTM
+from src.r16_mlflow import configure_mlflow
+
+ROOT = Path(__file__).resolve().parents[4]
+DATA_PATH = Path(
+    os.getenv(
+        "R16_DATA_PATH",
+        str(
+            ROOT
+            / "ml-services/demand-forecast/lstm/data/global_sku_demand_synthetic.csv"
+        ),
+    )
+)
+OUTPUT_PATH = Path(__file__).resolve().parents[1] / "output" / "r16_backtest.csv"
+
+FOLDS = int(os.getenv("ROLLING_BACKTEST_FOLDS", "3"))
+HORIZON = int(os.getenv("ROLLING_BACKTEST_HORIZON_DAYS", "28"))
+STEP = int(os.getenv("ROLLING_BACKTEST_STEP_DAYS", "28"))
+MIN_TRAIN_DAYS = int(os.getenv("ROLLING_BACKTEST_MIN_TRAIN_DAYS", "365"))
+LOOKBACK = int(os.getenv("R16_LOOKBACK", "45"))
+EPOCHS = int(os.getenv("R16_LSTM_EPOCHS", "10"))
+PATIENCE = int(os.getenv("R16_LSTM_PATIENCE", "3"))
+SEED = int(os.getenv("ROLLING_BACKTEST_SEED", "42"))
+EXPERIMENT = "R16_Unified_Rolling_Backtest"
+
+
+def metrics(actual, predicted):
+    actual = np.asarray(actual, dtype=float)
+    predicted = np.asarray(predicted, dtype=float)
+    if len(actual) == 0 or len(actual) != len(predicted):
+        raise ValueError("Actual and predicted arrays must have equal nonzero length.")
+    if not np.isfinite(actual).all() or not np.isfinite(predicted).all():
+        raise ValueError("Metrics input contains non-finite values.")
+
+    errors = predicted - actual
+    nonzero = actual != 0
+    total = float(np.abs(actual).sum())
+
+    return {
+        "wape": float(np.abs(errors).sum() / total * 100) if total else float("nan"),
+        "mape": float(np.mean(np.abs(errors[nonzero] / actual[nonzero])) * 100)
+        if nonzero.any()
+        else float("nan"),
+        "bias": float(errors.mean()),
+        "mape_observations": int(nonzero.sum()),
+        "zero_actual_days_skipped": int((~nonzero).sum()),
+    }
+
+
+def seasonal_naive(history, horizon):
+    if len(history) < 7:
+        raise ValueError("Seasonal naive requires at least 7 history days.")
+    return np.resize(np.asarray(history, dtype=float)[-7:], horizon)
+
+
+def moving_average(history, horizon):
+    if len(history) < 7:
+        raise ValueError("Moving average requires at least 7 history days.")
+    return np.full(horizon, np.mean(np.asarray(history, dtype=float)[-7:]))
+
+
+def make_folds(first_date, last_date):
+    first_date = pd.Timestamp(first_date).normalize()
+    last_date = pd.Timestamp(last_date).normalize()
+    folds = []
+
+    for index in range(FOLDS):
+        origin = last_date - pd.Timedelta(days=HORIZON + (FOLDS - 1 - index) * STEP)
+        train_end = origin - pd.Timedelta(days=HORIZON)
+        test_end = origin + pd.Timedelta(days=HORIZON)
+
+        available_train_days = (train_end - first_date).days + 1
+        if available_train_days < MIN_TRAIN_DAYS:
+            raise ValueError(
+                f"Fold {index + 1} has only {available_train_days} "
+                f"training days; requires {MIN_TRAIN_DAYS}."
+            )
+
+        folds.append((index + 1, train_end, origin, test_end))
+
+    return folds
+
+
+def daily_series(frame, sku_ids, cutoff):
+    selected = frame[frame["sku_id"].isin(sku_ids) & (frame["date"] <= cutoff)]
+    return (
+        selected.groupby("date")["sales"].sum().sort_index().asfreq("D", fill_value=0.0)
+    )
+
+
+def prophet_forecast(history, horizon):
+    train = pd.DataFrame({"ds": history.index, "y": history.to_numpy(dtype=float)})
+    train["is_holiday"] = [int(day in holidays.US()) for day in train["ds"]]
+    model = Prophet(
+        weekly_seasonality=True,
+        yearly_seasonality=True,
+        daily_seasonality=False,
+    )
+    model.add_regressor("is_holiday")
+    model.fit(train)
+
+    future_dates = pd.date_range(
+        history.index[-1] + pd.Timedelta(days=1), periods=horizon, freq="D"
+    )
+    future = pd.DataFrame({"ds": future_dates})
+    future["is_holiday"] = [int(day in holidays.US()) for day in future["ds"]]
+    return np.maximum(model.predict(future)["yhat"].to_numpy(), 0.0)
+
+
+def xgb_features(dates, values):
+    rows = []
+    for index, day in enumerate(dates):
+        if index < 30:
+            continue
+        past = values[:index]
+        rows.append(
+            {
+                "date": day,
+                "lag_1": past[-1],
+                "lag_7": past[-7],
+                "lag_30": past[-30],
+                "rolling_mean_7": float(np.mean(past[-7:])),
+                "rolling_mean_30": float(np.mean(past[-30:])),
+                "rolling_std_7": float(np.std(past[-7:])),
+                "day_of_week": day.dayofweek,
+                "month": day.month,
+                "quarter": day.quarter,
+                "year": day.year,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def xgb_forecast(history, horizon):
+    values = list(np.asarray(history, dtype=float))
+    dates = list(pd.date_range(history.index[0], history.index[-1], freq="D"))
+    features = xgb_features(dates, values)
+    target = np.asarray(values[30:], dtype=float)
+
+    if len(features) != len(target) or len(target) < 30:
+        raise ValueError("Insufficient history for XGBoost training.")
+
+    columns = [
+        "lag_1",
+        "lag_7",
+        "lag_30",
+        "rolling_mean_7",
+        "rolling_mean_30",
+        "rolling_std_7",
+        "day_of_week",
+        "month",
+        "quarter",
+        "year",
+    ]
+    model = XGBRegressor(
+        n_estimators=250,
+        max_depth=4,
+        learning_rate=0.04,
+        subsample=0.9,
+        colsample_bytree=0.9,
+        objective="reg:squarederror",
+        random_state=SEED,
+        n_jobs=1,
+    )
+    model.fit(features[columns], target)
+
+    predictions = []
+    for _ in range(horizon):
+        next_day = dates[-1] + pd.Timedelta(days=1)
+        row = xgb_features(dates + [next_day], values + [0.0]).iloc[[-1]][columns]
+        prediction = max(0.0, float(model.predict(row)[0]))
+        predictions.append(prediction)
+        dates.append(next_day)
+        values.append(prediction)
+    return np.asarray(predictions)
+
+
+def lstm_forecast(csv_path, fold_data):
+    data = fold_data[0]
+    torch.manual_seed(SEED)
+    np.random.seed(SEED)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    train_loader = DataLoader(data.train, batch_size=32, shuffle=True)
+    validation_loader = DataLoader(data.validation, batch_size=128, shuffle=False)
+    test_loader = DataLoader(data.test, batch_size=128, shuffle=False)
+
+    model = GlobalDemandLSTM(
+        num_skus=data.num_skus,
+        num_categories=data.num_categories,
+        num_warehouses=data.num_warehouses,
+        num_numeric_features=4,
+        embedding_dim=8,
+        hidden_size=64,
+        num_layers=2,
+        horizon=HORIZON,
+        dropout=0.2,
+    ).to(device)
+
+    optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
+
+    def forward_batch(current_model, batch, current_device):
+        x, sku, category, warehouse, target = batch
+        prediction = current_model(
+            x.to(current_device),
+            sku.to(current_device),
+            category.to(current_device),
+            warehouse.to(current_device),
+        )
+        return prediction, target.to(current_device)
+
+    fit_with_early_stopping(
+        model,
+        train_loader,
+        validation_loader,
+        optimizer,
+        nn.MSELoss(),
+        device,
+        epochs=EPOCHS,
+        patience=PATIENCE,
+        forward_batch=forward_batch,
+    )
+
+    model.eval()
+    sku_date_totals = {}
+    sku_date_counts = {}
+
+    with torch.no_grad():
+        for batch_index, batch in enumerate(test_loader):
+            x, sku, category, warehouse, _ = batch
+            prediction = (
+                model(
+                    x.to(device),
+                    sku.to(device),
+                    category.to(device),
+                    warehouse.to(device),
+                )
+                .cpu()
+                .numpy()
+            )
+
+            prediction = data.scaler.inverse_transform(
+                prediction.reshape(-1, 1)
+            ).reshape(prediction.shape)
+
+            start_index = batch_index * test_loader.batch_size
+
+            for row_index, dates in enumerate(
+                data.test_target_dates[start_index : start_index + len(prediction)]
+            ):
+                sku_id = str(data.test_sku_ids[start_index + row_index])
+
+                for day_index, day in enumerate(dates):
+                    key = (sku_id, pd.Timestamp(day).normalize())
+                    sku_date_totals[key] = sku_date_totals.get(key, 0.0) + max(
+                        0.0, float(prediction[row_index, day_index])
+                    )
+                    sku_date_counts[key] = sku_date_counts.get(key, 0) + 1
+
+    forecast_by_date = {}
+    for (sku_id, day), total in sku_date_totals.items():
+        forecast_by_date[day] = (
+            forecast_by_date.get(day, 0.0) + total / sku_date_counts[(sku_id, day)]
+        )
+
+    return (
+        pd.Series(forecast_by_date).sort_index(),
+        None,
+        sorted(set(data.test_sku_ids)),
+    )
+
+
+def run_backtest():
+    if FOLDS < 3 or HORIZON < 1 or STEP < 1:
+        raise ValueError("Configure at least 3 folds and positive horizon/step.")
+
+    configure_mlflow(EXPERIMENT)
+    frame = pd.read_csv(DATA_PATH, parse_dates=["date"])
+    frame["date"] = pd.to_datetime(frame["date"]).dt.normalize()
+    all_folds = make_folds(frame["date"].min(), frame["date"].max())
+    results = []
+
+    for fold_number, train_end, origin, test_end in all_folds:
+        print(
+            f"Fold {fold_number}: train_end={train_end.date()}, "
+            f"origin={origin.date()}, test_end={test_end.date()}"
+        )
+
+        data = load_global_data(
+            DATA_PATH,
+            lookback=LOOKBACK,
+            horizon=HORIZON,
+            train_end=train_end,
+            validation_end=origin,
+            test_end=test_end,
+        )
+
+        eligible_skus = []
+        for sku, group in frame.groupby("sku_id"):
+            history_days = (group["date"] <= origin).sum()
+            future_days = ((group["date"] > origin) & (group["date"] <= test_end)).sum()
+            if history_days >= LOOKBACK and future_days >= HORIZON:
+                eligible_skus.append(sku)
+        eligible_skus = sorted(eligible_skus)
+
+        history = daily_series(frame, eligible_skus, origin)
+        actual = daily_series(frame[frame["date"] > origin], eligible_skus, test_end)
+        actual = actual.reindex(
+            pd.date_range(origin + pd.Timedelta(days=1), test_end, freq="D"),
+            fill_value=0.0,
+        )
+
+        lstm_prediction, _, _ = lstm_forecast(
+            DATA_PATH, (data, train_end, origin, test_end)
+        )
+        forecast_dates = pd.date_range(
+            origin + pd.Timedelta(days=1), test_end, freq="D"
+        )
+
+        if len(lstm_prediction) != len(forecast_dates):
+            raise RuntimeError("LSTM forecast dates do not match fold horizon.")
+
+        actual = actual.reindex(forecast_dates, fill_value=0.0)
+
+        forecasts = {
+            "seasonal_naive": seasonal_naive(history, HORIZON),
+            "moving_average": moving_average(history, HORIZON),
+            "prophet": prophet_forecast(history, HORIZON),
+            "xgboost": xgb_forecast(history, HORIZON),
+            "lstm": lstm_prediction.reindex(forecast_dates).to_numpy(),
+        }
+
+        for model_name, prediction in forecasts.items():
+            score = metrics(actual.to_numpy(), prediction)
+            row = {
+                "fold": fold_number,
+                "model": model_name,
+                "train_end": train_end.date().isoformat(),
+                "forecast_start": forecast_dates[0].date().isoformat(),
+                "forecast_end": forecast_dates[-1].date().isoformat(),
+                **score,
+            }
+            results.append(row)
+            with mlflow.start_run(
+                run_name=f"R16_{model_name}_fold_{fold_number}",
+            ):
+                mlflow.log_params(
+                    {
+                        "fold": fold_number,
+                        "model": model_name,
+                        "horizon_days": HORIZON,
+                        "train_end": str(train_end.date()),
+                        "forecast_start": str(forecast_dates[0].date()),
+                        "forecast_end": str(forecast_dates[-1].date()),
+                        "eligible_skus": len(eligible_skus),
+                    }
+                )
+                mlflow.log_metrics(
+                    {
+                        key: float(value)
+                        for key, value in score.items()
+                        if np.isfinite(value)
+                    }
+                )
+
+    result_frame = pd.DataFrame(results)
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    result_frame.to_csv(OUTPUT_PATH, index=False)
+
+    with mlflow.start_run(run_name="R16_backtest_summary"):
+        mlflow.log_params(
+            {
+                "folds": FOLDS,
+                "horizon_days": HORIZON,
+                "step_days": STEP,
+                "minimum_train_days": MIN_TRAIN_DAYS,
+                "eligible_models": "seasonal_naive,moving_average,prophet,xgboost,lstm",
+                "mape_policy": "Skip zero-actual days",
+            }
+        )
+        mlflow.log_artifact(str(OUTPUT_PATH))
+    print("\nPer-fold metrics:")
+    print(result_frame.to_string(index=False))
+
+    fold_wape = result_frame.pivot(index="fold", columns="model", values="wape")
+    baseline_wape = fold_wape["seasonal_naive"]
+    print("\nFold-by-fold WAPE comparison against seasonal naive:")
+    for model_name in fold_wape.columns:
+        if model_name in {"seasonal_naive", "moving_average"}:
+            continue
+        beats_all_folds = bool((fold_wape[model_name] < baseline_wape).all())
+        verdict = (
+            "BEATS ON ALL FOLDS" if beats_all_folds else "DOES NOT BEAT ON ALL FOLDS"
+        )
+        print(f"{model_name}: {verdict}")
+        for fold_number in fold_wape.index:
+            print(
+                f"  Fold {fold_number}: {fold_wape.loc[fold_number, model_name]:.3f}% "
+                f"vs {baseline_wape.loc[fold_number]:.3f}%"
+            )
+
+    print(f"\nSaved results: {OUTPUT_PATH}")
+
+
+if __name__ == "__main__":
+    run_backtest()
