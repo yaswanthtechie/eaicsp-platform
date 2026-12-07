@@ -43,7 +43,7 @@
         "string",
         "null"
       ],
-      "description": "Distributed tracing correlation identifier."
+      "description": "Sent as null by the producer today; removal tracked in #444."
     },
     "payload": {
       "type": "object",
