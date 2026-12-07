@@ -180,7 +180,6 @@ def build_anomaly_event(
     warehouse_id=None,
     severity=None,
     message=None,
-    trace_id=None,
     event_id=None,
     occurred_at=None,
 ):
@@ -269,7 +268,6 @@ def build_anomaly_event(
             else datetime.now(UTC).isoformat()
         ),
         "event_version": EVENT_VERSION,
-        "trace_id": trace_id,
         "payload": payload,
     }
 
