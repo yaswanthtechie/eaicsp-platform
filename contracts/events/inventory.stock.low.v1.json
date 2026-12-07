@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://eaicsp.platform/contracts/events/inventory.stock.low.v1.json",
+  "title": "InventoryStockLowEvent",
+  "description": "Event emitted by Inventory Service when an SKU's on-hand stock drops below its reorder point.",
+  "type": "object",
+  "required": [
+    "event_id",
+    "event_type",
+    "event_version",
+    "occurred_at",
+    "producer",
+    "payload"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique UUID v4 for idempotency tracking."
+    },
+    "event_type": {
+      "type": "string",
+      "const": "inventory.stock.low",
+      "description": "Event type identifier."
+    },
+    "event_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Schema version number (integer 1)."
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC ISO-8601 timestamp when low stock was detected."
+    },
+    "producer": {
+      "type": "string",
+      "const": "inventory-service",
+      "description": "Originating service."
+    },
+    "trace_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Sent as null by the producer today; removal tracked in #444."
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "sku_id",
+        "warehouse_id",
+        "quantity_on_hand",
+        "reorder_point",
+        "safety_stock",
+        "avg_daily_demand"
+      ],
+      "properties": {
+        "sku_id": {
+          "type": "string",
+          "pattern": "^SKU-\\d{6}$",
+          "description": "Canonical Product / SKU ID (e.g. SKU-000123)."
+        },
+        "warehouse_id": {
+          "type": "string",
+          "pattern": "^WH-[A-Z]{3}-\\d{2}$",
+          "description": "Canonical Warehouse ID (e.g. WH-BLR-01)."
+        },
+        "quantity_on_hand": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Current on-hand stock quantity after the movement."
+        },
+        "reorder_point": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Calculated reorder point threshold for this SKU and warehouse."
+        },
+        "safety_stock": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Adjusted safety stock level used in the reorder point calculation."
+        },
+        "avg_daily_demand": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Rolling average daily demand in units per day."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
