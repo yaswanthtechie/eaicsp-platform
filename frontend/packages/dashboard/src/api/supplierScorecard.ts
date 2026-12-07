@@ -26,10 +26,33 @@ export interface ClientRiskFeatures {
   on_time_delivery_missing: boolean;
 }
 
+export interface SupplierRiskFactor {
+  factor: string;
+  category: string;
+  weight: number;
+  description: string;
+}
+
+export interface SupplierEvidenceSignal {
+  keyword: string;
+  weight: number;
+}
+
+export interface SupplierEvidenceArticle {
+  headline: string;
+  date: string | null;
+  sentiment: "positive" | "neutral" | "negative";
+  score: number;
+  signals: SupplierEvidenceSignal[];
+}
+
 export interface SupplierRiskResponse {
   supplier_id: string;
   score: number | null;
   tier: "Low" | "Medium" | "High" | "Critical" | null;
+  top_factors: SupplierRiskFactor[];
+  top_evidence_articles: SupplierEvidenceArticle[];
+  computed_at: string;
   top_reasons?: string[];
   client_risk_features: ClientRiskFeatures | null;
 }
