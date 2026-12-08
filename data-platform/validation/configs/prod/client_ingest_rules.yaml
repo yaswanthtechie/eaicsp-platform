@@ -1,0 +1,44 @@
+version: "1.0.0"
+
+code_patterns:
+  "PRD-#####": "^PRD-[0-9]{5}$"
+  "SUP-####": "^SUP-[0-9]{4}$"
+  "PO-#####": "^PO-[0-9]{5}$"
+  "CITY-##": "^[A-Z]{3}-[0-9]{2}$"
+  "SH-######": "^SH-[0-9]{6}$"
+  "INC-######": "^INC-[0-9]{6}$"
+  "CAR-##": "^CAR-[0-9]{2}$"
+
+masters:
+  product_master: [product, product_code]
+  warehouse_master: [warehouse, warehouse_code]
+  supplier_master: [supplier, supplier_code]
+  carriers: [carrier, carrier_name]
+  purchase_order_history: [purchase_order, po_number]
+
+references:
+  product_code: product
+  supplier_code: supplier
+  warehouse_code: warehouse
+  destination_warehouse_code: warehouse
+  carrier_name: carrier
+  po_number: purchase_order
+
+case_insensitive_entities: [carrier]
+
+warehouse_city_to_iata:
+  Hyderabad: HYD
+  Bengaluru: BLR
+  Mumbai: BOM
+  New Delhi: DEL
+  Chennai: MAA
+  Kolkata: CCU
+  Pune: PNQ
+
+conditional_rules:
+  - file: shipment_history
+    when: { field: shipment_status, in: ["Delivered"] }
+    require: actual_delivery_date
+  - file: shipment_history
+    when: { field: shipment_status, in: ["In Transit"] }
+    require_blank: actual_delivery_date
