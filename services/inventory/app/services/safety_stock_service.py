@@ -12,8 +12,8 @@ from app.models.inventory import Inventory
 from app.models.product import Product
 from app.models.purchase_order import PurchaseOrder
 from app.models.sales_history import SalesHistory
-from app.models.supplier import SupplierLeadTime
 from app.services.abc_service import calculate_tier_safety_stock, classify_skus
+from app.services.lead_time_service import resolve_supplier_lead_time
 
 
 def calculate_z_score(service_level: float) -> float:
@@ -175,20 +175,17 @@ def calculate_lead_time_statistics(
                 "supplier_id": resolved_supplier_id,
             }
 
-    # Fallback to static lead time (from SupplierLeadTime or Inventory)
+    # Fallback to static lead time (from SupplierLeadTime or Supplier default, then Inventory)
     static_lt = None
     lead_time_source = "static_lead_time"
     if resolved_supplier_id:
-        slt = (
-            db.query(SupplierLeadTime)
-            .filter(
-                SupplierLeadTime.supplier_id == resolved_supplier_id,
-                SupplierLeadTime.sku_id == sku_id,
-            )
-            .first()
+        resolved = resolve_supplier_lead_time(
+            db=db,
+            supplier_id=resolved_supplier_id,
+            sku_id=sku_id,
         )
-        if slt and slt.average_lead_time_days is not None:
-            static_lt = float(slt.average_lead_time_days)
+        if resolved is not None:
+            static_lt = float(resolved.lead_time_days)
             lead_time_source = "supplier_lead_time"
 
     if static_lt is None:

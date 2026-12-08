@@ -267,6 +267,8 @@ def reorder_plan(
                     "rolling_avg_demand": avg_demand,
                     "abc_tier": calculation["abc_tier"],
                     "adjusted_safety_stock": calculation["adjusted_safety_stock"],
+                    "lead_time_days": calculation["lead_time_days"],
+                    "lead_time_source": calculation["lead_time_source"],
                     "transfer_suggestion": transfer,
                 }
             )
