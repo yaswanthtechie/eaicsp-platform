@@ -424,6 +424,118 @@ paths:
           description: Insufficient permissions
       security:
       - HTTPBearer: []
+  /api/v1/inventory/stock-ageing:
+    get:
+      tags:
+      - Inventory
+      summary: Get stock ageing and dead-stock report (R16-B6)
+      description: Returns per-SKU, per-warehouse ageing metrics (days since last
+        sale, stock cover days, stock value), ageing bucket totals, dead-stock flags,
+        and actionable recommendations (transfer, stop_reordering, or review).
+      operationId: stock_ageing_route_api_v1_inventory_stock_ageing_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: warehouse_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Warehouse Id
+      - name: bucket
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Bucket
+      - name: dead_stock_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Dead Stock Only
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Paginated stock ageing report with bucket totals
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockAgeingReportResponse'
+              example:
+                items:
+                - sku_id: SKU-000123
+                  product_name: Industrial Valve
+                  warehouse_id: WH-BLR-01
+                  quantity_on_hand: 40
+                  unit_cost: 120.0
+                  stock_value: 4800.0
+                  last_sale_date: '2026-07-01'
+                  days_since_last_sale: 160
+                  bucket: 91-180
+                  is_dead_stock: true
+                  recommendation: transfer
+                  recommendation_reason: Warehouse WH-BOM-01 has active demand (3.0/day);
+                    transfer stock from WH-BLR-01.
+                total: 1
+                limit: 50
+                offset: 0
+                bucket_totals:
+                - bucket: 0-30
+                  item_count: 0
+                  total_units: 0
+                  total_value: 0.0
+                  missing_cost_count: 0
+                - bucket: 31-90
+                  item_count: 0
+                  total_units: 0
+                  total_value: 0.0
+                  missing_cost_count: 0
+                - bucket: 91-180
+                  item_count: 1
+                  total_units: 40
+                  total_value: 4800.0
+                  missing_cost_count: 0
+                - bucket: 180+
+                  item_count: 0
+                  total_units: 0
+                  total_value: 0.0
+                  missing_cost_count: 0
+                missing_cost_count: 0
+                dead_stock_count: 1
+        '400':
+          description: Invalid filter parameter
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient permissions
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/inventory/low-stock:
     get:
       tags:
@@ -2023,8 +2135,8 @@ components:
         ttl_seconds:
           anyOf:
           - type: integer
-            exclusiveMinimum: 0.0
             maximum: 86400.0
+            exclusiveMinimum: 0.0
           - type: 'null'
           title: Ttl Seconds
       additionalProperties: false
@@ -2207,6 +2319,137 @@ components:
       - needs_reorder
       - suggested_order_qty
       title: SimulationResponse
+    StockAgeingBucketTotal:
+      properties:
+        bucket:
+          type: string
+          title: Bucket
+        item_count:
+          type: integer
+          title: Item Count
+        total_units:
+          type: integer
+          title: Total Units
+        total_value:
+          type: number
+          title: Total Value
+        missing_cost_count:
+          type: integer
+          title: Missing Cost Count
+      type: object
+      required:
+      - bucket
+      - item_count
+      - total_units
+      - total_value
+      - missing_cost_count
+      title: StockAgeingBucketTotal
+    StockAgeingItem:
+      properties:
+        sku_id:
+          type: string
+          title: Sku Id
+        product_name:
+          type: string
+          title: Product Name
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        quantity_on_hand:
+          type: integer
+          title: Quantity On Hand
+        unit_cost:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Unit Cost
+        stock_value:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Stock Value
+        last_sale_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Last Sale Date
+        days_since_last_sale:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Days Since Last Sale
+        stock_cover_days:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Stock Cover Days
+        bucket:
+          type: string
+          title: Bucket
+        is_dead_stock:
+          type: boolean
+          title: Is Dead Stock
+        recommendation:
+          anyOf:
+          - type: string
+            enum:
+            - transfer
+            - stop_reordering
+            - review
+          - type: 'null'
+          title: Recommendation
+        recommendation_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Recommendation Reason
+      type: object
+      required:
+      - sku_id
+      - product_name
+      - warehouse_id
+      - quantity_on_hand
+      - bucket
+      - is_dead_stock
+      title: StockAgeingItem
+    StockAgeingReportResponse:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/StockAgeingItem'
+          type: array
+          title: Items
+        total:
+          type: integer
+          title: Total
+        limit:
+          type: integer
+          title: Limit
+        offset:
+          type: integer
+          title: Offset
+        bucket_totals:
+          items:
+            $ref: '#/components/schemas/StockAgeingBucketTotal'
+          type: array
+          title: Bucket Totals
+        missing_cost_count:
+          type: integer
+          title: Missing Cost Count
+        dead_stock_count:
+          type: integer
+          title: Dead Stock Count
+      type: object
+      required:
+      - items
+      - total
+      - limit
+      - offset
+      - bucket_totals
+      - missing_cost_count
+      - dead_stock_count
+      title: StockAgeingReportResponse
     SupplierPerformanceResponse:
       properties:
         supplier_id:

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, Optional
 
 from pydantic import (
@@ -286,3 +286,37 @@ class ReservationResponse(BaseModel):
     expires_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
+
+
+class StockAgeingItem(BaseModel):
+    sku_id: str
+    product_name: str
+    warehouse_id: str
+    quantity_on_hand: int
+    unit_cost: Optional[float] = None
+    stock_value: Optional[float] = None
+    last_sale_date: Optional[date] = None
+    days_since_last_sale: Optional[int] = None
+    stock_cover_days: Optional[float] = None
+    bucket: str
+    is_dead_stock: bool
+    recommendation: Optional[Literal["transfer", "stop_reordering", "review"]] = None
+    recommendation_reason: Optional[str] = None
+
+
+class StockAgeingBucketTotal(BaseModel):
+    bucket: str
+    item_count: int
+    total_units: int
+    total_value: float
+    missing_cost_count: int
+
+
+class StockAgeingReportResponse(BaseModel):
+    items: list[StockAgeingItem]
+    total: int
+    limit: int
+    offset: int
+    bucket_totals: list[StockAgeingBucketTotal]
+    missing_cost_count: int
+    dead_stock_count: int
