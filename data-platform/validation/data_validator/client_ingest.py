@@ -6,7 +6,7 @@ import yaml
 from pydantic import BaseModel, Field
 
 from data_validator.registry import DEFAULT_RULES_DIR, discover_rules
-from data_validator.validator import ConfigRule, DataValidator, resolve_env_path
+from data_validator.validator import ConfigRule, resolve_env_path
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent.parent / "configs" / "client_ingest_rules.yaml"
 
@@ -258,7 +258,7 @@ def validate_client_folder(
             continue
 
         # Read as strings so codes stay strings and blanks become NaN
-        df_raw = pd.read_csv(csv_path, dtype=str, keep_default_na=True)
+        df_raw = pd.read_csv(csv_path, dtype=str, keep_default_na=False, na_values=[""])
         columns_spec = spec_files[file_name].get("columns", {})
 
         # 1. Header check (report missing columns instead of crashing)
@@ -273,7 +273,7 @@ def validate_client_folder(
                 message=f"Column '{col}' required by spec is missing from {csv_path.name}.",
             ))
 
-        # 2. Build & run per-file ConfigRules through existing DataValidator
+        # 2. Build per-file ConfigRules and evaluate each one
         present_spec = {c: d for c, d in columns_spec.items() if c in df_raw.columns}
         df_typed = _coerce_numeric_columns(df_raw, file_name, present_spec, findings)
         rules = _build_rules_for_file(file_name, present_spec, config, findings)
@@ -285,8 +285,6 @@ def validate_client_folder(
         ]
 
         if rules and not df_typed.empty:
-            # validator = DataValidator(rules, version=str(config.get("version", "unknown")))
-            # validator.validate(df_typed)  # ensures full engine compatibility
             for rule in rules:
                 bad_mask = rule.evaluate(df_typed)
                 for row_idx in df_typed.index[bad_mask]:

@@ -224,3 +224,21 @@ def test_allowed_values_case_sensitive():
     df = pd.DataFrame({"s": ["Delivered", "delivered", ""]})
     mask = check_allowed_values(df, field="s", allowed=["Delivered"], case_insensitive=False)
     assert mask.tolist() == [False, True, False]
+
+
+def test_conditional_required_case_sensitive():
+    from rules.custom_rules import check_conditional_required
+    df = pd.DataFrame({"status": ["Delivered", "delivered"], "d": ["", ""]})
+    mask = check_conditional_required(
+        df, field="d", when_field="status", when_values=["Delivered"], case_insensitive=False
+    )
+    assert mask.tolist() == [True, False]
+
+
+def test_conditional_blank_case_sensitive():
+    from rules.custom_rules import check_conditional_blank
+    df = pd.DataFrame({"status": ["In Transit", "in transit"], "d": ["2024-01-01", "2024-01-01"]})
+    mask = check_conditional_blank(
+        df, field="d", when_field="status", when_values=["In Transit"], case_insensitive=False
+    )
+    assert mask.tolist() == [True, False]
