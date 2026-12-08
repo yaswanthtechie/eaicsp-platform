@@ -170,3 +170,15 @@ def test_code_patterns_are_configurable(tmp_path):
 
     custom_report = validate_client_folder(folder=folder, spec_path=SPEC_PATH, env="dev", config_path=cfg_file)
     assert not any(f["rule"] == "product_code_code_pattern" for f in custom_report.findings)
+
+
+def test_warehouse_city_resolves_to_iata():
+    report = validate_client_folder(folder=SAMPLES_DIR, spec_path=SPEC_PATH, env="dev")
+    assert report.warehouse_iata["MUM-01"] == "BOM"
+    assert report.warehouse_iata["HYD-01"] == "HYD"
+
+
+@pytest.mark.parametrize("env", ["dev", "staging", "prod"])
+def test_config_exists_for_every_env(env):
+    report = validate_client_folder(folder=SAMPLES_DIR, spec_path=SPEC_PATH, env=env)
+    assert not any(f["rule"] == "missing_file" for f in report.findings)

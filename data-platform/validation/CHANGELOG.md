@@ -2,7 +2,7 @@
 All notable changes to this project will be documented in this file.
 The format is based on Keep a Changelog, and this project adheres to Semantic Versioning.
 
-## [2.0.1] - 2026-12-08
+## [2.1.0] - 2026-12-08
 ### Added
 - `validate_client_folder` and `ClientIngestReport` to validate all 10 client CSV ingestion contracts with configurable code patterns, cross-file reference checks, warehouse city-to-IATA mapping, and conditional delivery date rules.
 - `configs/{dev,staging,prod}/client_ingest_rules.yaml`.

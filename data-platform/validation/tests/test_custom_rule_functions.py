@@ -217,3 +217,10 @@ def test_standardize_dates_date_order(date_order, raw, expected):
 def test_standardize_dates_rejects_unknown_date_order():
     with pytest.raises(ValueError, match="date_order"):
         standardize_dates(pd.DataFrame({"d": ["02/01/2024"]}), field="d", date_order="guess")
+
+
+def test_allowed_values_case_sensitive():
+    from rules.custom_rules import check_allowed_values
+    df = pd.DataFrame({"s": ["Delivered", "delivered", ""]})
+    mask = check_allowed_values(df, field="s", allowed=["Delivered"], case_insensitive=False)
+    assert mask.tolist() == [False, True, False]

@@ -1351,4 +1351,5 @@ report = validate_client_folder(
 )
 report.passed      # bool
 report.findings    # list of {file, row, column, value, rule, message}
+report.warehouse_iata
 ```
