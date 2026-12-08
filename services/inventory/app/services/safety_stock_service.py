@@ -184,7 +184,7 @@ def calculate_lead_time_statistics(
             supplier_id=resolved_supplier_id,
             sku_id=sku_id,
         )
-        if resolved is not None:
+        if resolved is not None and resolved.lead_time_source == "supplier_sku":
             static_lt = float(resolved.lead_time_days)
             lead_time_source = "supplier_lead_time"
 

@@ -98,7 +98,7 @@ def resolve_supplier_lead_time(
             if supplier is not None:
                 default_lead_time_days = supplier.lead_time_days
 
-    if default_lead_time_days is not None:
+    if default_lead_time_days is not None and int(default_lead_time_days) > 0:
         return LeadTimeResolution(
             lead_time_days=int(default_lead_time_days),
             lead_time_source="supplier_default",
@@ -153,11 +153,11 @@ def resolve_sku_lead_time(
             db=db,
             supplier_id=supplier.supplier_id,
             sku_id=sku_id,
-            default_lead_time_days=supplier.lead_time_days,
+            default_lead_time_days=fallback_lead_time_days,
             lead_times_by_pair=lead_times_by_pair,
             suppliers_by_id=suppliers_by_id,
         )
-        if resolved is not None:
+        if resolved is not None and resolved.lead_time_source == "supplier_sku":
             return resolved
 
     return LeadTimeResolution(

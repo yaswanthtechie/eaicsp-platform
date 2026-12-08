@@ -226,7 +226,7 @@ def test_reorder_point_and_plan_include_lead_time_days_and_source(db_session):
     )
     db_session.add(inv_sku_lt)
 
-    # SKU-000809: missing per-SKU lead time -> supplier default (7 days)
+    # SKU-000809: missing per-SKU lead time -> keeps Inventory.lead_time_days (12, not supplier 7)
     _seed_supplier_and_product(
         db_session, sku_id="SKU-000809", supplier_id="SUP-00809", supplier_lt=7
     )
@@ -255,30 +255,30 @@ def test_reorder_point_and_plan_include_lead_time_days_and_source(db_session):
     calc_def = calculate_reorder_point(
         db=db_session, inventory=inv_default_lt, context=ctx
     )
-    assert calc_def["lead_time_days"] == 7
+    assert calc_def["lead_time_days"] == 12
     assert calc_def["lead_time_source"] == "supplier_default"
     assert calc_def["reorder_point"] == int(
-        calc_def["rolling_avg_demand"] * 7 + calc_def["adjusted_safety_stock"]
+        calc_def["rolling_avg_demand"] * 12 + calc_def["adjusted_safety_stock"]
     )
 
     plan = reorder_plan(db=db_session)
     by_sku = {entry["sku_id"]: entry for entry in plan}
     assert by_sku["SKU-000808"]["lead_time_days"] == 5
     assert by_sku["SKU-000808"]["lead_time_source"] == "supplier_sku"
-    assert by_sku["SKU-000809"]["lead_time_days"] == 7
+    assert by_sku["SKU-000809"]["lead_time_days"] == 12
     assert by_sku["SKU-000809"]["lead_time_source"] == "supplier_default"
 
 
 def test_safety_stock_uses_shared_lead_time_helper_with_fallback(db_session):
+    # Path 1: SKU with zero per-SKU lead time falls back to Inventory.lead_time_days (3), not Supplier (11)
     _seed_supplier_and_product(
         db_session, sku_id="SKU-000810", supplier_id="SUP-00810", supplier_lt=11
     )
-    # Invalid (negative) per-SKU lead time must fall back to supplier default (11)
     db_session.add(
         SupplierLeadTime(
             supplier_id="SUP-00810",
             sku_id="SKU-000810",
-            average_lead_time_days=-5,
+            average_lead_time_days=0,
         )
     )
     seed_sales_history("SKU-000810", "WH-BLR-01", daily_quantity=5, days=30)
@@ -286,7 +286,7 @@ def test_safety_stock_uses_shared_lead_time_helper_with_fallback(db_session):
         Inventory(
             sku_id="SKU-000810",
             warehouse_id="WH-BLR-01",
-            product_name="SS Fallback Item",
+            product_name="SS Zero Fallback Item",
             category="Hardware",
             quantity_on_hand=20,
             lead_time_days=3,
@@ -294,18 +294,36 @@ def test_safety_stock_uses_shared_lead_time_helper_with_fallback(db_session):
             version=1,
         )
     )
+
+    # Path 2: SKU with no per-SKU row falls back to Inventory.lead_time_days (4), not Supplier (15)
+    _seed_supplier_and_product(
+        db_session, sku_id="SKU-000811", supplier_id="SUP-00811", supplier_lt=15
+    )
+    seed_sales_history("SKU-000811", "WH-BLR-01", daily_quantity=5, days=30)
+    db_session.add(
+        Inventory(
+            sku_id="SKU-000811",
+            warehouse_id="WH-BLR-01",
+            product_name="SS Missing Fallback Item",
+            category="Hardware",
+            quantity_on_hand=20,
+            lead_time_days=4,
+            safety_stock=10,
+            version=1,
+        )
+    )
     db_session.commit()
 
-    stats = calculate_lead_time_statistics(
+    stats_zero = calculate_lead_time_statistics(
         db=db_session,
         sku_id="SKU-000810",
         warehouse_id="WH-BLR-01",
         supplier_id="SUP-00810",
     )
-    assert stats["avg_lead_time"] == 11.0
-    assert stats["lead_time_source"] == "supplier_lead_time"
+    assert stats_zero["avg_lead_time"] == 3.0
+    assert stats_zero["lead_time_source"] == "inventory_lead_time"
 
-    ss_res = calculate_service_level_safety_stock(
+    ss_zero = calculate_service_level_safety_stock(
         db=db_session,
         sku_id="SKU-000810",
         warehouse_id="WH-BLR-01",
@@ -313,4 +331,23 @@ def test_safety_stock_uses_shared_lead_time_helper_with_fallback(db_session):
         abc_class="C",
         fallback_abc_tier="C",
     )
-    assert ss_res["inputs_used"]["avg_lead_time_days"] == 11.0
+    assert ss_zero["inputs_used"]["avg_lead_time_days"] == 3.0
+
+    stats_missing = calculate_lead_time_statistics(
+        db=db_session,
+        sku_id="SKU-000811",
+        warehouse_id="WH-BLR-01",
+        supplier_id="SUP-00811",
+    )
+    assert stats_missing["avg_lead_time"] == 4.0
+    assert stats_missing["lead_time_source"] == "inventory_lead_time"
+
+    ss_missing = calculate_service_level_safety_stock(
+        db=db_session,
+        sku_id="SKU-000811",
+        warehouse_id="WH-BLR-01",
+        base_safety_stock=10,
+        abc_class="C",
+        fallback_abc_tier="C",
+    )
+    assert ss_missing["inputs_used"]["avg_lead_time_days"] == 4.0
