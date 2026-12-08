@@ -1,9 +1,12 @@
-import logging
-from typing import Optional
+from __future__ import annotations
 
-from confluent_kafka import KafkaError, KafkaException, Producer
+import logging
+from typing import TYPE_CHECKING, Optional
 
 from app.core.config import settings
+
+if TYPE_CHECKING:
+    from confluent_kafka import KafkaError
 
 logger = logging.getLogger(__name__)
 
@@ -26,28 +29,36 @@ class KafkaEventError(KafkaPublishError):
     """
 
 
-# Error codes that mean "Kafka is unreachable or busy", not "this event is bad".
-# Anything else Kafka reports (MSG_SIZE_TOO_LARGE, TOPIC_AUTHORIZATION_FAILED,
-# INVALID_TOPIC_EXCEPTION, ...) is a problem with the event and counts towards
-# OUTBOX_MAX_RETRIES.
-BROKER_ERROR_CODES = {
-    KafkaError._MSG_TIMED_OUT,
-    KafkaError._TRANSPORT,
-    KafkaError._ALL_BROKERS_DOWN,
-    KafkaError._TIMED_OUT,
-    KafkaError._QUEUE_FULL,
-    KafkaError.REQUEST_TIMED_OUT,
-    KafkaError.LEADER_NOT_AVAILABLE,
-    KafkaError.NOT_LEADER_FOR_PARTITION,
-    KafkaError.BROKER_NOT_AVAILABLE,
-    KafkaError.NOT_ENOUGH_REPLICAS,
-    KafkaError.NETWORK_EXCEPTION,
-}
+_BROKER_ERROR_CODES: set[int] | None = None
+
+
+def _get_broker_error_codes() -> set[int]:
+    """Lazily load confluent_kafka error codes so non-Kafka imports do not load cimpl."""
+    global _BROKER_ERROR_CODES
+    if _BROKER_ERROR_CODES is None:
+        from confluent_kafka import KafkaError
+
+        _BROKER_ERROR_CODES = {
+            KafkaError._MSG_TIMED_OUT,
+            KafkaError._TRANSPORT,
+            KafkaError._ALL_BROKERS_DOWN,
+            KafkaError._TIMED_OUT,
+            KafkaError._QUEUE_FULL,
+            KafkaError.REQUEST_TIMED_OUT,
+            KafkaError.LEADER_NOT_AVAILABLE,
+            KafkaError.NOT_LEADER_FOR_PARTITION,
+            KafkaError.BROKER_NOT_AVAILABLE,
+            KafkaError.NOT_ENOUGH_REPLICAS,
+            KafkaError.NETWORK_EXCEPTION,
+        }
+    return _BROKER_ERROR_CODES
 
 
 def classify_kafka_error(err: KafkaError) -> type[KafkaPublishError]:
     """Pick the exception class for a Kafka error, by its code (never its text)."""
-    return KafkaBrokerError if err.code() in BROKER_ERROR_CODES else KafkaEventError
+    return (
+        KafkaBrokerError if err.code() in _get_broker_error_codes() else KafkaEventError
+    )
 
 
 def is_broker_error(exc: Exception) -> bool:
@@ -73,6 +84,8 @@ class KafkaEventPublisher:
     """
 
     def __init__(self, bootstrap_servers: Optional[str] = None):
+        from confluent_kafka import Producer
+
         self.bootstrap_servers = bootstrap_servers or settings.KAFKA_BOOTSTRAP_SERVERS
         self._producer = Producer(
             {
@@ -87,6 +100,8 @@ class KafkaEventPublisher:
 
     def publish(self, topic: str, key: str, value: str) -> bool:
         """Publish one message and wait for Kafka's acknowledgement."""
+        from confluent_kafka import KafkaException
+
         delivery_errors = []
 
         def _on_delivery(err, msg):

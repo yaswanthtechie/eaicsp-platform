@@ -37,6 +37,7 @@ from app.schemas.inventory import (
     ReservationResponse,
     SafetyStockResponse,
     SimulationResponse,
+    StockAgeingReportResponse,
     TransferRecommendationResponse,
     WhatIfRequest,
     WhatIfResponse,
@@ -108,6 +109,9 @@ from app.services.safety_stock_service import (
 )
 from app.services.simulation_service import (
     simulate_demand_growth,
+)
+from app.services.stock_ageing_service import (
+    get_stock_ageing_report,
 )
 from app.services.supplier_performance_service import (
     calculate_all_suppliers_performance,
@@ -354,6 +358,116 @@ def publish_transfer_recommendations_route(
         raise HTTPException(
             status_code=400,
             detail=f"Invalid transfer data: {exc}",
+        ) from exc
+
+
+# =========================================================
+# STOCK AGEING & DEAD STOCK REPORT (R16-B6)
+# Permission: inventory:read
+# =========================================================
+
+
+@router.get(
+    "/stock-ageing",
+    response_model=StockAgeingReportResponse,
+    dependencies=[Depends(require_permission("inventory:read"))],
+    summary="Get stock ageing and dead-stock report (R16-B6)",
+    description=(
+        "Returns per-SKU, per-warehouse ageing metrics (days since last sale, "
+        "stock cover days, stock value), ageing bucket totals, dead-stock flags, "
+        "and actionable recommendations (transfer, stop_reordering, or review)."
+    ),
+    responses={
+        200: {
+            "description": "Paginated stock ageing report with bucket totals",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "items": [
+                            {
+                                "sku_id": "SKU-000123",
+                                "product_name": "Industrial Valve",
+                                "warehouse_id": "WH-BLR-01",
+                                "quantity_on_hand": 40,
+                                "unit_cost": 120.0,
+                                "stock_value": 4800.0,
+                                "last_sale_date": "2026-07-01",
+                                "days_since_last_sale": 160,
+                                "stock_cover_days": None,
+                                "bucket": "91-180",
+                                "is_dead_stock": True,
+                                "recommendation": "transfer",
+                                "recommendation_reason": (
+                                    "Warehouse WH-BOM-01 has active demand (3.0/day); "
+                                    "transfer stock from WH-BLR-01."
+                                ),
+                            }
+                        ],
+                        "total": 1,
+                        "limit": 50,
+                        "offset": 0,
+                        "bucket_totals": [
+                            {
+                                "bucket": "0-30",
+                                "item_count": 0,
+                                "total_units": 0,
+                                "total_value": 0.0,
+                                "missing_cost_count": 0,
+                            },
+                            {
+                                "bucket": "31-90",
+                                "item_count": 0,
+                                "total_units": 0,
+                                "total_value": 0.0,
+                                "missing_cost_count": 0,
+                            },
+                            {
+                                "bucket": "91-180",
+                                "item_count": 1,
+                                "total_units": 40,
+                                "total_value": 4800.0,
+                                "missing_cost_count": 0,
+                            },
+                            {
+                                "bucket": "180+",
+                                "item_count": 0,
+                                "total_units": 0,
+                                "total_value": 0.0,
+                                "missing_cost_count": 0,
+                            },
+                        ],
+                        "missing_cost_count": 0,
+                        "dead_stock_count": 1,
+                    }
+                }
+            },
+        },
+        400: {"description": "Invalid filter parameter"},
+        401: {"description": "Missing or invalid token"},
+        403: {"description": "Insufficient permissions"},
+    },
+)
+def stock_ageing_route(
+    warehouse_id: str | None = Query(default=None),
+    bucket: str | None = Query(default=None),
+    dead_stock_only: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    try:
+        return get_stock_ageing_report(
+            db=db,
+            warehouse_id=warehouse_id,
+            bucket=bucket,
+            dead_stock_only=dead_stock_only,
+            limit=limit,
+            offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
         ) from exc
 
 

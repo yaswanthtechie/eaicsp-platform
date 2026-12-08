@@ -123,6 +123,17 @@ class Settings(BaseSettings):
         ]
     )
 
+    # Stock Ageing & Dead Stock Report (R16-B6)
+    DEAD_STOCK_DAYS_THRESHOLD: int = Field(default=90, gt=0)
+    STOCK_AGEING_BUCKETS: list[dict[str, Any]] = Field(
+        default_factory=lambda: [
+            {"name": "0-30", "min_days": 0, "max_days": 30},
+            {"name": "31-90", "min_days": 31, "max_days": 90},
+            {"name": "91-180", "min_days": 91, "max_days": 180},
+            {"name": "180+", "min_days": 181, "max_days": None},
+        ]
+    )
+
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore",

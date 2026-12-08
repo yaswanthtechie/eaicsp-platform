@@ -23,7 +23,6 @@ from app.routes.purchase_orders import (
 from app.routes.reports import (
     router as reports_router,
 )
-from app.services.outbox_relay import run_relay_worker
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +37,8 @@ async def lifespan(app: FastAPI):
     relay_thread = None
 
     if getattr(settings, "ENABLE_OUTBOX_RELAY", True):
+        from app.services.outbox_relay import run_relay_worker
+
         logger.info("Initializing background Outbox Relay worker thread...")
         relay_thread = threading.Thread(
             target=run_relay_worker,
