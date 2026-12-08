@@ -146,6 +146,8 @@ class ReorderPlanEntry(BaseModel):
     rolling_avg_demand: float
     abc_tier: str
     adjusted_safety_stock: int
+    lead_time_days: int
+    lead_time_source: Literal["supplier_sku", "supplier_default"]
 
     transfer_suggestion: Optional[TransferSuggestion] = None
 
