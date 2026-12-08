@@ -166,3 +166,55 @@ INCIDENT_COOLDOWN_DAYS = 7
 # from code: ANOMALY_DATABASE_URL (see .env.example).
 INCIDENT_DATABASE_ENV = "ANOMALY_DATABASE_URL"
 INCIDENT_DB_SCHEMA = "anomaly"
+
+
+# Shipment delay anomalies by carrier and lane (R16-K4)
+# A shipment's delay is (actual - planned delivery) in days, never below 0 (an
+# early delivery is not a negative delay). Shipments are counted in the week
+# (Monday to Sunday) of their ACTUAL delivery, the day the delay is known.
+# Each carrier, and each lane (origin city to destination warehouse), is
+# scored week by week against a baseline made only of earlier weeks.
+
+# Baseline: the shipments of the SHIPMENT_BASELINE_WEEKS weeks before the week
+# scored, without the weeks already flagged for that carrier or lane (so a slow
+# stretch does not become its own normal). It needs at least
+# SHIPMENT_MIN_BASELINE_WEEKS weeks with shipments and
+# SHIPMENT_MIN_BASELINE_SHIPMENTS shipments, or the week is skipped.
+SHIPMENT_BASELINE_WEEKS = 8
+SHIPMENT_MIN_BASELINE_WEEKS = 4
+SHIPMENT_MIN_BASELINE_SHIPMENTS = 20
+
+# A carrier or lane with fewer delivered shipments than this in a week is
+# skipped for that week (not flagged).
+SHIPMENT_MIN_WEEKLY_SHIPMENTS = 5
+
+# The spread of one shipment's delay is never taken below this many days, so a
+# very steady lane does not turn a small change into a huge score.
+SHIPMENT_SD_FLOOR_DAYS = 1.0
+
+# A week is flagged when its mean delay is at least SHIPMENT_Z_LOW standard
+# errors above the baseline mean AND at least SHIPMENT_MIN_EXCESS_DAYS days
+# above it. Severity needs BOTH the score and the days of its level.
+# Chosen on clean synthetic data (calibration seeds, src/shipment_delay_eval.py)
+# for a false-alarm budget of about 2 per 1000 scored weeks; see README.
+SHIPMENT_Z_LOW = 4.0
+SHIPMENT_MIN_EXCESS_DAYS = 1.5
+SHIPMENT_Z_MEDIUM = 6.0
+SHIPMENT_MEDIUM_EXCESS_DAYS = 2.5
+SHIPMENT_Z_HIGH = 10.0
+SHIPMENT_HIGH_EXCESS_DAYS = 4.0
+
+# Incident grouping for shipment delays works in whole weeks (the flag is
+# dated the Monday of its week): a flagged week joins the open incident when it
+# is at most 14 days after the last flagged week (one quiet week in between is
+# allowed), an incident resolves after 21 days (three quiet weeks), and a
+# new low or medium one is held for 14 days after a resolve. Same rules as
+# INCIDENT_* above, in weeks.
+SHIPMENT_INCIDENT_MAX_GAP_DAYS = 14
+SHIPMENT_INCIDENT_RESOLVE_AFTER_DAYS = 21
+SHIPMENT_INCIDENT_COOLDOWN_DAYS = 14
+
+# Where the shipments are read from when not given as a file: the client
+# ingest database (read-only, SELECT only). The URL comes from the environment,
+# never from code: CLIENT_INGEST_DATABASE_URL (see .env.example).
+CLIENT_INGEST_DATABASE_ENV = "CLIENT_INGEST_DATABASE_URL"

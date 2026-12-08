@@ -135,8 +135,18 @@ def build_sales_anomaly_event(
 
 
 def event_key(event):
-    """Kafka partition key: one product at one warehouse stays ordered."""
+    """
+    Kafka partition key: one product at one warehouse stays ordered. A
+    shipment delay incident (anomaly.incident, R16-K4) has no product: its key
+    is its carrier, or its lane (origin city and destination warehouse).
+    """
 
     payload = event["payload"]
+
+    if "sku_id" not in payload and payload.get("scope") == "carrier":
+        return f"carrier|{payload['carrier']}"
+
+    if "sku_id" not in payload and payload.get("scope") == "lane":
+        return f"lane|{payload['origin_city']}|{payload['warehouse_id']}"
 
     return f"{payload['sku_id']}|{payload['warehouse_id']}"

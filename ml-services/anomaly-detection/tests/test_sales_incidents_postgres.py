@@ -173,3 +173,113 @@ def test_the_database_refuses_a_bad_state(engine):
                 "1, now(), now())"
             )
         )
+
+
+# ---------------------------------------------------------------------
+# shipment delay incidents (R16-K4, migration 002)
+# ---------------------------------------------------------------------
+
+
+def test_migration_002_keeps_sales_incidents_and_its_downgrade_removes_shipment_ones(
+    engine,
+):
+
+    command.downgrade(alembic_config(), "001_anomaly_incident_tables")
+
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO anomaly.incidents (incident_id, sku_id, warehouse_id, "
+                "type, state, severity, first_seen, last_seen, anomaly_count, "
+                "created_at, updated_at) VALUES ('INC-0123456789ab', 'SKU-000001', "
+                "'WH-BLR-01', 'drop', 'open', 'low', '2026-03-01', '2026-03-01', "
+                "1, now(), now())"
+            )
+        )
+
+    command.upgrade(alembic_config(), "head")
+
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO anomaly.incidents (incident_id, carrier, "
+                "type, state, severity, first_seen, last_seen, anomaly_count, "
+                "created_at, updated_at) VALUES ('INC-ba9876543210', 'Blue Line', "
+                "'shipment_delay', 'open', 'low', '2026-03-02', '2026-03-02', "
+                "1, now(), now())"
+            )
+        )
+
+    command.downgrade(alembic_config(), "001_anomaly_incident_tables")
+
+    with engine.connect() as conn:
+        ids = [
+            r[0]
+            for r in conn.execute(sa.text("SELECT incident_id FROM anomaly.incidents"))
+        ]
+
+    assert ids == ["INC-0123456789ab"]
+
+
+def test_the_database_refuses_an_incomplete_incident_for_its_type(engine):
+
+    for columns, values in (
+        # a shipment delay with neither a carrier nor a lane
+        ("type, warehouse_id", "'shipment_delay', 'WH-BLR-01'"),
+        # a sales incident without a SKU
+        ("type, warehouse_id", "'drop', 'WH-BLR-01'"),
+        # a lane without a warehouse
+        ("type, origin_city", "'shipment_delay', 'Pune'"),
+    ):
+        with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    f"INSERT INTO anomaly.incidents (incident_id, {columns}, state, "
+                    "severity, first_seen, last_seen, anomaly_count, created_at, "
+                    f"updated_at) VALUES ('INC-0123456789ab', {values}, 'open', 'low', "
+                    "'2026-03-01', '2026-03-01', 1, now(), now())"
+                )
+            )
+
+
+def test_a_slow_carrier_is_one_incident_on_postgres_and_a_rerun_sends_nothing(engine):
+
+    from datetime import timedelta
+
+    from src import shipment_delay_batch as shipment_batch
+
+    rows = []
+
+    for w in range(40):
+        for i in range(8):
+            late = [0, 0, 1, 0, 2, 0, 0, 1][i] + (5 if 20 <= w < 25 else 0)
+            actual = START + timedelta(weeks=w, days=i % 7)
+            rows.append(
+                {
+                    "shipment_id": f"SH-{w:03d}{i:02d}",
+                    "origin_city": "Hyderabad",
+                    "destination_warehouse_code": "MUM-01",
+                    "warehouse_id": "WH-BOM-01",
+                    "carrier_name": "Blue Line",
+                    "dispatch_date": (actual - timedelta(days=late + 4)).isoformat(),
+                    "planned_delivery_date": (
+                        actual - timedelta(days=late)
+                    ).isoformat(),
+                    "actual_delivery_date": actual.isoformat(),
+                }
+            )
+
+    frame = pd.DataFrame(rows, dtype=str)
+    out = Collect()
+
+    first = shipment_batch.run(frame, incident_engine=engine, incident_publisher=out)
+    second = shipment_batch.run(frame, incident_engine=engine, incident_publisher=out)
+
+    with engine.connect() as conn:
+        found = conn.execute(sa.select(store.incidents)).mappings().all()
+
+    assert sorted(r["anomaly_count"] for r in found) == [5, 5]
+    assert {r["type"] for r in found} == {"shipment_delay"}
+    assert first["incident_tracking"]["opened"] == 2
+    assert len(out.events) == 2
+    assert second["incident_tracking"]["events_sent"] == 0

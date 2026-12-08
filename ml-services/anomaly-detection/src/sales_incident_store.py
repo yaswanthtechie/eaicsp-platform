@@ -31,9 +31,13 @@ incidents = sa.Table(
     "incidents",
     metadata,
     sa.Column("incident_id", sa.String(16), primary_key=True),
-    sa.Column("sku_id", sa.String(32), nullable=False),
-    sa.Column("warehouse_id", sa.String(32), nullable=False),
-    sa.Column("type", sa.String(8), nullable=False),
+    # Sales incidents have a SKU and a warehouse. Shipment delay incidents
+    # (R16-K4) have a carrier, or a lane (origin city + destination warehouse).
+    sa.Column("sku_id", sa.String(32), nullable=True),
+    sa.Column("warehouse_id", sa.String(32), nullable=True),
+    sa.Column("carrier", sa.String(64), nullable=True),
+    sa.Column("origin_city", sa.String(64), nullable=True),
+    sa.Column("type", sa.String(16), nullable=False),
     sa.Column("state", sa.String(16), nullable=False),
     sa.Column("severity", sa.String(8), nullable=False),
     sa.Column("first_seen", sa.Date(), nullable=False),
@@ -42,7 +46,9 @@ incidents = sa.Table(
     sa.Column("resolved_on", sa.Date(), nullable=True),
     sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-    sa.CheckConstraint("type in ('spike', 'drop')", name="ck_incidents_type"),
+    sa.CheckConstraint(
+        "type in ('spike', 'drop', 'shipment_delay')", name="ck_incidents_type"
+    ),
     sa.CheckConstraint(
         "state in ('open', 'updated', 'resolved')", name="ck_incidents_state"
     ),
@@ -51,10 +57,25 @@ incidents = sa.Table(
     ),
     sa.CheckConstraint("anomaly_count >= 1", name="ck_incidents_count"),
     sa.CheckConstraint("last_seen >= first_seen", name="ck_incidents_days"),
+    sa.CheckConstraint(
+        "(type in ('spike', 'drop') AND sku_id IS NOT NULL "
+        "AND warehouse_id IS NOT NULL) "
+        "OR (type = 'shipment_delay' AND (carrier IS NOT NULL "
+        "OR (origin_city IS NOT NULL AND warehouse_id IS NOT NULL)))",
+        name="ck_incidents_subject",
+    ),
 )
 sa.Index(
     "ix_incidents_key",
     incidents.c.sku_id,
+    incidents.c.warehouse_id,
+    incidents.c.type,
+    incidents.c.first_seen,
+)
+sa.Index(
+    "ix_incidents_shipment_key",
+    incidents.c.carrier,
+    incidents.c.origin_city,
     incidents.c.warehouse_id,
     incidents.c.type,
     incidents.c.first_seen,
@@ -133,12 +154,25 @@ def lock_for_run(conn):
         conn.execute(sa.text("SELECT pg_advisory_xact_lock(:key)"), {"key": 4010001})
 
 
-def is_empty(conn):
-    return conn.execute(sa.select(sa.func.count()).select_from(incidents)).scalar() == 0
+def is_empty(conn, types=None):
+    """No incident yet (of these types, when given)."""
+
+    query = sa.select(sa.func.count()).select_from(incidents)
+
+    if types is not None:
+        query = query.where(incidents.c.type.in_(types))
+
+    return conn.execute(query).scalar() == 0
 
 
-def latest_incident(conn, sku_id, warehouse_id, incident_type):
-    """The most recent incident of one key, or None."""
+def latest_incident(
+    conn, sku_id, warehouse_id, incident_type, carrier=None, origin_city=None
+):
+    """
+    The most recent incident of one key, or None. A key is the SKU and
+    warehouse of a sales incident, or the carrier / origin city / warehouse of
+    a shipment delay incident; the parts a key does not have are None.
+    """
 
     row = (
         conn.execute(
@@ -146,6 +180,8 @@ def latest_incident(conn, sku_id, warehouse_id, incident_type):
             .where(
                 incidents.c.sku_id == sku_id,
                 incidents.c.warehouse_id == warehouse_id,
+                incidents.c.carrier == carrier,
+                incidents.c.origin_city == origin_city,
                 incidents.c.type == incident_type,
             )
             .order_by(incidents.c.first_seen.desc())
@@ -158,12 +194,15 @@ def latest_incident(conn, sku_id, warehouse_id, incident_type):
     return dict(row) if row else None
 
 
-def unresolved_incidents(conn):
-    rows = conn.execute(
-        sa.select(incidents)
-        .where(incidents.c.state != "resolved")
-        .order_by(incidents.c.incident_id)
-    ).mappings()
+def unresolved_incidents(conn, types=None):
+    """Incidents not resolved yet (of these types, when given)."""
+
+    query = sa.select(incidents).where(incidents.c.state != "resolved")
+
+    if types is not None:
+        query = query.where(incidents.c.type.in_(types))
+
+    rows = conn.execute(query.order_by(incidents.c.incident_id)).mappings()
 
     return [dict(row) for row in rows]
 

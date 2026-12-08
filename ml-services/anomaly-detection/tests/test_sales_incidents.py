@@ -1005,13 +1005,24 @@ def test_the_migration_sql_creates_the_anomaly_schema_and_its_tables(
         assert f"CREATE TABLE anomaly.{table}" in sql
 
 
-def test_there_is_one_migration_and_it_has_a_downgrade():
+def test_the_migrations_are_one_chain_and_each_has_a_downgrade():
 
     versions = Path(__file__).resolve().parents[1] / "alembic" / "versions"
-    files = [f for f in versions.glob("*.py") if f.name != "__init__.py"]
+    files = sorted(f for f in versions.glob("*.py") if f.name != "__init__.py")
 
-    assert [f.name for f in files] == ["001_anomaly_incident_tables.py"]
-    assert "def downgrade" in files[0].read_text(encoding="utf-8")
+    # One linear chain (001, then 002 for the shipment delay incidents of
+    # R16-K4); a second file with the same parent would be two heads.
+    assert [f.name for f in files] == [
+        "001_anomaly_incident_tables.py",
+        "002_shipment_delay_incidents.py",
+    ]
+
+    for f in files:
+        assert "def downgrade" in f.read_text(encoding="utf-8")
+
+    assert 'down_revision: str | None = "001_anomaly_incident_tables"' in (
+        files[1].read_text(encoding="utf-8")
+    )
 
 
 # ---------------------------------------------------------------------

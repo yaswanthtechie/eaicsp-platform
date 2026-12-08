@@ -27,6 +27,12 @@ Rules (all numbers are in src/config.py):
   from the last event of that incident (state, severity, last day or count).
   The first event of an incident says "open" (or "resolved" when it is already
   over). A run that covers several days sends the net change once.
+* Shipment delays (R16-K4) use the same lifecycle with type shipment_delay:
+  an incident is the flagged weeks of one carrier, or of one lane (origin
+  city and destination warehouse); the flag is dated the Monday of its week,
+  and the gap, resolve and cooldown numbers are the SHIPMENT_INCIDENT_* ones in
+  src/config.py (days, in whole weeks). Sales and shipment incidents never
+  resolve each other: a run only resolves incidents of its own family.
 * Rows whose SKU or warehouse is not canonical (SKU-..., WH-...) are skipped
   and counted in skipped_ids, as for anomaly.sales.detected; they never stop
   the run.
@@ -43,12 +49,15 @@ anomaly.sales.detected is not touched.
 """
 
 import logging
+import math
 from datetime import UTC, date, datetime, timedelta
 
 from . import config
 from . import sales_incident_store as store
 from .sales_anomaly_events import SKU_PATTERN, WAREHOUSE_PATTERN
 from .sales_incident_events import (
+    SALES_TYPES,
+    SHIPMENT_TYPE,
     build_incident_event,
     incident_payload,
     make_incident_id,
@@ -57,6 +66,12 @@ from .sales_incident_events import (
 log = logging.getLogger("sales_incidents")
 
 SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2}
+
+SALES = "sales"
+SHIPMENT = "shipment"
+
+# The incident types of each family. A run only touches its own family.
+FAMILY_TYPES = {SALES: SALES_TYPES, SHIPMENT: (SHIPMENT_TYPE,)}
 
 
 class IncidentSettings:
@@ -88,6 +103,16 @@ class IncidentSettings:
 
         if self.cooldown_days < 0:
             raise ValueError("INCIDENT_COOLDOWN_DAYS cannot be negative.")
+
+
+def shipment_settings():
+    """Grouping, resolve and cooldown numbers for shipment delays (weekly flags)."""
+
+    return IncidentSettings(
+        max_gap_days=config.SHIPMENT_INCIDENT_MAX_GAP_DAYS,
+        resolve_after_days=config.SHIPMENT_INCIDENT_RESOLVE_AFTER_DAYS,
+        cooldown_days=config.SHIPMENT_INCIDENT_COOLDOWN_DAYS,
+    )
 
 
 def _as_date(value):
@@ -127,14 +152,72 @@ def _snapshot(incident, announced):
         first_seen=incident["first_seen"],
         last_seen=incident["last_seen"],
         anomaly_count=incident["anomaly_count"],
+        carrier=incident.get("carrier"),
+        origin_city=incident.get("origin_city"),
     )
+
+
+def _clean(value):
+    """A text value, or None for an empty / missing one."""
+
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return None
+
+    text = str(value).strip()
+
+    return text or None
+
+
+def _shipment_rows(anomalies):
+    """
+    Flagged weeks as (key, day, severity) with key = (sku, warehouse, type,
+    carrier, origin_city), in key and day order, and the number of rows
+    skipped because they cannot be an incident: a carrier incident needs a
+    carrier, a lane incident an origin city and a canonical warehouse (WH-...).
+    """
+
+    rows, skipped = [], 0
+
+    for row in anomalies.itertuples():
+        carrier = _clean(getattr(row, "carrier", None))
+        origin = _clean(getattr(row, "origin_city", None))
+        warehouse = _clean(getattr(row, "warehouse", None))
+
+        if origin is not None:
+            valid = (
+                carrier is None
+                and warehouse is not None
+                and WAREHOUSE_PATTERN.fullmatch(warehouse) is not None
+            )
+        else:
+            valid = carrier is not None and warehouse is None
+
+        if valid and (carrier or origin) and len(carrier or origin) > 64:
+            valid = False
+
+        if not valid:
+            skipped += 1
+            continue
+
+        rows.append(
+            (
+                (None, warehouse, SHIPMENT_TYPE, carrier, origin),
+                _as_date(row.date),
+                str(row.severity),
+            )
+        )
+
+    rows.sort(key=lambda r: (tuple("" if x is None else x for x in r[0]), r[1]))
+
+    return rows, skipped
 
 
 def _rows(anomalies):
     """
-    Anomaly days as (sku, warehouse, type, day, severity), in key and day
-    order, and the number of rows skipped because their ids are not canonical
-    (SKU-... and WH-..., the same rule as the anomaly.sales.detected events).
+    Anomaly days as (key, day, severity) with key = (sku, warehouse, type,
+    carrier, origin_city), in key and day order, and the number of rows
+    skipped because their ids are not canonical (SKU-... and WH-..., the same
+    rule as the anomaly.sales.detected events).
     """
 
     rows, skipped = [], 0
@@ -149,30 +232,36 @@ def _rows(anomalies):
 
         rows.append(
             (
-                str(row.product),
-                str(row.warehouse),
-                str(row.direction),
+                (str(row.product), str(row.warehouse), str(row.direction), None, None),
                 _as_date(row.date),
                 str(row.severity),
             )
         )
 
-    return sorted(rows, key=lambda r: (r[0], r[1], r[2], r[3])), skipped
+    return sorted(rows, key=lambda r: (r[0][0], r[0][1], r[0][2], r[1])), skipped
 
 
-def apply_anomalies(conn, anomalies, as_of, settings=None, now=None):
+def apply_anomalies(conn, anomalies, as_of, settings=None, now=None, family=SALES):
     """
     Update the incident tables from the anomaly days of one run.
 
     anomalies: rows with product, warehouse, direction, date and severity (the
-    flagged days of detect()). as_of: the last day of the data; incidents quiet
-    for INCIDENT_RESOLVE_AFTER_DAYS days up to it are resolved.
+    flagged days of detect()); for family="shipment" rows with carrier,
+    origin_city, warehouse, date and severity (the flagged weeks of
+    src/shipment_delay.py). as_of: the last day of the data; incidents quiet
+    for INCIDENT_RESOLVE_AFTER_DAYS days up to it are resolved. Only
+    incidents of the same family are resolved.
 
     Returns (summary, touched): counts for the run summary, and the ids of the
     incidents that changed (their events are made by make_events()).
     """
 
-    settings = settings or IncidentSettings()
+    if family not in FAMILY_TYPES:
+        raise ValueError(f"family must be one of {sorted(FAMILY_TYPES)}.")
+
+    settings = settings or (
+        shipment_settings() if family == SHIPMENT else IncidentSettings()
+    )
     now = now or datetime.now(UTC)
     as_of = _as_date(as_of)
     store.lock_for_run(conn)
@@ -203,13 +292,18 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None):
 
     keys = {}
 
-    rows, summary["skipped_ids"] = _rows(anomalies)
+    if family == SHIPMENT:
+        rows, summary["skipped_ids"] = _shipment_rows(anomalies)
+    else:
+        rows, summary["skipped_ids"] = _rows(anomalies)
 
-    for sku, warehouse, kind, day, severity in rows:
-        key = (sku, warehouse, kind)
+    for key, day, severity in rows:
+        sku, warehouse, kind, carrier, origin = key
 
         if key not in keys:
-            keys[key] = store.latest_incident(conn, *key)
+            keys[key] = store.latest_incident(
+                conn, sku, warehouse, kind, carrier=carrier, origin_city=origin
+            )
 
         current = keys[key]
 
@@ -259,9 +353,13 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None):
             continue
 
         incident = {
-            "incident_id": make_incident_id(sku, warehouse, kind, day),
+            "incident_id": make_incident_id(
+                sku, warehouse, kind, day, carrier=carrier, origin_city=origin
+            ),
             "sku_id": sku,
             "warehouse_id": warehouse,
+            "carrier": carrier,
+            "origin_city": origin,
             "type": kind,
             "state": "open",
             "severity": severity,
@@ -281,7 +379,7 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None):
 
     # Incidents that stayed quiet up to the end of the data are resolved,
     # including keys that had no anomaly day in this run.
-    for incident in store.unresolved_incidents(conn):
+    for incident in store.unresolved_incidents(conn, FAMILY_TYPES[family]):
         if (as_of - incident["last_seen"]).days >= settings.resolve_after_days:
             resolve(incident, _resolved_on(incident, settings))
 
@@ -371,6 +469,7 @@ def track(
     dry_run=False,
     settings=None,
     now=None,
+    family=SALES,
 ):
     """
     One run: update the incidents, write their events, then send them.
@@ -387,7 +486,9 @@ def track(
         transaction = conn.begin()
 
         try:
-            summary, touched = apply_anomalies(conn, anomalies, as_of, settings, now)
+            summary, touched = apply_anomalies(
+                conn, anomalies, as_of, settings, now, family=family
+            )
             counts = make_events(conn, touched, last_days, as_of, now)
             waiting = len(store.pending_events(conn))
         except Exception:
