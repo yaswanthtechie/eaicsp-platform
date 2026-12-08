@@ -51,7 +51,7 @@ def _kwargs(**overrides):
     return base
 
 
-def test_envelope_fields_match_inventory_schema():
+def test_event_has_exactly_the_six_envelope_fields():
 
     event = build_anomaly_event(**_kwargs())
 
@@ -61,14 +61,13 @@ def test_envelope_fields_match_inventory_schema():
         "producer",
         "occurred_at",
         "event_version",
-        "trace_id",
         "payload",
     }
 
     assert event["event_type"] == EVENT_TYPE == "iot.anomaly.detected"
     assert event["producer"] == PRODUCER
     assert event["event_version"] == EVENT_VERSION == 1
-    assert event["trace_id"] is None
+    assert "trace_id" not in event
 
 
 def test_occurred_at_is_utc_wall_clock():
