@@ -230,6 +230,36 @@ describe("AlertsPanel", () => {
     expect(alertItems[0]).toHaveTextContent("Warning");
   });
 
+  it("renders only a small window of alerts when 10,000 alerts are provided", () => {
+    const virtualAlerts: AlertMessage[] = Array.from(
+      { length: 10_000 },
+      (_, index) => ({
+        ...alert,
+        id: `virtual-alert-${index}`,
+        title: `Virtual Alert ${index}`,
+        message: `Synthetic alert ${index}`,
+        timestamp: new Date(
+        Date.UTC(2026, 9, 15, 0, 0, index),
+        ).toISOString(),
+      }),
+    );
+
+    render(<AlertsPanel {...defaultProps} alerts={virtualAlerts} />);
+
+    const renderedAlerts = screen.getAllByRole("button", {
+      name: /press enter to view details/i,
+    });
+
+    expect(renderedAlerts.length).toBeGreaterThan(0);
+    expect(renderedAlerts.length).toBeLessThan(10);
+
+    expect(
+      screen.getByRole("button", {
+        name: /Virtual Alert 0/,
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("removes an alert after 5.5 seconds", () => {
     const onRemove = vi.fn();
 
@@ -531,22 +561,23 @@ describe("AlertsPanel", () => {
     });
   });
 
-  it("closes the alert drawer with Escape", () => {
+  it("closes the alert drawer with Escape and restores focus", () => {
     render(<AlertsPanel {...defaultProps} />);
 
-    fireEvent.click(
-      screen.getByRole("button", {
+    const alertButton = screen.getByRole("button", {
         name: /press enter to view details/i,
-      }),
-    );
-
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-
-    fireEvent.keyDown(screen.getByRole("dialog"), {
-      key: "Escape",
     });
 
+    alertButton.focus();
+    fireEvent.click(alertButton);
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toBeInTheDocument();
+
+    fireEvent.keyDown(dialog, { key: "Escape"});
+
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(alertButton).toHaveFocus();
   });
 
   it("has no accessibility violations", async () => {

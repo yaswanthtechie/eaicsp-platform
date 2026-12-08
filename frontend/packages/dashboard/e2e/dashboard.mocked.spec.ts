@@ -244,7 +244,9 @@ test("shows critical alerts before warning alerts with the correct badges", asyn
   await pushAlert(page, warningEvent);
   await pushAlert(page, criticalEvent);
 
-  const alertCards = page.locator('[aria-label="Live alerts"] article');
+  const alertCards = page.locator(
+    '[aria-label="Live alerts"] [role="listitem"]',
+  );
 
   await expect(alertCards).toHaveCount(2);
 
@@ -280,7 +282,9 @@ test("filters alerts by selected severity", async ({ page }) => {
   await pushAlert(page, warningEvent);
   await pushAlert(page, criticalEvent);
 
-  const alertCards = page.locator('[aria-label="Live alerts"] article');
+  const alertCards = page.locator(
+    '[aria-label="Live alerts"] [role="listitem"]',
+  );
 
   await expect(alertCards).toHaveCount(2);
 
@@ -498,4 +502,198 @@ test("reconnects after the mocked WebSocket connection drops", async ({
   await expect(
     page.getByRole("button", { name: /Cold-Chain Anomaly/ }),
   ).toBeVisible();
+});
+
+test("handles 10,000 alerts and a 50 messages/sec stream for 30 seconds", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+
+  await page.goto("/");
+  await waitForMockWebSocket(page);
+  await expect(page.getByText("Live updates paused")).toBeHidden();
+
+  await page.evaluate(
+    ({ template, count }) => {
+      const mockWindow = window as Window & {
+        __pushAlert?: (event: AnalyticsEventEnvelope) => void;
+      };
+
+      if (!mockWindow.__pushAlert) {
+        throw new Error("Mock WebSocket push hook is unavailable");
+      }
+
+      for (let index = 0; index < count; index += 1) {
+        mockWindow.__pushAlert({
+          ...template,
+          event_id: `00000000-0000-4000-8000-${index
+            .toString(16)
+            .padStart(12, "0")}`,
+          occurred_at: new Date(Date.now() + index).toISOString(),
+          payload: {
+            ...template.payload,
+            episode_id: `C4-PERF-${index}`,
+            sensor_id: `C4-SENSOR-${index}`,
+          },
+        });
+      }
+    },
+    {
+      template: alertEventFixtures.iot,
+      count: 10_000,
+    },
+  );
+
+  // Wait until the dashboard has retained all 10,000 alerts.
+  await expect
+    .poll(
+      async () => {
+        const bodyText = await page.locator("body").innerText();
+        return /10,?000/.test(bodyText);
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+
+  const alertRows = page.locator(
+    '[aria-label="Live alerts"] [role="listitem"]',
+  );
+
+  const renderedRows = await alertRows.count();
+
+  expect(renderedRows).toBeGreaterThan(0);
+  expect(renderedRows).toBeLessThan(10);
+
+  await page.evaluate((template) => {
+    if (!PerformanceObserver.supportedEntryTypes.includes("event")) {
+      throw new Error("Event Timing API is unavailable in this browser");
+    }
+
+    const mockWindow = window as Window & {
+      __pushAlert?: (event: AnalyticsEventEnvelope) => void;
+      __c4Performance?: {
+        sent: number;
+        inputDelays: number[];
+        startedAt: number;
+        observer: PerformanceObserver;
+        frameId: number;
+      };
+    };
+
+    if (!mockWindow.__pushAlert) {
+      throw new Error("Mock WebSocket push hook is unavailable");
+    }
+
+    const inputDelays: number[] = [];
+
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (
+          entry.name === "pointerdown" ||
+          entry.name === "click" ||
+          entry.name === "keydown"
+        ) {
+          const timing = entry as PerformanceEventTiming;
+          inputDelays.push(timing.processingStart - timing.startTime);
+        }
+      }
+    });
+
+    observer.observe({
+      type: "event",
+      buffered: true,
+      durationThreshold: 16,
+    } as PerformanceObserverInit);
+
+    const performanceState = {
+      sent: 0,
+      inputDelays,
+      startedAt: performance.now(),
+      observer,
+      frameId: 0,
+    };
+
+    const createEvent = (index: number): AnalyticsEventEnvelope => ({
+      ...template,
+      event_id: `00000000-0000-4000-8000-${index
+        .toString(16)
+        .padStart(12, "0")}`,
+      occurred_at: new Date(Date.now() + index).toISOString(),
+      payload: {
+        ...template.payload,
+        episode_id: `C4-STREAM-${index}`,
+        sensor_id: `C4-STREAM-SENSOR-${index}`,
+      },
+    });
+
+    let lastFrameAt = performance.now();
+    let accumulatedTime = 0;
+
+    const sendFrame = (now: number) => {
+      accumulatedTime += now - lastFrameAt;
+      lastFrameAt = now;
+
+      while (accumulatedTime >= 20) {
+        const index = 10_000 + performanceState.sent;
+
+        mockWindow.__pushAlert?.(createEvent(index));
+        performanceState.sent += 1;
+        accumulatedTime -= 20;
+      }
+
+      performanceState.frameId = window.requestAnimationFrame(sendFrame);
+    };
+
+    mockWindow.__c4Performance = performanceState;
+    performanceState.frameId = window.requestAnimationFrame(sendFrame);
+  }, alertEventFixtures.iot);
+
+  await page.waitForTimeout(15_000);
+
+  await page.getByRole("button", { name: "warning", exact: true }).click();
+
+  await page.waitForTimeout(15_000);
+
+  const results = await page.evaluate(() => {
+    const mockWindow = window as Window & {
+      __c4Performance?: {
+        sent: number;
+        inputDelays: number[];
+        startedAt: number;
+        observer: PerformanceObserver;
+        frameId: number;
+      };
+    };
+
+    const performanceState = mockWindow.__c4Performance;
+
+    if (!performanceState) {
+      throw new Error("Performance measurement was not initialized");
+    }
+
+    window.cancelAnimationFrame(performanceState.frameId);
+    performanceState.observer.disconnect();
+
+    return {
+      sent: performanceState.sent,
+      elapsedMs: performance.now() - performanceState.startedAt,
+      inputDelays: performanceState.inputDelays,
+    };
+  });
+
+  const maxInputDelay = Math.max(0, ...results.inputDelays);
+
+  expect(results.elapsedMs).toBeGreaterThanOrEqual(29_000);
+  expect(results.sent).toBeGreaterThanOrEqual(1_500);
+  expect(results.inputDelays.length).toBeGreaterThan(0);
+  expect(maxInputDelay).toBeLessThan(100);
+
+  await expect
+    .poll(async () => {
+      const bodyText = await page.locator("body").innerText();
+      return /10,?000/.test(bodyText);
+    })
+    .toBe(true);
+
+  expect(await alertRows.count()).toBeLessThan(10);
 });
