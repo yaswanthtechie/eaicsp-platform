@@ -8,9 +8,10 @@ import type {
 } from "../types/forecast";
 import { mapAnalyticsEventToAlert } from "../utils/alertMapper";
 import { getAuthSession, refreshAuthSession, type AuthSession } from "../api/auth";
+import type { IncidentEvent } from "../types/incident";
 interface UseWebSocketOptions {
   url: string;
-  onMessage: (data: WebSocketMessage) => void;
+  onMessage: (data: WebSocketMessage | IncidentEvent) => void;
   onError?: (error: Event) => void;
   onAuthSessionRefreshed?: (session: AuthSession) => void;
   /** false = no automatic reconnect after a drop. A 4401 still refreshes the JWT and reconnects once. */
@@ -65,6 +66,55 @@ function isAnalyticsEvent(value: unknown): value is AnalyticsEventEnvelope {
     (value.trace_id === undefined ||
       value.trace_id === null ||
       typeof value.trace_id === "string")
+  );
+}
+
+function isValidDateOnly(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+
+  try {
+    return (
+      new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value
+    );
+  } catch {
+    return false;
+  }
+}
+
+
+function isIncidentEvent(value: unknown): value is IncidentEvent {
+  if (!isRecord(value) || !isRecord(value.payload)) {
+    return false;
+  }
+
+  const payload = value.payload;
+
+  return (
+    value.event_type === "anomaly.incident" &&
+    value.event_version === 1 &&
+    value.producer === "anomaly-detection-service" &&
+    typeof value.event_id === "string" &&
+    typeof value.occurred_at === "string" &&
+    Number.isFinite(Date.parse(value.occurred_at)) &&
+    typeof payload.incident_id === "string" &&
+    /^INC-[0-9a-f]{12}$/.test(payload.incident_id) &&
+    typeof payload.sku_id === "string" &&
+    /^SKU-\d{6}$/.test(payload.sku_id) &&
+    typeof payload.warehouse_id === "string" &&
+    /^WH-[A-Z]{3}-\d{2}$/.test(payload.warehouse_id) &&
+    (payload.type === "spike" || payload.type === "drop") &&
+    typeof payload.state === "string" &&
+    payload.state.length > 0 &&
+    (payload.severity === "high" ||
+      payload.severity === "medium" ||
+      payload.severity === "low") &&
+    isValidDateOnly(payload.first_seen) &&
+    isValidDateOnly(payload.last_seen) &&
+    payload.last_seen >= payload.first_seen &&
+    Number.isInteger(payload.anomaly_count) &&
+    (payload.anomaly_count as number) >= 1
   );
 }
 
@@ -252,6 +302,30 @@ export function useWebSocket({
           return;
         }
 
+        // Handle C5 incident events separately from ordinary alerts.
+        if (data.event_type === "anomaly.incident") {
+          if (!isIncidentEvent(data)) {
+            console.error("Ignoring malformed anomaly incident event.");
+            return;
+          }
+
+          const dedupKey = getDedupKey(data);
+
+          if (seenEventIdsRef.current.has(dedupKey)) return;
+
+          seenEventIdsRef.current.add(dedupKey);
+
+          if (seenEventIdsRef.current.size > 100) {
+            const oldestId = seenEventIdsRef.current.values().next().value;
+            if (oldestId !== undefined) {
+              seenEventIdsRef.current.delete(oldestId);
+            }
+          }
+          onMessageRef.current(data);
+          return;
+        }
+
+        // Preserve existing C4 deduplication for ordinary analytics events.
         const dedupKey = getDedupKey(data);
 
         if (seenEventIdsRef.current.has(dedupKey)) return;

@@ -20,7 +20,7 @@ import {
   refreshAuthSession,
   type AuthSession,
 } from "./api/auth";
-import { Link, Routes, Route, Navigate } from "react-router-dom";
+import { Link, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { useDashboardData } from "./api/dashboardGraphql";
 import Login from "./components/Login";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,8 @@ import Skeleton from "./components/Skeleton";
 import KpiGrid from "./components/KpiGrid";
 import OfflineBanner from "./components/OfflineBanner";
 import { mergeAlerts } from "./utils/mergeAlert";
+import { mergeIncidents } from "./utils/mergeIncidents";
+import type { Incident, IncidentEvent } from "./types/incident";
 import AnalyticsKpiPanel from "./components/AnalyticsKpiPanel";
 import { fetchInventoryNames, type InventoryNameMaps } from "./api/inventory";
 import { useOnlineStatus } from "./hooks/useOnlineStatus";
@@ -60,6 +62,7 @@ const SupplierScorecard = lazy(() => import("./pages/SupplierScorecard"));
 const SupplierRiskDistribution = lazy(
   () => import("./components/SupplierRiskDistribution"),
 );
+const Incidents = lazy(() => import("./pages/Incidents"));
 
 const MemoizedInventoryHealth = memo(InventoryHealth);
 const MemoizedInventoryHeatmap = memo(InventoryHeatmap);
@@ -143,13 +146,18 @@ interface DashboardAppProps {
   authRole?: UserRole;
   onLogout?: () => void;
   onAuthSessionRefreshed?: (session: AuthSession) => void;
+  onIncidentEvent: (event: IncidentEvent) => void;
+  incidents: Incident[];
 }
 
 function DashboardApp({
   authRole,
   onLogout,
   onAuthSessionRefreshed,
+  onIncidentEvent,
+  incidents,
 }: DashboardAppProps) {
+  const location = useLocation();
   const {
     data: dashboardData,
     loading: dashboardLoading,
@@ -290,7 +298,11 @@ function DashboardApp({
     };
   }, []);
 
-  const handleMessage = useCallback((data: WebSocketMessage) => {
+  const handleMessage = useCallback((data: WebSocketMessage | IncidentEvent) => {
+    if ("event_type" in data) {
+      onIncidentEvent(data);
+      return;
+    }
     if (data.type === "inventory_update") {
       setLiveInventory((prev) => {
         const existingIndex = prev.findIndex(
@@ -342,7 +354,7 @@ function DashboardApp({
         });
       });
     }
-  }, []);
+  }, [onIncidentEvent]);
 
   useEffect(() => {
     return () => {
@@ -582,6 +594,17 @@ function DashboardApp({
             Supplier Risk Scorecard
           </Link>
         )}
+
+        <Link
+          to="/incidents"
+          style={{
+            color: colors.info,
+            textDecoration: "none",
+            fontWeight: 600,
+          }}
+        >
+          Anomaly Incidents
+        </Link>
         {onLogout && (
           <Button type="button" onClick={onLogout}>
             Logout
@@ -590,6 +613,14 @@ function DashboardApp({
       </div>
     </div>
   );
+
+  if (location.pathname === "/incidents") {
+    return (
+      <Suspense fallback={<Skeleton />}>
+        <Incidents incidents={incidents} />
+      </Suspense>
+    );
+  }
 
   if (!dashboardData && offlineSnapshot) {
     return (
@@ -988,6 +1019,11 @@ function DashboardApp({
 }
 function App() {
   const [authSession, setAuthSession] = useState(getAuthSession);
+  const [incidents, setIncidents] = useState<Incident[]>([]);
+
+  const handleIncidentEvent = useCallback((event: IncidentEvent) => {
+    setIncidents((prev) => mergeIncidents(prev, [event]));
+  }, []);
   const [authError, setAuthError] = useState("");
   const lastRefreshAttemptAt = useRef(0);
   const authOperationId = useRef(0);
@@ -1082,7 +1118,15 @@ function App() {
       <>
         <PWAUpdatePrompt />
         <Routes>
-          <Route path="/" element={<DashboardApp />} />
+          <Route
+            path="/*"
+            element={
+              <DashboardApp
+                onIncidentEvent={handleIncidentEvent}
+                incidents={incidents}
+              />
+            }
+          />
           <Route
             path="/suppliers"
             element={
@@ -1095,7 +1139,6 @@ function App() {
               )
             }
           />
-          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </>
     );
@@ -1118,7 +1161,7 @@ function App() {
       <PWAUpdatePrompt />
       <Routes>
         <Route
-          path="/"
+          path="/*"
           element={
             <DashboardApp
               // Remount if a refreshed token carries a different role.
@@ -1126,6 +1169,8 @@ function App() {
               authRole={authSession.role}
               onAuthSessionRefreshed={setAuthSession}
               onLogout={handleLogout}
+              onIncidentEvent={handleIncidentEvent}
+              incidents={incidents}
             />
           }
         />

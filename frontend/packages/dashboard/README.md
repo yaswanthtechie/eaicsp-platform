@@ -51,6 +51,7 @@ frontend/
             |       ├── separator.tsx
             |       └── select.tsx
             ├── pages/
+            |   ├── Incidents.tsx
             |   └── SupplierScorecard.tsx
             ├── graphql/
             │   ├── client.ts
@@ -94,6 +95,7 @@ frontend/
             │   ├── ForecastChart.test.tsx
             |   ├── Insights.test.tsx
             │   ├── InventoryHeatmap.test.tsx
+            |   ├── Incidents.test.tsx
             │   ├── InventoryTable.test.tsx
             │   ├── DashboardFilters.test.tsx
             │   ├── ForecastAccuracy.test.tsx
@@ -102,6 +104,7 @@ frontend/
             |   ├── kpiSnapshot.test.tsx
             |   ├── kpis.test.ts
             |   ├── mergeAlerts.test.ts
+            |   ├── mergeIncidents.test.ts
             |   ├── OfflineBanner.test.tsx
             |   ├── PWAUpdatePrompt.test.tsx
             |   ├── setup.ts
@@ -122,6 +125,7 @@ frontend/
             |   ├── alertMapper.ts
             |   ├── analyticsKpiSnapshot.ts
             |   ├── mergeAlert.ts
+            |   ├── mergeIncidents.ts
             |   ├── supplierScorecardSnapshot.ts
             │   └── kpiSnapshot.ts
             │
@@ -2105,3 +2109,88 @@ The default is 10,000. Invalid or non-positive values fall back to the default.
 ### Outcome
 
 The dashboard now supports a configurable 10,000-alert memory limit, batched incoming alert updates, and virtualized alert rendering. The mocked Playwright performance scenario verifies the dashboard under a sustained synthetic alert stream without changing existing backend contracts or endpoints.
+
+# R16 [C5] — Anomaly Incidents View
+
+## Overview
+
+Implemented an Anomaly Incidents View in the Executive Dashboard to group related anomalies into incidents.
+
+The `/incidents` page displays one row per `incident_id`. When an incident receives an update, its existing row is updated instead of creating a duplicate.
+
+### 1. Incidents Dashboard
+
+- Added a new `/incidents` page and **Anomaly Incidents** navigation link.
+- Displays incident ID, SKU, warehouse name, anomaly type, state, severity, first seen, last seen, and anomaly count.
+- Maps warehouse IDs to readable names, such as `WH-BLR-01` → `Bengaluru DC`.
+- Lazy-loads the incidents page to reduce the initial dashboard bundle.
+- Provides search, state filters, and severity filters.
+
+### 2. Live Incident Updates
+
+Extended the existing WebSocket handling to support `anomaly.incident` events.
+
+- Validates incoming incident messages.
+- Deduplicates events using `event_id`.
+- Uses `incident_id` to identify incidents.
+- Updates the existing row when a new event arrives.
+- Keeps the latest valid incident snapshot instead of creating duplicate rows.
+- Preserves existing alert handling, authentication, and WebSocket reconnection behavior.
+
+### 3. Sorting and Incident Details
+
+Incidents are displayed in this order:
+
+1. Open
+2. Updated
+3. Resolved
+
+Within each state, the most recently active incidents appear first.
+
+Unknown states are displayed as received without crashing the dashboard.
+
+Clicking an incident opens a details drawer showing its SKU, warehouse, anomaly type, state, severity, dates, anomaly count, and event information.
+
+The drawer supports keyboard navigation, Escape to close, and focus management.
+
+### 4. Styling and Accessibility
+
+- Uses shared design tokens from `src/tokens.ts`.
+- Displays readable state and severity labels.
+- Provides accessible controls and dialog semantics.
+- Supports keyboard interaction and focus management.
+
+### 5. Mock Data and Testing
+
+Added synthetic incident events to the development WebSocket mock server, covering open, updated, and resolved incidents.
+
+Verified that:
+
+- New incidents appear in the list.
+- Updates modify the existing row without creating duplicates.
+- Resolved incidents appear below active incidents.
+- State and severity filters work.
+- Unknown states display without errors.
+- The details drawer opens correctly.
+- WebSocket updates modify the same incident row.
+
+### 6. Historical Incident Data
+
+K5 (#454), the Anomaly and Incident Query API, has been merged.
+
+Historical incident integration in the dashboard is still pending. The remaining work is:
+
+- Access the incidents API through the Gateway endpoint.
+- Load historical incidents using `GET /api/v1/incidents`.
+- Load individual incident details using `GET /api/v1/incidents/{incident_id}`.
+- Test historical data loading and verify that API results work correctly with live WebSocket updates.
+
+Until this integration is complete, the incidents page displays live WebSocket data only:
+
+**Live only: history not available yet**
+
+### Outcome
+
+The Executive Dashboard now supports incident-based monitoring with live updates, one row per incident, state and severity filters, open-first sorting, warehouse names, and an accessible details drawer.
+
+**Pending:** Gateway endpoint integration and historical incident loading tests.
