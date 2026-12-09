@@ -587,4 +587,49 @@ describe("AlertsPanel", () => {
 
     expect(results.violations).toEqual([]);
   });
+
+  it("announces a critical alert that arrives when an ETA update replaces the top card", () => {
+    const etaFirst: AlertMessage = {
+      id: "eta-1",
+      type: "shipment-eta-update",
+      severity: "info",
+      message: "ETA moved.",
+      timestamp: "2026-09-10T10:30:00.000Z",
+      shipmentId: "SHP-2026-000077",
+      predictedAt: "2026-09-10T10:00:00.000Z",
+    };
+    const etaSecond: AlertMessage = {
+      ...etaFirst,
+      id: "eta-2",
+      predictedAt: "2026-09-10T11:00:00.000Z",
+    };
+    const critical: AlertMessage = {
+      ...alert,
+      id: "critical-1",
+      severity: "critical",
+      message: "Cold chain breach.",
+    };
+
+    vi.useFakeTimers();
+
+    try {
+      const { container, rerender } = render(
+        <AlertsPanel {...defaultProps} alerts={[etaFirst, alert]} />,
+      );
+
+      rerender(
+        <AlertsPanel {...defaultProps} alerts={[etaSecond, critical, alert]} />,
+      );
+
+      act(() => {
+        vi.advanceTimersByTime(ALERT_ANNOUNCE_CLEAR_MS);
+      });
+
+      expect(
+        container.querySelector('[aria-live="assertive"]'),
+      ).toHaveTextContent("Cold chain breach.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

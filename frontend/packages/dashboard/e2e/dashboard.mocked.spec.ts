@@ -507,6 +507,11 @@ test("reconnects after the mocked WebSocket connection drops", async ({
 test("handles 10,000 alerts and a 50 messages/sec stream for 30 seconds", async ({
   page,
 }) => {
+
+  const performanceTemplate = {
+    ...alertEventFixtures.iot,
+    severity: "warning",
+  } satisfies AnalyticsEventEnvelope;
   test.setTimeout(90_000);
 
   await page.goto("/");
@@ -539,21 +544,15 @@ test("handles 10,000 alerts and a 50 messages/sec stream for 30 seconds", async 
       }
     },
     {
-      template: alertEventFixtures.iot,
+      template: performanceTemplate,
       count: 10_000,
     },
   );
 
   // Wait until the dashboard has retained all 10,000 alerts.
-  await expect
-    .poll(
-      async () => {
-        const bodyText = await page.locator("body").innerText();
-        return /10,?000/.test(bodyText);
-      },
-      { timeout: 30_000 },
-    )
-    .toBe(true);
+  await expect(
+    page.getByText(/Showing \d+ of 10,?000 alerts/),
+  ).toBeVisible({ timeout: 30_000 });
 
   const alertRows = page.locator(
     '[aria-label="Live alerts"] [role="listitem"]',
@@ -646,11 +645,18 @@ test("handles 10,000 alerts and a 50 messages/sec stream for 30 seconds", async 
 
     mockWindow.__c4Performance = performanceState;
     performanceState.frameId = window.requestAnimationFrame(sendFrame);
-  }, alertEventFixtures.iot);
+  }, performanceTemplate);
 
   await page.waitForTimeout(15_000);
 
   await page.getByRole("button", { name: "warning", exact: true }).click();
+
+  await expect(alertRows.first()).toBeVisible();
+
+  const warningRows = await alertRows.count();
+
+  expect(warningRows).toBeGreaterThan(0);
+  expect(warningRows).toBeLessThan(10);
 
   await page.waitForTimeout(15_000);
 
@@ -688,12 +694,9 @@ test("handles 10,000 alerts and a 50 messages/sec stream for 30 seconds", async 
   expect(results.inputDelays.length).toBeGreaterThan(0);
   expect(maxInputDelay).toBeLessThan(100);
 
-  await expect
-    .poll(async () => {
-      const bodyText = await page.locator("body").innerText();
-      return /10,?000/.test(bodyText);
-    })
-    .toBe(true);
+  await expect(
+    page.getByText(/Showing \d+ of 10,?000 alerts/),
+  ).toBeVisible();
 
   expect(await alertRows.count()).toBeLessThan(10);
 });

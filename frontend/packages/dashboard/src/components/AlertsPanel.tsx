@@ -313,7 +313,7 @@ function AlertAnnouncer({
 }: AlertAnnouncerProps) {
   const [criticalText, setCriticalText] = useState("");
   const [politeText, setPoliteText] = useState("");
-  const lastSeenId = useRef(alerts[0]?.id ?? null);
+  const seenIds = useRef(new Set(alerts.map((alert) => alert.id)));
   const pendingPoliteCount = useRef(0);
   const pendingPoliteLatest = useRef<AlertMessage | null>(null);
   const politeScheduled = useRef(false);
@@ -338,10 +338,6 @@ function AlertAnnouncer({
     // The newest alert is first in the list; announce the oldest first.
     if (alerts.length === 0) return;
 
-    const previousIndex = lastSeenId.current
-      ? alerts.findIndex((alert) => alert.id === lastSeenId.current)
-      : -1;
-
     let criticalCount = 0;
     let criticalLatest: AlertMessage | null = null;
     let politeCount = 0;
@@ -359,16 +355,15 @@ function AlertAnnouncer({
       }
     };
 
-    if (previousIndex >= 0) {
-      // Process new alerts oldest to newest without creating temporary arrays.
-      for (let i = previousIndex - 1; i >= 0; i--) {
+    // Walk oldest to newest and announce every alert not seen before.
+    for (let i = alerts.length - 1; i >= 0; i--) {
+      if (!seenIds.current.has(alerts[i].id)) {
         processAlert(alerts[i]);
       }
-    } else if (lastSeenId.current === null) {
-      processAlert(alerts[0]);
     }
 
-    lastSeenId.current = alerts[0].id;
+    seenIds.current = new Set(alerts.map((alert) => alert.id));
+
 
     if (criticalCount === 0 && politeCount === 0) return;
 
@@ -516,6 +511,7 @@ function AlertRow({
 
         <button
           type="button"
+          tabIndex={isFading ? -1 : 0}
           aria-haspopup="dialog"
           aria-label={`${getTitle(alert)}: ${displayMessage}. Press Enter to view details`}
           onClick={(event) => onOpen(alert, event.currentTarget)}

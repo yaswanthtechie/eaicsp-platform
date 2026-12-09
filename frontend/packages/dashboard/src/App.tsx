@@ -329,7 +329,7 @@ function DashboardApp({
     pendingAlertsRef.current.push(data);
 
     if (alertFlushTimerRef.current === null) {
-      alertFlushTimerRef.current = window.setTimeout(() => {
+      alertFlushTimerRef.current = window.requestAnimationFrame(() => {
         alertFlushTimerRef.current = null;
 
         const batch = pendingAlertsRef.current;
@@ -340,14 +340,14 @@ function DashboardApp({
         startTransition(() => {
           setAlerts((prev) => mergeAlerts(prev, batch));
         });
-      }, 1000);
+      });
     }
   }, []);
 
   useEffect(() => {
     return () => {
       if (alertFlushTimerRef.current !== null) {
-        window.clearTimeout(alertFlushTimerRef.current);
+        window.cancelAnimationFrame(alertFlushTimerRef.current);
       }
 
       alertFlushTimerRef.current = null;
