@@ -1353,3 +1353,25 @@ report.passed      # bool
 report.findings    # list of {file, row, column, value, rule, message}
 report.warehouse_iata
 ```
+
+## Client load-to-load diff
+
+A client file can pass schema validation and still be wrong (e.g., half the rows missing, prices shifted 10x, or an unexpected warehouse code). The `diff` check compares each incoming load against the previous load using `spec.yaml` (read-only) and per-environment thresholds in `configs/<env>/load_diff.yaml`.
+
+### What is checked
+- **Row count change %:** Flags sudden drops or spikes against configurable `warn` / `fail` thresholds.
+- **Null rate change:** Tracks percentage-point shifts in nulls per column.
+- **Numeric columns:** Flags mean and p95 shifts, plus values falling outside the previous `[min, max]` range by more than `out_of_range_margin_pct`.
+- **Text code columns:** Flags new unseen values (`warn`) and disappeared values (`info`).
+- **First load:** If `--previous` is omitted or does not exist, emits an `info` baseline report and exits `0` with no failures.
+
+### How to run
+```bash
+python -m data_validator.validate_cli diff \
+  --current path/to/current_load.csv \
+  --previous path/to/previous_load.csv \
+  --spec data-platform/etl/client_ingest/spec.yaml \
+  --config configs/dev/load_diff.yaml \
+  --output-json reports/load_diff.json \
+  --output-md reports/load_diff.md
+```

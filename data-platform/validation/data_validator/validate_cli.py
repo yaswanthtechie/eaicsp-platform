@@ -15,6 +15,7 @@ import pandas as pd
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from data_validator.load_diff import LoadDiffConfig, LoadDiffer
 from data_validator.validator import DataValidator, SecurityError, resolve_env_path
 
 # --- Configuration Constants ---
@@ -58,8 +59,48 @@ def setup_logger(log_level: str = DEFAULT_LOG_LEVEL, enable_file_logging: bool =
 logger = logging.getLogger(__name__)
 
 
+def _build_diff_parser() -> argparse.ArgumentParser:
+    """Builds the argument parser for the `diff` subcommand."""
+    diff_parser = argparse.ArgumentParser(
+        prog="validate_cli.py diff",
+        description="Compare current client load against previous load.",
+    )
+    diff_parser.add_argument("--current", type=Path, required=True, help="Path to current CSV file.")
+    diff_parser.add_argument(
+        "--previous", type=Path, default=None, help="Path to previous CSV file (optional for first load)."
+    )
+    diff_parser.add_argument("--spec", type=Path, default=None, help="Path to read-only spec.yaml.")
+    diff_parser.add_argument(
+        "--config",
+        type=Path,
+        default=PROJECT_ROOT / "configs" / "dev" / "load_diff.yaml",
+        help="Path to load_diff.yaml config.",
+    )
+    diff_parser.add_argument("--output-json", type=Path, default=None, help="Path to write JSON report.")
+    diff_parser.add_argument("--output-md", type=Path, default=None, help="Path to write Markdown report.")
+    diff_parser.add_argument("--log-to-file", action="store_true", help="Enable timestamped file logging.")
+    diff_parser.add_argument(
+        "--env",
+        type=str,
+        default=os.getenv("VALIDATOR_ENV"),
+        help="Target environment (e.g., dev, staging, prod). Overrides VALIDATOR_ENV.",
+    )
+    return diff_parser
+
+
 def parse_args(args: Optional[list[str]] = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Standalone Quality Gate CLI")
+    raw_args = sys.argv[1:] if args is None else args
+
+    # Route `diff` subcommand without breaking existing top-level flags
+    if raw_args and raw_args[0] == "diff":
+        diff_parser = _build_diff_parser()
+        parsed = diff_parser.parse_args(raw_args[1:])
+        parsed.command = "diff"
+        return parsed
+
+    parser = argparse.ArgumentParser(
+        description="Standalone Quality Gate CLI (use `diff --help` for load-to-load comparison)"
+    )
     parser.add_argument("--file", type=Path, required=True, help="Path to input CSV")
     parser.add_argument("--config", type=Path, default=PROJECT_ROOT / "configs" / "dev" / "sales_rules.yaml",
                         help="Path to YAML rules")
@@ -80,7 +121,60 @@ def parse_args(args: Optional[list[str]] = None) -> argparse.Namespace:
                         help="Override the YAML global_max_duration_seconds SLA.")
     parser.add_argument("--env", type=str, default=os.getenv("VALIDATOR_ENV"),
                         help="Target environment (e.g., dev, staging, prod). Overrides VALIDATOR_ENV.")
-    return parser.parse_args(args)
+    parsed = parser.parse_args(raw_args)
+    parsed.command = "validate"
+    return parsed
+
+
+def run_diff_command(args: argparse.Namespace) -> int:
+    """Executes the `diff` subcommand and returns an integer exit code."""
+    config_path: Path = resolve_env_path(args.config, args.env)
+    current_path: Path = args.current
+
+    if not config_path.is_file():
+        logger.error("Diff config file does not exist or is not a file: %s", config_path)
+        return EXIT_TOOL_ERROR
+
+    if not current_path.is_file():
+        logger.error("Current input file does not exist or is not a file: %s", current_path)
+        return EXIT_TOOL_ERROR
+
+    try:
+        config = LoadDiffConfig.from_yaml(config_path)
+        differ = LoadDiffer(config=config, spec_path=args.spec)
+        report = differ.compare_files(current_path=current_path, previous_path=args.previous)
+
+        if args.output_json:
+            args.output_json.parent.mkdir(parents=True, exist_ok=True)
+            args.output_json.write_text(report.to_json(indent=JSON_INDENT), encoding=ENCODING)
+            logger.info("Diff JSON report generated at: %s", args.output_json)
+
+        if args.output_md:
+            args.output_md.parent.mkdir(parents=True, exist_ok=True)
+            args.output_md.write_text(report.to_markdown(), encoding=ENCODING)
+            logger.info("Diff Markdown report generated at: %s", args.output_md)
+
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, ValueError, OSError) as e:
+        logger.exception("Load diff execution failed: %s", e)
+        return EXIT_TOOL_ERROR
+
+    print(report.to_markdown())
+    if report.status == "FAIL":
+        logger.error(
+            "Load diff FAILED (%d fail, %d warn, %d info).",
+            report.counts["fail"],
+            report.counts["warn"],
+            report.counts["info"],
+        )
+        return EXIT_VALIDATION_FAILED
+
+    logger.info(
+        "Load diff PASSED (%d fail, %d warn, %d info).",
+        report.counts["fail"],
+        report.counts["warn"],
+        report.counts["info"],
+    )
+    return EXIT_SUCCESS
 
 
 def export_report(report: Any, output_path: Path) -> None:
@@ -137,6 +231,10 @@ def main(cli_args: Optional[list[str]] = None) -> int:
     args = parse_args(cli_args)
     # Initialize the handlers when the script actually runs
     setup_logger(os.getenv("LOG_LEVEL", DEFAULT_LOG_LEVEL), enable_file_logging=args.log_to_file)
+
+    # --- INTERCEPT: LOAD DIFF SUBCOMMAND ---
+    if getattr(args, "command", "validate") == "diff":
+        return run_diff_command(args)
 
     input_path: Path = args.file
     # Resolve the config path dynamically based on the environment
