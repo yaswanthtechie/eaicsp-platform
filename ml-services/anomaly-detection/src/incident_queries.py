@@ -1,0 +1,336 @@
+"""
+Read-only queries over the anomaly and incident history (R16-K5).
+
+Used by the query API (src/query_routes.py). The batch jobs write the tables
+(src/sales_incident_store.py); this module only reads them, and is built so a
+read can never get in the way of a job:
+
+* its own engine and small connection pool (not the batch job's);
+* every read is one read-only snapshot transaction (REPEATABLE READ, READ ONLY
+  on Postgres), so the page and its total agree and nothing is locked: no row
+  locks, no FOR UPDATE, no advisory lock (the jobs take that one);
+* a statement timeout and a lock timeout, so a slow read is stopped instead of
+  piling up;
+* parameterized queries built with SQLAlchemy Core; filter values are never
+  put into SQL text.
+"""
+
+import threading
+from datetime import UTC
+
+import sqlalchemy as sa
+
+from . import config
+from .sales_incident_store import (
+    IncidentDatabaseNotConfigured,
+    incident_days,
+    incidents,
+)
+
+STATES = ("open", "updated", "resolved")
+TYPES = ("spike", "drop", "shipment_delay")
+SEVERITIES = ("low", "medium", "high")
+
+_engine = None
+_lock = threading.Lock()
+
+
+def database_url(environ=None):
+    """ANOMALY_API_DATABASE_URL, else ANOMALY_DATABASE_URL; never from code."""
+
+    import os
+
+    environ = os.environ if environ is None else environ
+    url = environ.get(config.QUERY_API_DATABASE_ENV) or environ.get(
+        config.INCIDENT_DATABASE_ENV
+    )
+
+    if not url:
+        raise IncidentDatabaseNotConfigured(
+            f"{config.QUERY_API_DATABASE_ENV} or {config.INCIDENT_DATABASE_ENV} "
+            "is not set; see .env.example."
+        )
+
+    return url
+
+
+def make_read_engine(url=None):
+    """An engine for reading: a small pool of its own."""
+
+    url = url or database_url()
+    pool = (
+        {}
+        if url.startswith("sqlite")
+        else {
+            "pool_size": config.QUERY_API_POOL_SIZE,
+            "max_overflow": config.QUERY_API_MAX_OVERFLOW,
+        }
+    )
+
+    return sa.create_engine(url, pool_pre_ping=True, **pool)
+
+
+def get_read_engine():
+    """The shared reading engine, made on first use."""
+
+    global _engine
+
+    with _lock:
+        if _engine is None:
+            _engine = make_read_engine()
+
+        return _engine
+
+
+def close_read_engine():
+    global _engine
+
+    with _lock:
+        if _engine is not None:
+            _engine.dispose()
+            _engine = None
+
+
+class ReadSnapshot:
+    """One read-only snapshot transaction: `with ReadSnapshot(engine) as conn`."""
+
+    def __init__(self, engine):
+        self.engine = engine
+        self.conn = None
+
+    def __enter__(self):
+        self.conn = self.engine.connect()
+
+        try:
+            if self.conn.dialect.name == "postgresql":
+                # First statement of the transaction.
+                self.conn.execute(
+                    sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                )
+                for name, milliseconds in (
+                    ("statement_timeout", config.QUERY_API_STATEMENT_TIMEOUT_MS),
+                    ("lock_timeout", config.QUERY_API_LOCK_TIMEOUT_MS),
+                ):
+                    self.conn.execute(
+                        sa.text("SELECT set_config(:name, :value, true)"),
+                        {"name": name, "value": str(milliseconds)},
+                    )
+        except Exception:
+            self.conn.close()
+            raise
+
+        return self.conn
+
+    def __exit__(self, *exc):
+        # Nothing was written: roll back (also releases the snapshot).
+        self.conn.rollback()
+        self.conn.close()
+
+
+def _scope(row_type, origin_city):
+    if row_type != "shipment_delay":
+        return None
+
+    return "lane" if origin_city else "carrier"
+
+
+def _utc(value):
+    """A timestamp as UTC (a database that drops the zone gives it back)."""
+
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+
+    return value
+
+
+def _incident(row):
+    return {
+        "incident_id": row["incident_id"],
+        "type": row["type"],
+        "state": row["state"],
+        "severity": row["severity"],
+        "scope": _scope(row["type"], row["origin_city"]),
+        "sku_id": row["sku_id"],
+        "warehouse_id": row["warehouse_id"],
+        "carrier": row["carrier"],
+        "origin_city": row["origin_city"],
+        "first_seen": row["first_seen"],
+        "last_seen": row["last_seen"],
+        "anomaly_count": row["anomaly_count"],
+        "resolved_on": row["resolved_on"],
+        "created_at": _utc(row["created_at"]),
+        "updated_at": _utc(row["updated_at"]),
+    }
+
+
+def _equal(column, value):
+    return column == value
+
+
+def list_anomalies(
+    engine,
+    *,
+    type=None,
+    sku_id=None,
+    warehouse_id=None,
+    severity=None,
+    date_from=None,
+    date_to=None,
+    limit=config.QUERY_API_DEFAULT_LIMIT,
+    offset=0,
+):
+    """
+    The stored anomaly days, newest first (then incident id), as
+    {"items": [...], "total": n}. severity is the severity of the day. Filters
+    that are None are not applied; type, sku_id and warehouse_id are those of
+    the incident the day belongs to.
+    """
+
+    conditions = []
+
+    for column, value in (
+        (incidents.c.type, type),
+        (incidents.c.sku_id, sku_id),
+        (incidents.c.warehouse_id, warehouse_id),
+        (incident_days.c.severity, severity),
+    ):
+        if value is not None:
+            conditions.append(_equal(column, value))
+
+    if date_from is not None:
+        conditions.append(incident_days.c.day >= date_from)
+
+    if date_to is not None:
+        conditions.append(incident_days.c.day <= date_to)
+
+    source = incident_days.join(
+        incidents, incident_days.c.incident_id == incidents.c.incident_id
+    )
+    query = (
+        sa.select(
+            incident_days.c.incident_id,
+            incident_days.c.day,
+            incident_days.c.severity,
+            incidents.c.type,
+            incidents.c.sku_id,
+            incidents.c.warehouse_id,
+            incidents.c.carrier,
+            incidents.c.origin_city,
+        )
+        .select_from(source)
+        .where(*conditions)
+        .order_by(incident_days.c.day.desc(), incident_days.c.incident_id)
+        .limit(limit)
+        .offset(offset)
+    )
+    count = sa.select(sa.func.count()).select_from(source).where(*conditions)
+
+    with ReadSnapshot(engine) as conn:
+        total = conn.execute(count).scalar()
+        rows = conn.execute(query).mappings().all()
+
+    return {
+        "items": [
+            {
+                "incident_id": row["incident_id"],
+                "type": row["type"],
+                "scope": _scope(row["type"], row["origin_city"]),
+                "sku_id": row["sku_id"],
+                "warehouse_id": row["warehouse_id"],
+                "carrier": row["carrier"],
+                "origin_city": row["origin_city"],
+                "day": row["day"],
+                "severity": row["severity"],
+            }
+            for row in rows
+        ],
+        "total": total,
+    }
+
+
+def list_incidents(
+    engine,
+    *,
+    state=None,
+    type=None,
+    severity=None,
+    sku_id=None,
+    warehouse_id=None,
+    limit=config.QUERY_API_DEFAULT_LIMIT,
+    offset=0,
+):
+    """
+    The incidents, open ones first: incidents not resolved yet (state open or
+    updated) come before resolved ones, and inside each group the one seen
+    last comes first (then the one that started last, then the id).
+    Returns {"items": [...], "total": n}.
+    """
+
+    conditions = []
+
+    for column, value in (
+        (incidents.c.state, state),
+        (incidents.c.type, type),
+        (incidents.c.severity, severity),
+        (incidents.c.sku_id, sku_id),
+        (incidents.c.warehouse_id, warehouse_id),
+    ):
+        if value is not None:
+            conditions.append(_equal(column, value))
+
+    resolved_last = sa.case((incidents.c.state == "resolved", 1), else_=0)
+    query = (
+        sa.select(incidents)
+        .where(*conditions)
+        .order_by(
+            resolved_last,
+            incidents.c.last_seen.desc(),
+            incidents.c.first_seen.desc(),
+            incidents.c.incident_id,
+        )
+        .limit(limit)
+        .offset(offset)
+    )
+    count = sa.select(sa.func.count()).select_from(incidents).where(*conditions)
+
+    with ReadSnapshot(engine) as conn:
+        total = conn.execute(count).scalar()
+        rows = conn.execute(query).mappings().all()
+
+    return {"items": [_incident(row) for row in rows], "total": total}
+
+
+def get_incident(engine, incident_id):
+    """
+    One incident with its anomaly days (newest first), or None when there is
+    no such incident.
+    """
+
+    with ReadSnapshot(engine) as conn:
+        row = (
+            conn.execute(
+                sa.select(incidents).where(incidents.c.incident_id == incident_id)
+            )
+            .mappings()
+            .first()
+        )
+
+        if row is None:
+            return None
+
+        days = (
+            conn.execute(
+                sa.select(incident_days.c.day, incident_days.c.severity)
+                .where(incident_days.c.incident_id == incident_id)
+                .order_by(incident_days.c.day.desc())
+            )
+            .mappings()
+            .all()
+        )
+
+    detail = _incident(row)
+    detail["anomalies"] = [
+        {"day": day["day"], "severity": day["severity"]} for day in days
+    ]
+
+    return detail

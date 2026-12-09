@@ -218,3 +218,38 @@ SHIPMENT_INCIDENT_COOLDOWN_DAYS = 14
 # ingest database (read-only, SELECT only). The URL comes from the environment,
 # never from code: CLIENT_INGEST_DATABASE_URL (see .env.example).
 CLIENT_INGEST_DATABASE_ENV = "CLIENT_INGEST_DATABASE_URL"
+
+
+# Query API for anomaly and incident history (R16-K5)
+# GET /api/v1/anomalies, GET /api/v1/incidents, GET /api/v1/incidents/{id}.
+
+# The calling services must send a Platform-issued service API key in the
+# X-API-Key header (docs/architecture/service-api-keys.md). The key is checked
+# with Platform (POST /api/v1/auth/service-verify), at PLATFORM_SERVICE_URL.
+QUERY_API_PLATFORM_URL_ENV = "PLATFORM_SERVICE_URL"
+QUERY_API_PLATFORM_URL_DEFAULT = "http://127.0.0.1:8005"
+QUERY_API_PLATFORM_TIMEOUT_SECONDS = 3.0
+
+# Service identities allowed to read the history (comma separated, from the
+# environment ANOMALY_API_ALLOWED_SERVICES). A valid key of any other service
+# gets 403. The history is read-only data, so the default is the gateway (for
+# the dashboard) and the two services that already call other services.
+QUERY_API_ALLOWED_SERVICES_ENV = "ANOMALY_API_ALLOWED_SERVICES"
+QUERY_API_ALLOWED_SERVICES_DEFAULT = "gateway-bff,inventory,supplier-portal"
+
+# Reading uses its own connection pool, never the batch job's. The URL is
+# ANOMALY_API_DATABASE_URL when set (a read-only user or a replica is the best
+# choice), else ANOMALY_DATABASE_URL.
+QUERY_API_DATABASE_ENV = "ANOMALY_API_DATABASE_URL"
+QUERY_API_POOL_SIZE = 3
+QUERY_API_MAX_OVERFLOW = 2
+
+# A read never waits long: a statement over this many milliseconds is stopped,
+# and waiting for a lock is capped. Reads take no lock a writer waits for
+# (read-only snapshot transaction, no row locks, no advisory lock).
+QUERY_API_STATEMENT_TIMEOUT_MS = 5000
+QUERY_API_LOCK_TIMEOUT_MS = 500
+
+# Pages: limit defaults to 50 and is at most 500.
+QUERY_API_DEFAULT_LIMIT = 50
+QUERY_API_MAX_LIMIT = 500
