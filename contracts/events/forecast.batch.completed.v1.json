@@ -9,6 +9,7 @@
     {
       "properties": {
         "event_type": { "const": "forecast.batch.completed" },
+        "event_version": { "const": 1 },
         "producer": { "const": "demand-forecast-service" },
         "payload": {
           "type": "object",
