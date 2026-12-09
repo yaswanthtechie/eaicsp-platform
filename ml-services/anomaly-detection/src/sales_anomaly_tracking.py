@@ -183,10 +183,16 @@ def log_run(
     texts=None,
     tags=None,
     register=False,
+    experiment=None,
+    sales_params=True,
 ):
     """
     Log one run. Returns {"run_id": ..., "model_version": ...}, or None when
     MLFLOW_TRACKING_URI is not set. model_version is None unless register=True.
+
+    experiment: the MLflow experiment (default: the sales one). sales_params:
+    log the sales thresholds and drift settings too (False for another
+    detector, which passes its own thresholds in params).
 
     severities: flagged days by severity, {"high": n, "medium": n, "low": n}.
     texts: {artifact file name: text}, e.g. the drift report HTML.
@@ -206,9 +212,12 @@ def log_run(
     import mlflow
 
     mlflow.set_tracking_uri(uri)
-    mlflow.set_experiment(EXPERIMENT)
+    mlflow.set_experiment(experiment or EXPERIMENT)
 
-    all_params = {**thresholds(), **drift_settings(), **(params or {})}
+    all_params = {
+        **({**thresholds(), **drift_settings()} if sales_params else {}),
+        **(params or {}),
+    }
     all_params["data_start"] = data_start
     all_params["data_end"] = data_end
 

@@ -2712,6 +2712,92 @@ Incident tracking runs before the `anomaly.sales.detected` events are sent, but 
 - The cause of a drop (R16-K2) is on the `anomaly.sales.detected` event, not on the incident event.
 - Dashboards and consumers do not show incidents yet; that is a separate issue for their owner.
 
+# Round 16 - Shipment delay anomalies by carrier and lane (#453)
+
+Catches a carrier or a route that suddenly gets slower than its own normal pattern, before it shows up as late stock. A slow carrier or lane becomes **one incident** (type `shipment_delay`) in the same incident system as the sales anomalies, not one alert a week.
+
+## Input
+
+Shipment history in the client format (`data-platform/etl/client_ingest/spec.yaml`, entity `shipment_history`), read the same way as the sales files: `--input` is one staging CSV or a folder of CSVs, read as text. Used columns: `carrier_name`, `origin_city`, `dispatch_date`, `planned_delivery_date`, `actual_delivery_date`, `shipment_id`, and the destination warehouse as `warehouse_id` (canonical, e.g. `WH-BOM-01`) or `destination_warehouse_code` (client code, e.g. `MUM-01`); staged rows carry both and the canonical one wins, as for the sales files. The detector does not change the client loader or the spec.
+
+`--staging-db` reads the same rows from the client ingest database instead (`client_ingest_staging`, entity `shipment_history`): one `SELECT` in a read-only transaction, URL from `CLIENT_INGEST_DATABASE_URL`, nothing is ever written to staging (checked on a real Postgres: a write in that transaction is refused).
+
+Left out and counted (each row once, for the first reason): `duplicates` (a `shipment_id` seen again; the last row wins), `missing_fields` (no carrier, origin or warehouse), `missing_actual` (no actual delivery date: still in transit), `bad_dates` (an invalid date, or delivered before it was dispatched). The run line and MLflow show all four.
+
+## The method, and why
+
+- **Delay** = actual minus planned delivery date in days, never below 0 (an early delivery is not a negative delay and must not cancel a late one).
+- **Week** = Monday to Sunday of the *actual* delivery date: that is the day the delay becomes known.
+- **Two kinds of series**: each **carrier** (all its lanes) and each **lane** (origin city to destination warehouse, all carriers). A carrier-wide slowdown can also show up on the lanes it runs on; those are separate incidents with their own keys.
+- **Baseline** for a week = the shipments of the 8 weeks before it. Only earlier weeks are used, so a later week can never change an earlier answer (tested). Weeks already flagged for that carrier or lane are left out of the baseline, so a five-week slowdown does not turn into its own normal after two weeks; a permanent shift is flagged for a while and stops once the history in the baseline has caught up with the new level.
+- **Flag** a week when its mean delay is at least `SHIPMENT_Z_LOW` (4) standard errors above the baseline mean **and** at least `SHIPMENT_MIN_EXCESS_DAYS` (1.5) days above it. The standard error is the spread of one shipment's delay in the baseline divided by the square root of this week's shipments, with the spread never below 1 day (`SHIPMENT_SD_FLOOR_DAYS`), so a very steady lane does not turn half a day into a huge score. Why a mean and a standard error: a week has only a handful of shipments, most on time and a few late, so the weekly mean is noisy and the score has to account for how many shipments it rests on; why also a minimum in days: a statistically clear change of a few hours is not something anyone acts on.
+- **Skipped, never flagged**: a carrier or lane with fewer than `SHIPMENT_MIN_WEEKLY_SHIPMENTS` (5) delivered shipments in that week, and a week whose baseline has fewer than 4 weeks with shipments or fewer than 20 shipments. Both are counted (`skipped_low_volume`, `skipped_no_baseline`).
+- **Severity** needs both the score and the extra days of its level:
+
+| severity | score at least | extra days at least |
+|---|---|---|
+| high | 10 | 4 |
+| medium | 6 | 2.5 |
+| low | 4 | 1.5 |
+
+Each flag carries its numbers: `baseline_delay_days`, `week_delay_days`, `shipments` (this week), `baseline_shipments`, `baseline_weeks`, `excess_days` and `score` (`--results-out` writes them to a CSV; MLflow gets the same CSV as an artifact).
+
+All numbers are in `src/config.py` (`SHIPMENT_*`) and checked at start-up (`ShipmentSettings`).
+
+## Incidents
+
+The flagged weeks feed the existing incident grouping with `type = shipment_delay` (`src/sales_incidents.py`, same lifecycle: open, updated, resolved, cooldown, one event per state change, re-run sends nothing). An incident is the flagged weeks of one **carrier** (`scope = carrier`) or one **lane** (`scope = lane`, origin city and canonical destination warehouse). A flag is dated the Monday of its week, so the numbers are in days but mean whole weeks: `SHIPMENT_INCIDENT_MAX_GAP_DAYS` 14 (one quiet week in between still joins), `SHIPMENT_INCIDENT_RESOLVE_AFTER_DAYS` 21 (three quiet weeks), `SHIPMENT_INCIDENT_COOLDOWN_DAYS` 14. `--last-days N` counts days of data, so use 14 or more.
+
+- A run only resolves incidents of its own family: a sales run never resolves a shipment incident and the other way round (tested).
+- A lane whose warehouse is only a client code (no canonical `WH-...`) is still flagged and counted, but cannot be an incident; it is counted in `skipped_ids`, as for the sales incidents.
+- **Tables**: migration `002_shipment_delay_incidents` makes `sku_id` and `warehouse_id` nullable, adds `carrier` and `origin_city`, lets `type` be `shipment_delay`, and adds a check so every row is complete for its type. Existing sales incidents are not changed. The downgrade deletes the shipment delay incidents (the old tables cannot hold them).
+- **Contract**: `contracts/events/anomaly.incident.v1.json` gets the `type` value `shipment_delay` and the optional fields `scope`, `carrier` and `origin_city` (new fields only; sales incidents are unchanged). `sku_id` and `warehouse_id` move from the plain `required` list to a conditional one: they are still required for every `spike` or `drop` incident, and a `shipment_delay` incident requires `scope` and `carrier`, or `scope`, `origin_city` and `warehouse_id`. Partition key for shipment incidents: `carrier|<carrier>` or `lane|<origin city>|<warehouse>`.
+
+## Run it
+
+From `ml-services/anomaly-detection`:
+
+    python -m src.shipment_delay_batch --input <staging shipment file or folder>
+    python -m src.shipment_delay_batch --input <shipments.csv> --results-out output/shipment_delay_flags.csv
+    python -m alembic upgrade head
+    python -m src.shipment_delay_batch --input <shipments.csv> --incidents --last-days 14
+    python -m src.shipment_delay_batch --input <shipments.csv> --incidents --no-kafka --incident-events-log output/incident_events.jsonl --last-days 14
+    python -m src.shipment_delay_batch --staging-db --incidents --dry-run
+
+The run line shows the shipments used and left out (with the reason), the weeks scored, the weeks skipped, the flags by severity, and with `--incidents` the incident counts. Without `--incidents` nothing is stored or published.
+
+## MLflow
+
+Every run is logged when `MLFLOW_TRACKING_URI` is set, to the experiment `anomaly-detection-r16-shipment-delay` (run `shipment-delay-batch`; the evaluation logs `shipment-delay-eval`): the thresholds as parameters, the data range, the rows read, used and left out (by reason), weeks scored and skipped, flags by scope and by severity (`anomalies_high/medium/low/total`), the incident counts, and the flags CSV. An MLflow problem is a warning and never stops the job.
+
+## Evaluation on synthetic data with planted slowdowns
+
+`python -m src.shipment_delay_eval` (synthetic only; `--calibrate` runs clean data). The generator makes 6 carriers, 4 origin cities, 5 warehouses and 40 weeks of shipments in the client format; every carrier and lane has its own normal pattern (most shipments on time, some late by a few days). Each seed plants 6 slowdowns, each on a carrier or on a lane, for 2 to 5 weeks, adding 1 to 6 days to every shipment of it, starting after the detector has had 14 weeks to learn the pattern. Only carriers and lanes busy enough to be scored are planted (the others are skipped by design and cannot be caught). *Caught* = a planted slowdown with a flag of the same carrier or lane in its weeks; a *false alarm* = a flag on a week where fewer than 20% of the shipments were slowed (a carrier slowdown also slows the lanes it runs on, and flags on those are real).
+
+The thresholds were chosen on clean data (calibration seeds 11 to 15) for a false-alarm budget of about 2 per 1000 scored weeks, and then evaluated on different seeds (101 to 105), so the numbers below are not fitted to them:
+
+| data | seeds | planted | caught | false alarms | scored weeks | false alarms per 1000 |
+|---|---|---|---|---|---|---|
+| clean, nothing planted (calibration) | 11-15 | 0 | | 4 | 3,499 | 1.14 |
+| planted slowdowns (evaluation) | 101-105 | 30 | **28** (recall 0.933) | **2** | 3,334 | 0.60 |
+
+On the evaluation seeds the first flag came 0.07 weeks after the start of a slowdown on average (almost always in its first week), and the 5 seeds flagged 146 carrier-weeks and lane-weeks (34 high, 49 medium, 63 low). The two misses are both slowdowns of **1 extra day**, below the 1.5 days a week must exceed its baseline by. Tuning on seeds 21 to 25 gave the same picture: lowering the minimum to 1 day catches them but doubles the false alarms on clean data, so the 1.5 days stay as the stated limit.
+
+The synthetic client sample (`data-platform/etl/client_ingest/samples/client_format/shipment_history.csv`, copied to `tests/fixtures/`) has 353 shipments over a year: 12 have no actual delivery date and 1 has a bad date; its carriers and lanes are all below 5 shipments a week, so every week is skipped and nothing is flagged, as intended.
+
+## Tests
+
+`tests/test_shipment_delay.py`: a steady lane is not flagged; a planted slowdown is flagged (carrier and lane) with its numbers; low-volume series and weeks without history are skipped and counted; rows without an actual delivery date are excluded and counted (and the other bad rows, once each); only past data is used (a later mess does not change earlier weeks); flagged weeks are left out of the baseline; severity needs the score and the days; the staging reader only reads; five slow weeks are one incident per carrier and per lane, with the lifecycle open, updated, resolved, the gap, the cooldown (low held, high opened), and a re-run that changes and sends nothing; sales and shipment runs do not resolve each other; real events match `contracts/events/anomaly.incident.v1.json`; the job, its MLflow logging and the evaluation. `tests/test_sales_incidents_postgres.py` also runs migration 002 on a real Postgres (up, down, the completeness check, a slow carrier end to end).
+
+## Not done / limits
+
+- Two incidents for one problem are possible: a carrier that is slow on every lane gives a carrier incident and, where the lanes are busy enough, lane incidents too. They are separate on purpose (different owners: carrier contract vs route); a consumer can join them on the carrier.
+- A week with fewer than 5 shipments is skipped, so a small carrier or lane can be slow without a flag; lower `SHIPMENT_MIN_WEEKLY_SHIPMENTS` to include them at the price of noisier scores.
+- The last week of the data can be partial; the volume minimum is what protects it.
+- Thresholds are calibrated on synthetic data only; there is no labelled real delay history yet.
+- The anomaly CI workflow has no Postgres service (issue #452), so the Postgres tests run locally only.
+- No dashboard or consumer shows `shipment_delay` incidents yet; that is for their owners.
+
 # Future Improvements
 
 Potential future enhancements include:
