@@ -2029,3 +2029,79 @@ Run it from `frontend/packages/dashboard`:
 ```powershell
 npm run e2e
 ```
+
+# R16 [C4] — Dashboard Performance at Scale
+
+## Overview
+
+Improved the Executive Dashboard's ability to handle large numbers of real-time alerts while preserving the existing alert interactions and accessibility behavior.
+
+### 1. Virtualized Alerts Panel
+
+- Added virtualization to the Alerts Panel using `react-window`.
+- Only the rows required for the visible scroll area are rendered instead of rendering the complete alert list.
+- Preserved severity sorting, severity filtering, alert details drawer interactions, and keyboard navigation.
+- Retained the existing screen-reader announcement behavior and focus restoration when the drawer closes.
+
+### 2. Batched WebSocket Alert Updates
+
+- Incoming alerts are accumulated in a pending batch before updating React state.
+- The batch is processed together using `mergeAlerts()` and `startTransition()`.
+- This avoids triggering a separate React state update for every incoming alert.
+- The current batch flush interval is 1000 ms.
+
+### 3. Configurable Alert Memory Limit
+
+The maximum number of alerts retained in memory is configurable through:
+
+```env
+VITE_MAX_ALERTS=10000
+```
+- The default limit is 10,000 alerts.
+- When the limit is reached, older alerts are removed first.
+- ETA updates are deduplicated by shipment ID, and the newest valid prediction is retained.
+- The alert limit is applied to both individual and batched updates.
+
+The configuration is implemented in `src/config/alerts.ts`, and alert merging is handled in `src/utils/mergeAlert.ts`.
+
+### 4. Code Splitting and Memoization
+
+- Lazy-loaded heavier dashboard views and chart components to reduce the initial JavaScript loading requirement.
+- Applied memoization to selected dashboard components to avoid unnecessary rendering.
+- Added React Profiler instrumentation to measure component rendering during dashboard interactions.
+
+### 5. Large-Scale Performance E2E Test
+
+Added a performance scenario to:
+
+`e2e/dashboard.mocked.spec.ts`
+
+The scenario verifies:
+
+- Loading 10,000 synthetic alerts.
+- Sending approximately 50 incoming messages per second for 30 seconds.
+- Keeping the number of rendered alert rows below 10 through virtualization.
+- Interacting with the severity filter while messages are arriving.
+- Measuring interaction input delay and checking that it remains below 100 ms.
+
+Run the performance scenario from `frontend/packages/dashboard`:
+
+```powershell
+npx playwright test -c playwright.mocked.config.ts -g "handles 10,000 alerts"
+```
+
+Run the complete mocked E2E suite:
+
+```powershell
+npm run e2e
+```
+
+### 6. Configuration
+
+The alert memory limit can be changed through `VITE_MAX_ALERTS` in the dashboard environment configuration.
+
+The default is 10,000. Invalid or non-positive values fall back to the default.
+
+### Outcome
+
+The dashboard now supports a configurable 10,000-alert memory limit, batched incoming alert updates, and virtualized alert rendering. The mocked Playwright performance scenario verifies the dashboard under a sustained synthetic alert stream without changing existing backend contracts or endpoints.

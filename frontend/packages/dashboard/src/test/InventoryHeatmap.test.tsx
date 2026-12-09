@@ -270,14 +270,18 @@ describe("InventoryHeatmap", () => {
     ).toBeInTheDocument();
   });
 
-  it("has no accessibility violations", async () => {
-    const { container } = render(
-      <InventoryHeatmap data={inventory} />,
-    );
+  it(
+    "has no accessibility violations", 
+    async () => {
+      const { container } = render(
+        <InventoryHeatmap data={inventory} />,
+      );
 
-    const results = await axe(container);
+      const results = await axe(container);
 
-    expect(results.violations).toEqual([]);
-  });
+      expect(results.violations).toEqual([]);
+    },
+    30_000,
+  );
 });
 

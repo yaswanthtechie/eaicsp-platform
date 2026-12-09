@@ -8,9 +8,6 @@ const contractsPath = path.resolve(
   "../../../contracts/events/examples",
 );
 
-// Event types with no contract example yet; the fixture follows the producer code.
-const NO_EXAMPLE_YET = new Set(["inventory.stock.low"]);
-
 const examples = new Map<string, { payload: Record<string, unknown> }>(
   readdirSync(contractsPath)
     .filter((file) => file.endsWith(".json"))
@@ -24,8 +21,6 @@ const examples = new Map<string, { payload: Record<string, unknown> }>(
 
 describe("Alert event fixtures match their contract examples", () => {
   for (const fixture of Object.values(alertEventFixtures)) {
-    if (NO_EXAMPLE_YET.has(fixture.event_type)) continue;
-
     it(fixture.event_type, () => {
       const example = examples.get(fixture.event_type);
 
