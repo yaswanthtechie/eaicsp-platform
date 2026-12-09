@@ -5,6 +5,8 @@ import logging
 import numpy as np
 import pandas as pd
 
+from .rolling_backtest_config import COLD_START_SCALE_MIN_WEEKS
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -16,6 +18,7 @@ def forecast_category_warehouse_cold_start(
     cutoff,
     horizon_days: int = 28,
     min_history_weeks: int = 12,
+    scale_min_weeks: float = COLD_START_SCALE_MIN_WEEKS,
 ) -> pd.DataFrame:
     """Forecast a short-history SKU from category/warehouse weekday patterns.
 
@@ -129,7 +132,11 @@ def forecast_category_warehouse_cold_start(
         if not target_history.empty
         else 0.0
     )
-    scale = target_mean / peer_mean if target_mean > 0 and peer_mean > 0 else 1.0
+    scale = (
+        target_mean / peer_mean
+        if target_weeks >= scale_min_weeks and target_mean > 0 and peer_mean > 0
+        else 1.0
+    )
 
     future_dates = pd.date_range(
         start=cutoff + pd.Timedelta(days=1),

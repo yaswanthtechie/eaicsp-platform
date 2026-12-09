@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+
 from src.rolling_backtest_baselines import (
     calculate_forecast_metrics,
     moving_average_forecast,

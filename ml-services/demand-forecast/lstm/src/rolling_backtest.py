@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 from pathlib import Path
 
@@ -14,6 +15,38 @@ from prophet import Prophet
 from torch import nn
 from torch.utils.data import DataLoader
 from xgboost import XGBRegressor
+
+PROPHET_SRC = Path(__file__).resolve().parents[2] / "prophet" / "src"
+
+
+def load_shared_module(module_name: str):
+    module_path = PROPHET_SRC / f"{module_name}.py"
+    spec = importlib.util.spec_from_file_location(
+        f"r16_shared_{module_name}", module_path
+    )
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load shared module: {module_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_baselines = load_shared_module("rolling_backtest_baselines")
+_config = load_shared_module("rolling_backtest_config")
+
+calculate_forecast_metrics = _baselines.calculate_forecast_metrics
+moving_average_forecast = _baselines.moving_average_forecast
+seasonal_naive_forecast = _baselines.seasonal_naive_forecast
+
+R16_LOOKBACK = _config.R16_LOOKBACK
+R16_LSTM_EPOCHS = _config.R16_LSTM_EPOCHS
+R16_LSTM_PATIENCE = _config.R16_LSTM_PATIENCE
+ROLLING_BACKTEST_FOLDS = _config.ROLLING_BACKTEST_FOLDS
+ROLLING_BACKTEST_HORIZON_DAYS = _config.ROLLING_BACKTEST_HORIZON_DAYS
+ROLLING_BACKTEST_MIN_TRAIN_DAYS = _config.ROLLING_BACKTEST_MIN_TRAIN_DAYS
+ROLLING_BACKTEST_SEED = _config.ROLLING_BACKTEST_SEED
+ROLLING_BACKTEST_STEP_DAYS = _config.ROLLING_BACKTEST_STEP_DAYS
+
 
 from src.common import fit_with_early_stopping
 from src.global_data import load_global_data
@@ -32,50 +65,15 @@ DATA_PATH = Path(
 )
 OUTPUT_PATH = Path(__file__).resolve().parents[1] / "output" / "r16_backtest.csv"
 
-FOLDS = int(os.getenv("ROLLING_BACKTEST_FOLDS", "3"))
-HORIZON = int(os.getenv("ROLLING_BACKTEST_HORIZON_DAYS", "28"))
-STEP = int(os.getenv("ROLLING_BACKTEST_STEP_DAYS", "28"))
-MIN_TRAIN_DAYS = int(os.getenv("ROLLING_BACKTEST_MIN_TRAIN_DAYS", "365"))
-LOOKBACK = int(os.getenv("R16_LOOKBACK", "45"))
-EPOCHS = int(os.getenv("R16_LSTM_EPOCHS", "10"))
-PATIENCE = int(os.getenv("R16_LSTM_PATIENCE", "3"))
-SEED = int(os.getenv("ROLLING_BACKTEST_SEED", "42"))
+FOLDS = ROLLING_BACKTEST_FOLDS
+HORIZON = ROLLING_BACKTEST_HORIZON_DAYS
+STEP = ROLLING_BACKTEST_STEP_DAYS
+MIN_TRAIN_DAYS = ROLLING_BACKTEST_MIN_TRAIN_DAYS
+LOOKBACK = R16_LOOKBACK
+EPOCHS = R16_LSTM_EPOCHS
+PATIENCE = R16_LSTM_PATIENCE
+SEED = ROLLING_BACKTEST_SEED
 EXPERIMENT = "R16_Unified_Rolling_Backtest"
-
-
-def metrics(actual, predicted):
-    actual = np.asarray(actual, dtype=float)
-    predicted = np.asarray(predicted, dtype=float)
-    if len(actual) == 0 or len(actual) != len(predicted):
-        raise ValueError("Actual and predicted arrays must have equal nonzero length.")
-    if not np.isfinite(actual).all() or not np.isfinite(predicted).all():
-        raise ValueError("Metrics input contains non-finite values.")
-
-    errors = predicted - actual
-    nonzero = actual != 0
-    total = float(np.abs(actual).sum())
-
-    return {
-        "wape": float(np.abs(errors).sum() / total * 100) if total else float("nan"),
-        "mape": float(np.mean(np.abs(errors[nonzero] / actual[nonzero])) * 100)
-        if nonzero.any()
-        else float("nan"),
-        "bias": float(errors.mean()),
-        "mape_observations": int(nonzero.sum()),
-        "zero_actual_days_skipped": int((~nonzero).sum()),
-    }
-
-
-def seasonal_naive(history, horizon):
-    if len(history) < 7:
-        raise ValueError("Seasonal naive requires at least 7 history days.")
-    return np.resize(np.asarray(history, dtype=float)[-7:], horizon)
-
-
-def moving_average(history, horizon):
-    if len(history) < 7:
-        raise ValueError("Moving average requires at least 7 history days.")
-    return np.full(horizon, np.mean(np.asarray(history, dtype=float)[-7:]))
 
 
 def make_folds(first_date, last_date):
@@ -342,15 +340,17 @@ def run_backtest():
         actual = actual.reindex(forecast_dates, fill_value=0.0)
 
         forecasts = {
-            "seasonal_naive": seasonal_naive(history, HORIZON),
-            "moving_average": moving_average(history, HORIZON),
+            "seasonal_naive": seasonal_naive_forecast(history, HORIZON),
+            "moving_average": moving_average_forecast(history, HORIZON),
             "prophet": prophet_forecast(history, HORIZON),
             "xgboost": xgb_forecast(history, HORIZON),
             "lstm": lstm_prediction.reindex(forecast_dates).to_numpy(),
         }
 
         for model_name, prediction in forecasts.items():
-            score = metrics(actual.to_numpy(), prediction)
+            score = calculate_forecast_metrics(
+                actual, pd.Series(prediction, index=actual.index)
+            )
             row = {
                 "fold": fold_number,
                 "model": model_name,

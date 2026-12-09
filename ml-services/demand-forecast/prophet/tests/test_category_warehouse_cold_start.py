@@ -1,5 +1,6 @@
 import pandas as pd
 import pytest
+
 from src.category_warehouse_cold_start import (
     forecast_category_warehouse_cold_start,
 )
@@ -176,3 +177,61 @@ def test_hidden_history_cold_start_backtest(sample_data):
     assert pd.notna(wape)
     assert wape >= 0
     print(f"\nHidden-history cold-start WAPE: {wape:.2f}%")
+
+
+def test_scaling_disabled_below_minimum_history(sample_data):
+    sales, metadata = sample_data
+    cutoff = pd.Timestamp("2026-01-14")
+
+    target_rows = pd.DataFrame(
+        {
+            "date": pd.date_range("2026-01-01", periods=14, freq="D"),
+            "sku_id": "NEW",
+            "warehouse_id": "WH001",
+            "quantity_sold": 30.0,
+        }
+    )
+    sales = pd.concat([sales, target_rows], ignore_index=True)
+
+    result = forecast_category_warehouse_cold_start(
+        sales, metadata, "NEW", "WH001", cutoff, horizon_days=7
+    )
+
+    assert result["history_weeks"].iloc[0] == 2.0
+    assert result["scale"].eq(1.0).all()
+
+
+def test_scaling_enabled_at_minimum_history(sample_data):
+    sales, metadata = sample_data
+    cutoff = pd.Timestamp("2026-01-21")
+
+    target_rows = pd.DataFrame(
+        {
+            "date": pd.date_range("2026-01-01", periods=21, freq="D"),
+            "sku_id": "NEW",
+            "warehouse_id": "WH001",
+            "quantity_sold": 30.0,
+        }
+    )
+    sales = pd.concat([sales, target_rows], ignore_index=True)
+
+    peer_sales = sales[
+        sales["sku_id"].isin(["SKU001", "SKU002"])
+        & (sales["warehouse_id"] == "WH001")
+        & (sales["date"] <= cutoff)
+    ].copy()
+
+    peer_pattern = (
+        peer_sales.groupby(peer_sales["date"].dt.dayofweek)["quantity_sold"]
+        .mean()
+        .reindex(range(7))
+    )
+    expected_scale = 30.0 / float(peer_pattern.mean())
+
+    result = forecast_category_warehouse_cold_start(
+        sales, metadata, "NEW", "WH001", cutoff, horizon_days=7
+    )
+
+    assert result["history_weeks"].iloc[0] == 3.0
+    assert result["scale"].iloc[0] == pytest.approx(expected_scale)
+    assert result["scale"].iloc[0] != 1.0
