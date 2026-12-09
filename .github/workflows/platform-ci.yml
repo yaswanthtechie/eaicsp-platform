@@ -15,6 +15,8 @@ on:
     paths:
       - "services/platform/**"
       - ".github/workflows/platform-ci.yml"
+      - ".github/workflows/python-service-ci.yml"
+      - "contracts/**"
 
 permissions:
   contents: read
@@ -34,94 +36,78 @@ env:
 
 jobs:
   # ---------------------------------------------------------------
-  # GENERIC: every Python service keeps this job as is.
+  # GENERIC: quality, security, unit tests, Docker build & Trivy
+  # Uses shared reusable workflow: .github/workflows/python-service-ci.yml
   # ---------------------------------------------------------------
-  quality-security-unit:
-    name: Lint, type check, security and unit tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: ${{ env.SERVICE_DIR }}
-    env:
-      # quality-security-unit job env
-      TEST_DATABASE_URL: sqlite:////tmp/unit-ci.db
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: ${{ env.SERVICE_DIR }}/requirements*.txt
-
-      - name: Install dependencies and CI tools
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements-dev.txt
-
-      - name: Ruff lint
-        run: python -m ruff check --output-format=github .
-
-      - name: Ruff format check
-        run: python -m ruff format --check .
-
-      - name: Mypy
-        run: python -m mypy --config-file pyproject.toml app
-
-      - name: Bandit (code security)
-        run: python -m bandit -r app -ll
-
-      - name: pip-audit (dependency security)
-        run: python -m pip_audit -r requirements.txt --desc
-
-      - name: Unit tests with coverage
-        run: |
-          python -m pytest -o addopts= -m "not integration" \
-            --tb=short -ra \
-            --cov=app \
-            --cov-report=term-missing \
-            --cov-report=xml:coverage.xml \
-            --cov-fail-under=85
-
-      - name: Coverage summary
-        if: always()
-        run: |
-          if [ -f .coverage ]; then
-            echo "## Coverage" >> "$GITHUB_STEP_SUMMARY"
-            python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+  ci:
+    uses: ./.github/workflows/python-service-ci.yml
+    with:
+      service_path: services/platform
+      image_name: platform-service
+      python_version: "3.11"
+      source_dir: app
+      coverage_floor: 85
+      install_requirements_dev: true
+      install_ci_tools: false
+      mypy_args: "--config-file pyproject.toml app"
+      run_compileall: false
+      coverage_summary_heading: "## Coverage"
+      coverage_summary_only_if_present: true
+      require_coverage_xml: false
+      artifact_if_no_files_found: ignore
+      env_vars: |
+        SECRET_KEY=ci-only-test-secret-key-not-for-production-123456
+        MFA_ENABLED=false
+        MOCK_SSO_ENABLED=false
+        TEST_DATABASE_URL=sqlite:////tmp/unit-ci.db
+      smoke_test_script: |
+        docker run -d --name smoke -p 8005:8005 \
+          -e SECRET_KEY=ci-only-test-secret-key-not-for-production-123456 \
+          -e DATABASE_URL=sqlite:///./platform.db \
+          "$IMAGE_REF"
+        for i in $(seq 1 30); do
+          if curl -sf http://127.0.0.1:8005/docs > /dev/null; then
+            echo "Container is serving"
+            exit 0
           fi
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.IMAGE_NAME }}-coverage
-          path: ${{ env.SERVICE_DIR }}/coverage.xml
-          if-no-files-found: ignore
+          sleep 2
+        done
+        echo "Container did not start:"
+        docker logs smoke
+        exit 1
 
   # ---------------------------------------------------------------
-  # PLATFORM-SPECIFIC: Redis + Kafka. Other services keep only the
-  # containers and tests they actually need.
+  # PLATFORM-SPECIFIC: Redis + Kafka.
   # ---------------------------------------------------------------
   integration:
-    name: Redis and Kafka integration tests
+    name: Redis, Kafka, and PostgreSQL integration tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
       run:
         working-directory: ${{ env.SERVICE_DIR }}
     env:
-      # integration job env (line 118)
       TEST_DATABASE_URL: sqlite:////tmp/platform-integration-ci.db
+      POSTGRES_URL: postgresql://platform_user:platform_test_password@localhost:5432/platform_integration_test
       REDIS_URL: redis://localhost:6379/0
       KAFKA_BOOTSTRAP_SERVERS: localhost:9092
-      # Integration tests must fail, not skip, if a container is missing.
       CI_REQUIRE_SERVICES: "1"
 
     services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_DB: platform_integration_test
+          POSTGRES_USER: platform_user
+          POSTGRES_PASSWORD: platform_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U platform_user -d platform_integration_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
       redis:
         image: redis:7-alpine
         ports:
@@ -195,7 +181,10 @@ jobs:
           for attempt in range(30):
               client = None
               try:
-                  client = KafkaAdminClient(bootstrap_servers=servers, request_timeout_ms=3000)
+                  client = KafkaAdminClient(
+                      bootstrap_servers=servers,
+                      request_timeout_ms=3000,
+                  )
                   client.list_topics()
                   print("Kafka is ready")
                   break
@@ -221,7 +210,11 @@ jobs:
           try:
               if "platform.user.locked" not in admin.list_topics():
                   admin.create_topics([
-                      NewTopic(name="platform.user.locked", num_partitions=1, replication_factor=1)
+                      NewTopic(
+                          name="platform.user.locked",
+                          num_partitions=1,
+                          replication_factor=1,
+                      )
                   ])
                   print("Created platform.user.locked")
               else:
@@ -235,15 +228,47 @@ jobs:
           python -m pytest -o addopts= -m integration -v --tb=short -ra \
             tests/test_two_instance_revocation.py
 
+      - name: Refresh token Redis restart test
+        run: |
+          python -m pytest -o addopts= -m integration -v --tb=short -ra \
+            tests/test_refresh_token_redis_integration.py
+
       - name: Kafka integration tests
         run: |
           python -m pytest -o addopts= -m integration -v --tb=short -ra \
             tests/test_event_publisher_integration.py \
             tests/test_account_lock_event_integration.py
 
+      - name: Wait for PostgreSQL
+        run: |
+          python - <<'PY'
+          import os
+          import time
+          import psycopg2
+
+          url = os.environ["POSTGRES_URL"]
+
+          for attempt in range(30):
+              try:
+                  conn = psycopg2.connect(url)
+                  conn.close()
+                  print("PostgreSQL is ready")
+                  break
+              except Exception:
+                  if attempt == 29:
+                      raise
+                  time.sleep(1)
+          PY
+
+      - name: PostgreSQL refresh token rotation and concurrency integration tests
+        env:
+          TEST_DATABASE_URL: postgresql://platform_user:platform_test_password@localhost:5432/platform_integration_test
+        run: |
+          python -m pytest -o addopts= -m integration -v --tb=short -ra \
+            tests/test_refresh_token_postgres.py
+
   # ---------------------------------------------------------------
   # PLATFORM-SPECIFIC: live HTTP tests against a seeded API.
-  # Other services change the seed command, port and test file.
   # ---------------------------------------------------------------
   http-integration:
     name: Platform HTTP integration tests
@@ -311,13 +336,21 @@ jobs:
 
           for attempt in range(30):
               try:
-                  with urllib.request.urlopen("http://127.0.0.1:8005/docs", timeout=2) as response:
+                  with urllib.request.urlopen(
+                      "http://127.0.0.1:8005/docs",
+                      timeout=2,
+                  ) as response:
                       if response.status == 200:
                           print("Platform API is ready")
                           break
               except Exception:
                   if attempt == 29:
-                      print(open("/tmp/platform-api.log", encoding="utf-8").read())
+                      print(
+                          open(
+                              "/tmp/platform-api.log",
+                              encoding="utf-8",
+                          ).read()
+                      )
                       raise
                   time.sleep(2)
           else:
@@ -337,56 +370,3 @@ jobs:
           else
             echo "Platform API log file was not created."
           fi
-
-  # ---------------------------------------------------------------
-  # GENERIC: every service keeps this job as is.
-  # ---------------------------------------------------------------
-  docker-trivy:
-    name: Build Docker image and scan vulnerabilities
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-
-
-      - name: Build image (with layer cache)
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: ${{ env.SERVICE_DIR }}
-          file: ${{ env.SERVICE_DIR }}/Dockerfile
-          tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
-          load: true
-          cache-from: type=gha,scope=${{ env.IMAGE_NAME }}
-          cache-to: type=gha,mode=max,scope=${{ env.IMAGE_NAME }}
-
-      - name: Smoke-test container starts
-        run: |
-          docker run -d --name smoke -p 8005:8005 \
-            -e SECRET_KEY=ci-only-test-secret-key-not-for-production-123456 \
-            -e DATABASE_URL=sqlite:///./platform.db \
-            ${{ env.IMAGE_NAME }}:${{ github.sha }}
-          for i in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:8005/docs > /dev/null; then
-              echo "Container is serving"
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "Container did not start:"
-          docker logs smoke
-          exit 1
-
-      - name: Scan image with Trivy (fail on CRITICAL)
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
-        with:
-          image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
-          vuln-type: os,library
-          severity: CRITICAL

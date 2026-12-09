@@ -1,7 +1,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -14,19 +14,23 @@ from app.core.dependencies import (
     require_role,
 )
 from app.core.password_validator import validate_password
+from app.core.revocation_store import revoke_family_cache
 from app.core.security import hash_password
 from app.core.service_auth import (
     generate_service_api_key,
     hash_service_api_key,
 )
 from app.core.token_cache import token_cache
-from app.database import get_db
+from app.database import get_db, get_db_now
 from app.models.auth_audit_logs import AuthAuditLog
+from app.models.failed_login_attempts import FailedLoginAttempt
+from app.models.password_reset_tokens import PasswordResetToken
 from app.models.refresh_token import RefreshToken
 from app.models.role_change_history import RoleChangeHistory
 from app.models.roles import Role as RoleModel
 from app.models.service_api_keys import ServiceAPIKey
 from app.models.users import User
+from app.routes.auth_routes import get_client_ip
 from app.schemas.admin import (
     AuditLogResponse,
     SecurityDashboardResponse,
@@ -46,7 +50,9 @@ from app.services.abuse_dashboard_service import get_abuse_dashboard
 from app.services.audit_export_service import export_audit_logs
 from app.services.audit_service import (
     ACCOUNT_LOCKED,
+    ACCOUNT_UNLOCKED,
     LOGIN_FAILED,
+    PASSWORD_RESET,
     ROLE_CHANGED,
     SERVICE_KEY_CREATED,
     SERVICE_KEY_REVOKED,
@@ -201,11 +207,24 @@ def deactivate_user(
     # Deactivate account
     user.is_active = False
     # Revoke all active refresh tokens/sessions
+    now = get_db_now(db)
+    active_family_ids = [
+        row[0]
+        for row in db.query(RefreshToken.family_id)
+        .filter(
+            RefreshToken.user_id == user.id,
+            RefreshToken.is_revoked.is_(False),
+            RefreshToken.family_id.isnot(None),
+        )
+        .distinct()
+        .all()
+        if row[0] is not None
+    ]
     db.query(RefreshToken).filter(
         RefreshToken.user_id == user.id,
         RefreshToken.is_revoked.is_(False),
     ).update(
-        {RefreshToken.is_revoked: True},
+        {RefreshToken.is_revoked: True, RefreshToken.revoked_at: now},
         synchronize_session=False,
     )
 
@@ -213,6 +232,10 @@ def deactivate_user(
     token_cache.invalidate_user(user.id)
     db.commit()
     db.refresh(user)
+
+    for fid in active_family_ids:
+        if fid:
+            revoke_family_cache(fid)
 
     return {
         "user_id": user.id,
@@ -232,6 +255,7 @@ def deactivate_user(
 def change_user_role(
     user_id: int,
     request: RoleChangeRequest,
+    http_request: Request,
     db: Session = Depends(get_db),
     current_user=Depends(
         require_permission_or_role("role:assign", "ceo", "vp_operations")
@@ -278,9 +302,14 @@ def change_user_role(
         event_type=ROLE_CHANGED,
         user_id=user.id,
         email=user.email,
+        actor=current_user.email,
+        target=user.email,
+        ip_address=get_client_ip(http_request),
+        user_agent=http_request.headers.get("user-agent"),
         details=(
             f"Role changed from {old_role} to {new_role.name} by user {current_user.id}"
         ),
+        outcome="SUCCESS",
     )
     db.commit()
     db.refresh(user)
@@ -348,6 +377,7 @@ def role_change_history(
 def force_reset_password(
     user_id: int,
     request: ForceResetPasswordRequest,
+    http_request: Request,
     db: Session = Depends(get_db),
     current_user=Depends(
         require_permission_or_role("user:manage", "ceo", "vp_operations")
@@ -363,24 +393,94 @@ def force_reset_password(
 
     validate_password(request.new_password)
 
-    user.password = hash_password(request.new_password)
+    now = get_db_now(db)
+    client_ip = get_client_ip(http_request)
+    user_agent = http_request.headers.get("user-agent")
 
-    now = datetime.now(UTC)
+    try:
+        user.password = hash_password(request.new_password)
+        user.password_changed_at = now
+        user.password_expires_at = now + timedelta(days=90)
 
-    user.password_changed_at = now
-    user.password_expires_at = now + timedelta(days=90)
+        was_locked = user.locked_until is not None
+        user.locked_until = None
 
-    # Revoke all active sessions after force password reset
-    db.query(RefreshToken).filter(
-        RefreshToken.user_id == user.id,
-        RefreshToken.is_revoked.is_(False),
-    ).update(
-        {RefreshToken.is_revoked: True},
-        synchronize_session=False,
-    )
-    # Remove cached authentication responses
+        db.query(FailedLoginAttempt).filter(
+            FailedLoginAttempt.email == user.email.lower(),
+        ).delete(synchronize_session=False)
+
+        active_family_ids = [
+            row[0]
+            for row in db.query(RefreshToken.family_id)
+            .filter(
+                RefreshToken.user_id == user.id,
+                RefreshToken.is_revoked.is_(False),
+                RefreshToken.family_id.isnot(None),
+            )
+            .distinct()
+            .all()
+            if row[0] is not None
+        ]
+
+        db.query(RefreshToken).filter(
+            RefreshToken.user_id == user.id,
+            RefreshToken.is_revoked.is_(False),
+        ).update(
+            {
+                RefreshToken.is_revoked: True,
+                RefreshToken.revoked_at: now,
+            },
+            synchronize_session=False,
+        )
+
+        db.query(PasswordResetToken).filter(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used.is_(False),
+        ).update(
+            {PasswordResetToken.used: True},
+            synchronize_session=False,
+        )
+
+        create_audit_log(
+            db=db,
+            event_type=PASSWORD_RESET,
+            user_id=user.id,
+            email=user.email,
+            actor=current_user.email,
+            target=user.email,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            details=f"Password force-reset by admin {current_user.id}",
+            outcome="SUCCESS",
+        )
+
+        if was_locked:
+            create_audit_log(
+                db=db,
+                event_type=ACCOUNT_UNLOCKED,
+                user_id=user.id,
+                email=user.email,
+                actor=current_user.email,
+                target=user.email,
+                ip_address=client_ip,
+                user_agent=user_agent,
+                details=(
+                    "Account unlocked via admin force password reset "
+                    f"by admin {current_user.id}"
+                ),
+                outcome="SUCCESS",
+            )
+
+        db.commit()
+        db.refresh(user)
+    except Exception:
+        db.rollback()
+        raise
+
     token_cache.invalidate_user(user.id)
-    db.commit()
+
+    for fid in active_family_ids:
+        revoke_family_cache(fid)
 
     return {"message": "Password reset successfully"}
 
@@ -439,6 +539,7 @@ def list_user_sessions(
 def revoke_user_session(
     user_id: int,
     session_id: int,
+    http_request: Request,
     db: Session = Depends(get_db),
     current_user=Depends(
         require_permission_or_role("user:manage", "ceo", "vp_operations")
@@ -467,15 +568,36 @@ def revoke_user_session(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Session already revoked"
         )
 
+    now = get_db_now(db)
     session.is_revoked = True
+    session.revoked_at = now
+    family_id_to_revoke = session.family_id
+    if family_id_to_revoke:
+        db.query(RefreshToken).filter(
+            RefreshToken.family_id == family_id_to_revoke,
+            RefreshToken.is_revoked.is_(False),
+        ).update(
+            {RefreshToken.is_revoked: True, RefreshToken.revoked_at: now},
+            synchronize_session=False,
+        )
+
     create_audit_log(
         db=db,
         event_type=TOKEN_REVOKED,
         user_id=user_id,
+        email=target.email,
+        actor=current_user.email,
+        target=target.email,
+        ip_address=get_client_ip(http_request),
+        user_agent=http_request.headers.get("user-agent"),
         details=(f"Session {session_id} revoked by user {current_user.id}"),
+        outcome="SUCCESS",
     )
 
     db.commit()
+
+    if family_id_to_revoke:
+        revoke_family_cache(family_id_to_revoke)
 
     return {"message": "Session revoked successfully"}
 
@@ -491,7 +613,7 @@ def get_audit_logs(
     user_id: int | None = Query(default=None),
     event_type: str | None = Query(default=None),
     db: Session = Depends(get_db),
-    current_user=Depends(
+    current_user: User = Depends(
         require_permission_or_role("audit:read", "ceo", "vp_operations")
     ),
 ):
@@ -576,7 +698,11 @@ def security_dashboard(
             "session_id": session.id,
             "user_id": session.user_id,
             "email": email,
-            "created_at": session.created_at.isoformat(),
+            "created_at": (
+                session.created_at.isoformat()
+                if session.created_at is not None
+                else None
+            ),
             "expires_at": session.expires_at.isoformat(),
         }
         for session, email in active_sessions
@@ -642,6 +768,7 @@ def security_dashboard(
 )
 def create_service_api_key(
     request: ServiceAPIKeyCreateRequest,
+    http_request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_any_role("ceo", "vp_operations")),
 ):
@@ -669,37 +796,48 @@ def create_service_api_key(
         .filter(ServiceAPIKey.service_name == service_name)
         .first()
     )
-    if existing is not None:
-        # Re-issue / rotate key for the existing service identity to enforce uniqueness
-        existing.key_hash = key_hash  # type: ignore[assignment]
-        existing.is_active = True  # type: ignore[assignment]
-        existing.expires_at = request.expires_at  # type: ignore[assignment]
-        existing.created_by = current_user.id  # type: ignore[assignment]
-        service_key = existing
-    else:
-        service_key = ServiceAPIKey(
-            service_name=service_name,
-            key_hash=key_hash,
-            is_active=True,
-            expires_at=request.expires_at,
-            created_by=current_user.id,
+    try:
+        if existing is not None:
+            # Re-issue / rotate key for the existing service identity to enforce uniqueness
+            existing.key_hash = key_hash  # type: ignore[assignment]
+            existing.is_active = True  # type: ignore[assignment]
+            existing.expires_at = request.expires_at  # type: ignore[assignment]
+            existing.created_by = current_user.id  # type: ignore[assignment]
+            service_key = existing
+        else:
+            service_key = ServiceAPIKey(
+                service_name=service_name,
+                key_hash=key_hash,
+                is_active=True,
+                expires_at=request.expires_at,
+                created_by=current_user.id,
+            )
+            db.add(service_key)
+
+        db.flush()
+
+        create_audit_log(
+            db=db,
+            event_type=SERVICE_KEY_CREATED,
+            user_id=current_user.id,
+            email=current_user.email,
+            actor=current_user.email,
+            target=service_key.service_name,
+            ip_address=get_client_ip(http_request),
+            user_agent=http_request.headers.get("user-agent"),
+            details=(
+                f"Service API key created for "
+                f"{service_key.service_name} "
+                f"by admin {current_user.id}"
+            ),
+            outcome="SUCCESS",
         )
-        db.add(service_key)
-    db.commit()
-    db.refresh(service_key)
 
-    create_audit_log(
-        db=db,
-        event_type=SERVICE_KEY_CREATED,
-        user_id=current_user.id,
-        details=(
-            f"Service API key created for "
-            f"{service_key.service_name} "
-            f"by admin {current_user.id}"
-        ),
-    )
-
-    db.commit()
+        db.commit()
+        db.refresh(service_key)
+    except Exception:
+        db.rollback()
+        raise
 
     return {
         "id": service_key.id,
@@ -748,6 +886,7 @@ def list_service_api_keys(
 @router.delete("/service-keys/{key_id}")
 def revoke_service_api_key(
     key_id: int,
+    http_request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_any_role("ceo", "vp_operations")),
 ):
@@ -771,11 +910,17 @@ def revoke_service_api_key(
         db=db,
         event_type=SERVICE_KEY_REVOKED,
         user_id=current_user.id,
+        email=current_user.email,
+        actor=current_user.email,
+        target=service_key.service_name,
+        ip_address=get_client_ip(http_request),
+        user_agent=http_request.headers.get("user-agent"),
         details=(
             f"Service API key {key_id} "
             f"for {service_key.service_name} "
             f"revoked by admin {current_user.id}"
         ),
+        outcome="SUCCESS",
     )
 
     db.commit()
@@ -820,11 +965,7 @@ def audit_export(
         description="Export format",
     ),
     current_user: User = Depends(
-        require_permission_or_role(
-            "audit:read",
-            "ceo",
-            "vp_operations",
-        )
+        require_permission_or_role("audit:read", "ceo", "vp_operations")
     ),
     db: Session = Depends(get_db),
 ):

@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -18,6 +19,7 @@ from app.services.compliance_client import (
     check_supplier_compliance,
 )
 from app.services.compliance_consumer import classify_compliance_status
+from app.services.lead_time_service import resolve_supplier_lead_time
 from app.services.outbox_service import record_event
 from app.services.reorder_service import (
     calculate_reorder_point,
@@ -26,6 +28,12 @@ from app.services.reorder_service import (
 
 def generate_po_id(db: Session) -> str:
     """Canonical PO ID per blueprint section 2: PO-<year>-<6 digits>, e.g. PO-2026-000123."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            text(
+                "SELECT pg_advisory_xact_lock(hashtext('inventory.purchase_order_id'))"
+            )
+        )
     prefix = f"PO-{datetime.now(UTC).year}-"
     last = (
         db.query(PurchaseOrder.po_id)
@@ -58,11 +66,21 @@ def select_supplier(
             .first()
         )
         if supplier is not None:
+            resolved = resolve_supplier_lead_time(
+                db=db,
+                supplier_id=supplier.supplier_id,
+                sku_id=sku_id,
+                default_lead_time_days=supplier.lead_time_days,
+            )
             return SupplierChoice(
                 supplier_id=supplier.supplier_id,
                 supplier_name=supplier.supplier_name,
                 unit_cost=product.unit_cost,
-                lead_time_days=supplier.lead_time_days,
+                lead_time_days=(
+                    resolved.lead_time_days
+                    if resolved is not None
+                    else supplier.lead_time_days
+                ),
             )
 
     # No catalog entry: fall back to per-SKU supplier rows, cheapest first.
@@ -76,7 +94,21 @@ def select_supplier(
     if not suppliers:
         raise ValueError(f"No supplier found for SKU {sku_id}")
 
-    return suppliers[0]
+    chosen = suppliers[0]
+    resolved = resolve_supplier_lead_time(
+        db=db,
+        supplier_id=chosen.supplier_id,
+        sku_id=sku_id,
+        default_lead_time_days=chosen.lead_time_days,
+    )
+    return SupplierChoice(
+        supplier_id=chosen.supplier_id,
+        supplier_name=chosen.supplier_name,
+        unit_cost=chosen.unit_cost,
+        lead_time_days=(
+            resolved.lead_time_days if resolved is not None else chosen.lead_time_days
+        ),
+    )
 
 
 def check_supplier_before_po(
@@ -286,6 +318,7 @@ def create_draft_po_for_inventory(
 def create_automatic_draft_po(
     db: Session,
     data: PurchaseOrderRequest,
+    commit: bool = True,
 ):
     """
     Existing request-driven PO endpoint.
@@ -363,8 +396,11 @@ def create_automatic_draft_po(
     )
 
     try:
-        db.commit()
-        db.refresh(purchase_order)
+        if commit:
+            db.commit()
+            db.refresh(purchase_order)
+        else:
+            db.flush()
 
     except Exception:
         db.rollback()

@@ -1,6 +1,7 @@
 from sqlalchemy.orm import Session
 
 from app.models.inventory import Inventory
+from app.services.stock_ledger_service import apply_stock_change
 from app.services.valuation_service import (
     add_cost_layer,
     consume_cost_layers,
@@ -87,9 +88,15 @@ def transfer_stock(
             f"Destination inventory not found: {sku_id}/{destination_warehouse_id}"
         )
 
-    if source.quantity_on_hand < quantity:
+    from app.services.reservation_service import (
+        expire_stale_reservations_for_inventory,
+    )
+
+    expire_stale_reservations_for_inventory(db=db, inventory=source)
+
+    if source.available_quantity < quantity:
         raise ValueError(
-            f"Insufficient stock in source warehouse: {source_warehouse_id}"
+            f"Insufficient available stock in source warehouse: {source_warehouse_id}"
         )
 
     # -----------------------------------------------------
@@ -117,8 +124,21 @@ def transfer_stock(
             f"for source warehouse: {source_warehouse_id}"
         )
 
-    source.quantity_on_hand -= quantity
-    destination.quantity_on_hand += quantity
+    transfer_ref = f"{source_warehouse_id}->{destination_warehouse_id}"
+    apply_stock_change(
+        db=db,
+        inventory=source,
+        delta=-quantity,
+        reason="transfer_out",
+        reference=transfer_ref,
+    )
+    apply_stock_change(
+        db=db,
+        inventory=destination,
+        delta=quantity,
+        reason="transfer_in",
+        reference=transfer_ref,
+    )
 
     # A transfer changes stock in both warehouses: both are new versions.
     source.version += 1

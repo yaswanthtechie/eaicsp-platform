@@ -9,6 +9,7 @@
     {
       "properties": {
         "event_type": { "const": "compliance.supplier.status_changed" },
+        "event_version": { "const": 1 },
         "payload": {
           "type": "object",
           "properties": {

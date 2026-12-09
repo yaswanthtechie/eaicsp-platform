@@ -24,12 +24,25 @@ paths:
       - Purchase Orders
       summary: Create Purchase Order
       operationId: create_purchase_order_api_v1_inventory_purchase_orders_draft_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: Optional idempotency key for safe request retries.
+          title: Idempotency-Key
+        description: Optional idempotency key for safe request retries.
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/PurchaseOrderRequest'
-        required: true
       responses:
         '201':
           description: Successful Response
@@ -37,14 +50,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PurchaseOrderResponse'
+        '409':
+          description: Compliance blocked or Idempotency-Key conflict with different
+            request body
         '422':
           description: Validation Error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      security:
-      - HTTPBearer: []
   /api/v1/inventory/purchase-orders/{po_id}/approve:
     post:
       tags:
@@ -258,12 +272,25 @@ paths:
         Increments on-hand stock in inventory_ledger, marks goods receipt, and emits
         event inventory.goods.received to Kafka for 3-way match in Supplier Portal.'
       operationId: create_goods_receipt_api_v1_inventory_goods_receipts_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: Optional idempotency key for safe request retries.
+          title: Idempotency-Key
+        description: Optional idempotency key for safe request retries.
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/GoodsReceiptCreate'
-        required: true
       responses:
         '201':
           description: Successful Response
@@ -275,14 +302,290 @@ paths:
           description: Missing or invalid token
         '403':
           description: Insufficient permissions
+        '409':
+          description: Idempotency-Key conflict with different request body
         '422':
           description: Validation Error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/ledger/{sku_id}/{warehouse_id}:
+    get:
+      tags:
+      - Cycle Counting & Stock Ledger
+      summary: Read stock ledger for a SKU and warehouse (R16-B7)
+      operationId: read_stock_ledger_route_api_v1_inventory_ledger__sku_id___warehouse_id__get
       security:
       - HTTPBearer: []
+      parameters:
+      - name: sku_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Sku Id
+      - name: warehouse_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Warehouse Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockLedgerListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/cycle-counts/due:
+    get:
+      tags:
+      - Cycle Counting & Stock Ledger
+      summary: List due cycle count tasks for a warehouse (R16-B7)
+      operationId: list_due_cycle_counts_route_api_v1_inventory_cycle_counts_due_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: warehouse_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Warehouse Id
+      - name: as_of_date
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: As Of Date
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CycleCountTaskListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/cycle-counts/{count_id}/submit:
+    post:
+      tags:
+      - Cycle Counting & Stock Ledger
+      summary: Submit a cycle count and create/apply stock adjustment (R16-B7)
+      operationId: submit_cycle_count_route_api_v1_inventory_cycle_counts__count_id__submit_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: count_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Count Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CycleCountSubmitRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CycleCountSubmitResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/adjustments:
+    get:
+      tags:
+      - Cycle Counting & Stock Ledger
+      summary: List stock adjustments with optional filters (R16-B7)
+      operationId: list_stock_adjustments_route_api_v1_inventory_adjustments_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: warehouse_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Warehouse Id
+      - name: sku_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Sku Id
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Status
+      - name: reason
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockAdjustmentListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/adjustments/{adjustment_id}/approve:
+    post:
+      tags:
+      - Cycle Counting & Stock Ledger
+      summary: Approve a pending stock adjustment (warehouse_manager only) (R16-B7)
+      operationId: approve_stock_adjustment_route_api_v1_inventory_adjustments__adjustment_id__approve_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: adjustment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Adjustment Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockAdjustmentResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/adjustments/{adjustment_id}/reject:
+    post:
+      tags:
+      - Cycle Counting & Stock Ledger
+      summary: Reject a pending stock adjustment (warehouse_manager only) (R16-B7)
+      operationId: reject_stock_adjustment_route_api_v1_inventory_adjustments__adjustment_id__reject_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: adjustment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Adjustment Id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/StockAdjustmentRejectRequest'
+              - type: 'null'
+              title: Data
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockAdjustmentResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/inventory:
     get:
       tags:
@@ -345,6 +648,170 @@ paths:
                 title: Response Reorder Plan Api V1 Inventory Reorder Plan Get
       security:
       - HTTPBearer: []
+  /api/v1/inventory/transfer-recommendations:
+    get:
+      tags:
+      - Inventory
+      summary: Get inter-warehouse transfer recommendations (R16-B2)
+      description: Evaluates SKUs below reorder point and recommends inter-warehouse
+        transfers when available from warehouses with excess stock cover via configured
+        lanes. Recommends transfer if it arrives before a new PO and costs less than
+        the configured share of PO cost; otherwise recommends a purchase order.
+      operationId: transfer_recommendations_route_api_v1_inventory_transfer_recommendations_get
+      responses:
+        '200':
+          description: List of transfer / replenishment recommendations
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/TransferRecommendationResponse'
+                type: array
+                title: Response Transfer Recommendations Route Api V1 Inventory Transfer
+                  Recommendations Get
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient permissions
+      security:
+      - HTTPBearer: []
+  /api/v1/inventory/transfer-recommendations/publish:
+    post:
+      tags:
+      - Inventory
+      summary: Publish inventory.transfer.recommended events (R16-B2)
+      description: Same recommendations as the GET endpoint, and records one inventory.transfer.recommended
+        event per transfer per day in the outbox.
+      operationId: publish_transfer_recommendations_route_api_v1_inventory_transfer_recommendations_publish_post
+      responses:
+        '200':
+          description: Recommendations; transfer events recorded in the outbox
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/TransferRecommendationResponse'
+                type: array
+                title: Response Publish Transfer Recommendations Route Api V1 Inventory
+                  Transfer Recommendations Publish Post
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient permissions
+      security:
+      - HTTPBearer: []
+  /api/v1/inventory/stock-ageing:
+    get:
+      tags:
+      - Inventory
+      summary: Get stock ageing and dead-stock report (R16-B6)
+      description: Returns per-SKU, per-warehouse ageing metrics (days since last
+        sale, stock cover days, stock value), ageing bucket totals, dead-stock flags,
+        and actionable recommendations (transfer, stop_reordering, or review).
+      operationId: stock_ageing_route_api_v1_inventory_stock_ageing_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: warehouse_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Warehouse Id
+      - name: bucket
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Bucket
+      - name: dead_stock_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Dead Stock Only
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Paginated stock ageing report with bucket totals
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockAgeingReportResponse'
+              example:
+                items:
+                - sku_id: SKU-000123
+                  product_name: Industrial Valve
+                  warehouse_id: WH-BLR-01
+                  quantity_on_hand: 40
+                  unit_cost: 120.0
+                  stock_value: 4800.0
+                  last_sale_date: '2026-07-01'
+                  days_since_last_sale: 160
+                  bucket: 91-180
+                  is_dead_stock: true
+                  recommendation: transfer
+                  recommendation_reason: Warehouse WH-BOM-01 has active demand (3.0/day);
+                    transfer stock from WH-BLR-01.
+                total: 1
+                limit: 50
+                offset: 0
+                bucket_totals:
+                - bucket: 0-30
+                  item_count: 0
+                  total_units: 0
+                  total_value: 0.0
+                  missing_cost_count: 0
+                - bucket: 31-90
+                  item_count: 0
+                  total_units: 0
+                  total_value: 0.0
+                  missing_cost_count: 0
+                - bucket: 91-180
+                  item_count: 1
+                  total_units: 40
+                  total_value: 4800.0
+                  missing_cost_count: 0
+                - bucket: 180+
+                  item_count: 0
+                  total_units: 0
+                  total_value: 0.0
+                  missing_cost_count: 0
+                missing_cost_count: 0
+                dead_stock_count: 1
+        '400':
+          description: Invalid filter parameter
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient permissions
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/inventory/low-stock:
     get:
       tags:
@@ -790,6 +1257,190 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/{sku_id}/{warehouse_id}/safety-stock:
+    get:
+      tags:
+      - Inventory
+      summary: Get service-level safety stock
+      description: Calculates safety stock from demand and lead-time variability with
+        target service level based on ABC-XYZ classification. Falls back to configured/current
+        safety stock if history is insufficient.
+      operationId: get_safety_stock_route_api_v1_inventory__sku_id___warehouse_id__safety_stock_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: sku_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Sku Id
+      - name: warehouse_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Warehouse Id
+      - name: weeks
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            maximum: 104
+            minimum: 2
+          - type: 'null'
+          description: Optional demand history window in weeks (min 2, max 104 weeks)
+          title: Weeks
+        description: Optional demand history window in weeks (min 2, max 104 weeks)
+      responses:
+        '200':
+          description: Service-level safety stock calculation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SafetyStockResponse'
+        '400':
+          description: Invalid parameters
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient permissions
+        '404':
+          description: Inventory not found
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/reservations:
+    post:
+      tags:
+      - Inventory
+      summary: Create a stock reservation (R16-B3)
+      description: Reserves available inventory for a SKU and warehouse. Supports
+        optional Idempotency-Key header for safe retries.
+      operationId: create_reservation_route_api_v1_inventory_reservations_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: Optional idempotency key for safe request retries.
+          title: Idempotency-Key
+        description: Optional idempotency key for safe request retries.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReservationCreateRequest'
+      responses:
+        '201':
+          description: Stock reservation created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationResponse'
+        '400':
+          description: Invalid reservation request
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient permissions
+        '404':
+          description: Inventory not found
+        '409':
+          description: Insufficient available stock or Idempotency-Key conflict with
+            different request body
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/reservations/{reservation_id}/release:
+    post:
+      tags:
+      - Inventory
+      summary: Release an active stock reservation (R16-B3)
+      operationId: release_reservation_route_api_v1_inventory_reservations__reservation_id__release_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: reservation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Reservation Id
+      responses:
+        '200':
+          description: Stock reservation released
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationResponse'
+        '400':
+          description: Invalid reservation ID
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient permissions
+        '404':
+          description: Reservation or inventory not found
+        '409':
+          description: Reservation is not active and cannot be released
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/reservations/{reservation_id}/confirm:
+    post:
+      tags:
+      - Inventory
+      summary: Confirm an active stock reservation (R16-B3)
+      operationId: confirm_reservation_route_api_v1_inventory_reservations__reservation_id__confirm_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: reservation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Reservation Id
+      responses:
+        '200':
+          description: Stock reservation confirmed and inventory deducted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationResponse'
+        '400':
+          description: Invalid reservation ID
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient permissions
+        '404':
+          description: Reservation or inventory not found
+        '409':
+          description: Reservation expired, invalid state, or insufficient stock
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/inventory/{sku_id}/{warehouse_id}:
     put:
       tags:
@@ -1006,6 +1657,122 @@ components:
       - message
       - total_records
       title: BulkUploadResponse
+    CycleCountSubmitRequest:
+      properties:
+        counted_quantity:
+          type: integer
+          minimum: 0.0
+          title: Counted Quantity
+        counted_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Counted By
+        reason:
+          type: string
+          enum:
+          - count_variance
+          - damage
+          - loss
+          - found
+          - other
+          title: Reason
+          default: count_variance
+      additionalProperties: false
+      type: object
+      required:
+      - counted_quantity
+      title: CycleCountSubmitRequest
+    CycleCountSubmitResponse:
+      properties:
+        task:
+          $ref: '#/components/schemas/CycleCountTaskResponse'
+        adjustment:
+          anyOf:
+          - $ref: '#/components/schemas/StockAdjustmentResponse'
+          - type: 'null'
+      type: object
+      required:
+      - task
+      title: CycleCountSubmitResponse
+    CycleCountTaskListResponse:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/CycleCountTaskResponse'
+          type: array
+          title: Items
+        total:
+          type: integer
+          title: Total
+        limit:
+          type: integer
+          title: Limit
+        offset:
+          type: integer
+          title: Offset
+      type: object
+      required:
+      - items
+      - total
+      - limit
+      - offset
+      title: CycleCountTaskListResponse
+    CycleCountTaskResponse:
+      properties:
+        count_id:
+          type: string
+          title: Count Id
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        abc_class:
+          type: string
+          title: Abc Class
+        frequency_days:
+          type: integer
+          title: Frequency Days
+        due_date:
+          type: string
+          format: date
+          title: Due Date
+        status:
+          type: string
+          title: Status
+        counted_quantity:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Counted Quantity
+        system_quantity_at_count:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: System Quantity At Count
+        counted_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Counted By
+        counted_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Counted At
+      type: object
+      required:
+      - count_id
+      - sku_id
+      - warehouse_id
+      - abc_class
+      - frequency_days
+      - due_date
+      - status
+      title: CycleCountTaskResponse
     DeleteResponse:
       properties:
         message:
@@ -1716,6 +2483,15 @@ components:
         adjusted_safety_stock:
           type: integer
           title: Adjusted Safety Stock
+        lead_time_days:
+          type: integer
+          title: Lead Time Days
+        lead_time_source:
+          type: string
+          enum:
+          - supplier_sku
+          - supplier_default
+          title: Lead Time Source
         transfer_suggestion:
           anyOf:
           - $ref: '#/components/schemas/TransferSuggestion'
@@ -1731,7 +2507,185 @@ components:
       - rolling_avg_demand
       - abc_tier
       - adjusted_safety_stock
+      - lead_time_days
+      - lead_time_source
       title: ReorderPlanEntry
+    ReservationCreateRequest:
+      properties:
+        sku_id:
+          type: string
+          minLength: 1
+          title: Sku Id
+        warehouse_id:
+          type: string
+          minLength: 1
+          title: Warehouse Id
+        quantity:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Quantity
+        ttl_seconds:
+          anyOf:
+          - type: integer
+            maximum: 86400.0
+            exclusiveMinimum: 0.0
+          - type: 'null'
+          title: Ttl Seconds
+      additionalProperties: false
+      type: object
+      required:
+      - sku_id
+      - warehouse_id
+      - quantity
+      title: ReservationCreateRequest
+    ReservationResponse:
+      properties:
+        reservation_id:
+          type: string
+          title: Reservation Id
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        quantity:
+          type: integer
+          title: Quantity
+        status:
+          type: string
+          title: Status
+        expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Expires At
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+      type: object
+      required:
+      - reservation_id
+      - sku_id
+      - warehouse_id
+      - quantity
+      - status
+      - created_at
+      - updated_at
+      title: ReservationResponse
+    SafetyStockInputs:
+      properties:
+        avg_daily_demand:
+          type: number
+          title: Avg Daily Demand
+        sd_daily_demand:
+          type: number
+          title: Sd Daily Demand
+        demand_cv:
+          type: number
+          title: Demand Cv
+        demand_history_days:
+          type: integer
+          title: Demand History Days
+        demand_window_weeks:
+          type: integer
+          title: Demand Window Weeks
+        avg_lead_time_days:
+          type: number
+          title: Avg Lead Time Days
+        sd_lead_time_days:
+          type: number
+          title: Sd Lead Time Days
+        lead_time_po_count:
+          type: integer
+          title: Lead Time Po Count
+        lead_time_source:
+          type: string
+          title: Lead Time Source
+        supplier_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Supplier Id
+      type: object
+      required:
+      - avg_daily_demand
+      - sd_daily_demand
+      - demand_cv
+      - demand_history_days
+      - demand_window_weeks
+      - avg_lead_time_days
+      - sd_lead_time_days
+      - lead_time_po_count
+      - lead_time_source
+      title: SafetyStockInputs
+    SafetyStockResponse:
+      properties:
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        abc_class:
+          type: string
+          title: Abc Class
+        xyz_class:
+          type: string
+          title: Xyz Class
+        abc_xyz_class:
+          type: string
+          title: Abc Xyz Class
+        service_level:
+          type: number
+          title: Service Level
+        z_score:
+          type: number
+          title: Z Score
+        inputs_used:
+          $ref: '#/components/schemas/SafetyStockInputs'
+        calculated_safety_stock:
+          type: number
+          title: Calculated Safety Stock
+        safety_stock:
+          type: integer
+          title: Safety Stock
+        current_safety_stock:
+          type: integer
+          title: Current Safety Stock
+        method:
+          type: string
+          title: Method
+        is_fallback:
+          type: boolean
+          title: Is Fallback
+        fallback_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Fallback Reason
+      type: object
+      required:
+      - sku_id
+      - warehouse_id
+      - abc_class
+      - xyz_class
+      - abc_xyz_class
+      - service_level
+      - z_score
+      - inputs_used
+      - calculated_safety_stock
+      - safety_stock
+      - current_safety_stock
+      - method
+      - is_fallback
+      title: SafetyStockResponse
     SimulationResponse:
       properties:
         sku_id:
@@ -1757,6 +2711,329 @@ components:
       - needs_reorder
       - suggested_order_qty
       title: SimulationResponse
+    StockAdjustmentListResponse:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/StockAdjustmentResponse'
+          type: array
+          title: Items
+        total:
+          type: integer
+          title: Total
+        limit:
+          type: integer
+          title: Limit
+        offset:
+          type: integer
+          title: Offset
+      type: object
+      required:
+      - items
+      - total
+      - limit
+      - offset
+      title: StockAdjustmentListResponse
+    StockAdjustmentRejectRequest:
+      properties:
+        rejection_reason:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Rejection Reason
+      additionalProperties: false
+      type: object
+      title: StockAdjustmentRejectRequest
+    StockAdjustmentResponse:
+      properties:
+        adjustment_id:
+          type: string
+          title: Adjustment Id
+        count_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Count Id
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        system_quantity:
+          type: integer
+          title: System Quantity
+        counted_quantity:
+          type: integer
+          title: Counted Quantity
+        variance:
+          type: integer
+          title: Variance
+        variance_percent:
+          type: number
+          title: Variance Percent
+        reason:
+          type: string
+          title: Reason
+        status:
+          type: string
+          title: Status
+        requires_approval:
+          type: boolean
+          title: Requires Approval
+        requested_by:
+          type: string
+          title: Requested By
+        approved_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Approved By
+        reviewed_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Reviewed At
+        rejection_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Rejection Reason
+        ledger_entry_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Ledger Entry Id
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - adjustment_id
+      - sku_id
+      - warehouse_id
+      - system_quantity
+      - counted_quantity
+      - variance
+      - variance_percent
+      - reason
+      - status
+      - requires_approval
+      - requested_by
+      - created_at
+      title: StockAdjustmentResponse
+    StockAgeingBucketTotal:
+      properties:
+        bucket:
+          type: string
+          title: Bucket
+        item_count:
+          type: integer
+          title: Item Count
+        total_units:
+          type: integer
+          title: Total Units
+        total_value:
+          type: number
+          title: Total Value
+        missing_cost_count:
+          type: integer
+          title: Missing Cost Count
+      type: object
+      required:
+      - bucket
+      - item_count
+      - total_units
+      - total_value
+      - missing_cost_count
+      title: StockAgeingBucketTotal
+    StockAgeingItem:
+      properties:
+        sku_id:
+          type: string
+          title: Sku Id
+        product_name:
+          type: string
+          title: Product Name
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        quantity_on_hand:
+          type: integer
+          title: Quantity On Hand
+        unit_cost:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Unit Cost
+        stock_value:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Stock Value
+        last_sale_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Last Sale Date
+        days_since_last_sale:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Days Since Last Sale
+        stock_cover_days:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Stock Cover Days
+        bucket:
+          type: string
+          title: Bucket
+        is_dead_stock:
+          type: boolean
+          title: Is Dead Stock
+        recommendation:
+          anyOf:
+          - type: string
+            enum:
+            - transfer
+            - stop_reordering
+            - review
+          - type: 'null'
+          title: Recommendation
+        recommendation_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Recommendation Reason
+      type: object
+      required:
+      - sku_id
+      - product_name
+      - warehouse_id
+      - quantity_on_hand
+      - bucket
+      - is_dead_stock
+      title: StockAgeingItem
+    StockAgeingReportResponse:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/StockAgeingItem'
+          type: array
+          title: Items
+        total:
+          type: integer
+          title: Total
+        limit:
+          type: integer
+          title: Limit
+        offset:
+          type: integer
+          title: Offset
+        bucket_totals:
+          items:
+            $ref: '#/components/schemas/StockAgeingBucketTotal'
+          type: array
+          title: Bucket Totals
+        missing_cost_count:
+          type: integer
+          title: Missing Cost Count
+        dead_stock_count:
+          type: integer
+          title: Dead Stock Count
+      type: object
+      required:
+      - items
+      - total
+      - limit
+      - offset
+      - bucket_totals
+      - missing_cost_count
+      - dead_stock_count
+      title: StockAgeingReportResponse
+    StockLedgerEntryResponse:
+      properties:
+        id:
+          type: integer
+          title: Id
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        change:
+          type: integer
+          title: Change
+        quantity_before:
+          type: integer
+          title: Quantity Before
+        quantity_after:
+          type: integer
+          title: Quantity After
+        reason:
+          type: string
+          title: Reason
+        reference:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reference
+        changed_by:
+          type: string
+          title: Changed By
+        timestamp:
+          type: string
+          format: date-time
+          title: Timestamp
+      type: object
+      required:
+      - id
+      - sku_id
+      - warehouse_id
+      - change
+      - quantity_before
+      - quantity_after
+      - reason
+      - changed_by
+      - timestamp
+      title: StockLedgerEntryResponse
+    StockLedgerListResponse:
+      properties:
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        items:
+          items:
+            $ref: '#/components/schemas/StockLedgerEntryResponse'
+          type: array
+          title: Items
+        total:
+          type: integer
+          title: Total
+        limit:
+          type: integer
+          title: Limit
+        offset:
+          type: integer
+          title: Offset
+      type: object
+      required:
+      - sku_id
+      - warehouse_id
+      - items
+      - total
+      - limit
+      - offset
+      title: StockLedgerListResponse
     SupplierPerformanceResponse:
       properties:
         supplier_id:
@@ -1813,6 +3090,137 @@ components:
       - received_po_count
       - on_time_po_count
       title: SupplierPerformanceResponse
+    TransferRecommendationNumbers:
+      properties:
+        destination_quantity_on_hand:
+          type: integer
+          title: Destination Quantity On Hand
+        destination_reorder_point:
+          type: integer
+          title: Destination Reorder Point
+        shortage_quantity:
+          type: integer
+          title: Shortage Quantity
+        recommended_quantity:
+          type: integer
+          title: Recommended Quantity
+        po_lead_time_days:
+          type: integer
+          title: Po Lead Time Days
+        po_unit_cost:
+          type: number
+          title: Po Unit Cost
+        po_cost:
+          type: number
+          title: Po Cost
+        source_warehouse_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Source Warehouse Id
+        source_quantity_on_hand:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Source Quantity On Hand
+        source_reorder_point:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Source Reorder Point
+        source_stock_cover_days:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Source Stock Cover Days
+        source_excess_quantity:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Source Excess Quantity
+        transfer_lead_time_days:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Transfer Lead Time Days
+        transfer_cost_per_unit:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Transfer Cost Per Unit
+        transfer_cost:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Transfer Cost
+        cost_share_ratio:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Cost Share Ratio
+        max_allowed_cost_share:
+          type: number
+          title: Max Allowed Cost Share
+        min_stock_cover_days:
+          type: number
+          title: Min Stock Cover Days
+      type: object
+      required:
+      - destination_quantity_on_hand
+      - destination_reorder_point
+      - shortage_quantity
+      - recommended_quantity
+      - po_lead_time_days
+      - po_unit_cost
+      - po_cost
+      - max_allowed_cost_share
+      - min_stock_cover_days
+      title: TransferRecommendationNumbers
+    TransferRecommendationResponse:
+      properties:
+        sku_id:
+          type: string
+          title: Sku Id
+        product_name:
+          type: string
+          title: Product Name
+        destination_warehouse_id:
+          type: string
+          title: Destination Warehouse Id
+        recommendation:
+          type: string
+          title: Recommendation
+        reason:
+          type: string
+          title: Reason
+        source_warehouse_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Source Warehouse Id
+        recommended_quantity:
+          type: integer
+          title: Recommended Quantity
+        days_saved:
+          type: integer
+          title: Days Saved
+          default: 0
+        estimated_cost_savings:
+          type: number
+          title: Estimated Cost Savings
+          default: 0.0
+        numbers:
+          $ref: '#/components/schemas/TransferRecommendationNumbers'
+      type: object
+      required:
+      - sku_id
+      - product_name
+      - destination_warehouse_id
+      - recommendation
+      - reason
+      - recommended_quantity
+      - numbers
+      title: TransferRecommendationResponse
     TransferSuggestion:
       properties:
         sku_id:

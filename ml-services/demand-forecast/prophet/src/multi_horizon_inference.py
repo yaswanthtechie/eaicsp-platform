@@ -14,9 +14,9 @@ from __future__ import annotations
 
 from typing import Any
 
+import holidays
 import numpy as np
 import pandas as pd
-import holidays
 import xgboost as xgb
 
 _US_HOLIDAYS = holidays.US()
@@ -51,6 +51,7 @@ FEATURES = [
 # ---------------------------------------------------------------------------
 # Validation helpers
 # ---------------------------------------------------------------------------
+
 
 def _validate_history(history_df: pd.DataFrame) -> pd.DataFrame:
     """
@@ -110,39 +111,25 @@ def _validate_history(history_df: pd.DataFrame) -> pd.DataFrame:
     )
 
     if history[DATE_COLUMN].isna().any():
-        raise ValueError(
-            "History contains invalid dates."
-        )
+        raise ValueError("History contains invalid dates.")
 
     if history[TARGET_COLUMN].isna().any():
-        raise ValueError(
-            "History contains missing/non-numeric demand values."
-        )
+        raise ValueError("History contains missing/non-numeric demand values.")
 
-    if not np.isfinite(
-        history[TARGET_COLUMN].to_numpy(dtype=float)
-    ).all():
-        raise ValueError(
-            "History contains non-finite demand values."
-        )
+    if not np.isfinite(history[TARGET_COLUMN].to_numpy(dtype=float)).all():
+        raise ValueError("History contains non-finite demand values.")
 
     if (history[TARGET_COLUMN] < 0).any():
-        raise ValueError(
-            "History contains negative demand values."
-        )
+        raise ValueError("History contains negative demand values.")
 
     # -------------------------------------------------------
     # Sort and validate duplicates
     # -------------------------------------------------------
 
-    history = history.sort_values(
-        DATE_COLUMN
-    ).reset_index(drop=True)
+    history = history.sort_values(DATE_COLUMN).reset_index(drop=True)
 
     if history[DATE_COLUMN].duplicated().any():
-        raise ValueError(
-            "History contains duplicate dates."
-        )
+        raise ValueError("History contains duplicate dates.")
 
     # -------------------------------------------------------
     # Validate daily continuity
@@ -150,8 +137,7 @@ def _validate_history(history_df: pd.DataFrame) -> pd.DataFrame:
 
     if len(history) < 31:
         raise ValueError(
-            "At least 31 daily observations are required "
-            "for lag_30 features."
+            "At least 31 daily observations are required for lag_30 features."
         )
 
     expected_dates = pd.date_range(
@@ -160,22 +146,18 @@ def _validate_history(history_df: pd.DataFrame) -> pd.DataFrame:
         freq="D",
     )
 
-    actual_dates = pd.DatetimeIndex(
-        history[DATE_COLUMN]
-    )
+    actual_dates = pd.DatetimeIndex(history[DATE_COLUMN])
 
     if not actual_dates.equals(expected_dates):
-        raise ValueError(
-            "History must contain continuous daily dates."
-        )
+        raise ValueError("History must contain continuous daily dates.")
 
-    return history[
-        [DATE_COLUMN, TARGET_COLUMN]
-    ].copy()
+    return history[[DATE_COLUMN, TARGET_COLUMN]].copy()
+
 
 # ---------------------------------------------------------------------------
 # Feature engineering
 # ---------------------------------------------------------------------------
+
 
 def create_daily_features(
     df: pd.DataFrame,
@@ -204,14 +186,10 @@ def create_daily_features(
     result = df.copy()
 
     if DATE_COLUMN not in result.columns:
-        raise ValueError(
-            f"DataFrame must contain '{DATE_COLUMN}'."
-        )
+        raise ValueError(f"DataFrame must contain '{DATE_COLUMN}'.")
 
     if TARGET_COLUMN not in result.columns:
-        raise ValueError(
-            f"DataFrame must contain '{TARGET_COLUMN}'."
-        )
+        raise ValueError(f"DataFrame must contain '{TARGET_COLUMN}'.")
 
     result[DATE_COLUMN] = pd.to_datetime(
         result[DATE_COLUMN],
@@ -223,14 +201,10 @@ def create_daily_features(
         errors="coerce",
     )
 
-    result = result.sort_values(
-        DATE_COLUMN
-    ).reset_index(drop=True)
+    result = result.sort_values(DATE_COLUMN).reset_index(drop=True)
 
-    result["is_holiday"] = (
-        result[DATE_COLUMN].dt.date.map(
-            lambda d: int(d in _US_HOLIDAYS)
-        )
+    result["is_holiday"] = result[DATE_COLUMN].dt.date.map(
+        lambda d: int(d in _US_HOLIDAYS)
     )
 
     # -------------------------------------------------------
@@ -247,46 +221,23 @@ def create_daily_features(
     # Rolling features
     # -------------------------------------------------------
 
-    result["rolling_mean_7"] = (
-        result[TARGET_COLUMN]
-        .shift(1)
-        .rolling(window=7)
-        .mean()
-    )
+    result["rolling_mean_7"] = result[TARGET_COLUMN].shift(1).rolling(window=7).mean()
 
-    result["rolling_mean_30"] = (
-        result[TARGET_COLUMN]
-        .shift(1)
-        .rolling(window=30)
-        .mean()
-    )
+    result["rolling_mean_30"] = result[TARGET_COLUMN].shift(1).rolling(window=30).mean()
 
-    result["rolling_std_7"] = (
-        result[TARGET_COLUMN]
-        .shift(1)
-        .rolling(window=7)
-        .std()
-    )
+    result["rolling_std_7"] = result[TARGET_COLUMN].shift(1).rolling(window=7).std()
 
     # -------------------------------------------------------
     # Calendar features
     # -------------------------------------------------------
 
-    result["day_of_week"] = (
-        result[DATE_COLUMN].dt.dayofweek
-    )
+    result["day_of_week"] = result[DATE_COLUMN].dt.dayofweek
 
-    result["month"] = (
-        result[DATE_COLUMN].dt.month
-    )
+    result["month"] = result[DATE_COLUMN].dt.month
 
-    result["quarter"] = (
-        result[DATE_COLUMN].dt.quarter
-    )
+    result["quarter"] = result[DATE_COLUMN].dt.quarter
 
-    result["year"] = (
-        result[DATE_COLUMN].dt.year
-    )
+    result["year"] = result[DATE_COLUMN].dt.year
 
     # -------------------------------------------------------
     # Clean feature values
@@ -298,9 +249,7 @@ def create_daily_features(
     )
 
     if drop_missing:
-        result = result.dropna(
-            subset=FEATURES
-        ).reset_index(drop=True)
+        result = result.dropna(subset=FEATURES).reset_index(drop=True)
 
     return result
 
@@ -309,24 +258,20 @@ def create_daily_features(
 # Model extraction
 # ---------------------------------------------------------------------------
 
+
 def _get_model(model_info: Any) -> Any:
     """
     Extract the actual XGBoost model from the promoted/model package.
     """
 
     if model_info is None:
-        raise ValueError(
-            "model_info cannot be None."
-        )
+        raise ValueError("model_info cannot be None.")
 
     if isinstance(model_info, dict):
         model = model_info.get("model")
 
         if model is None:
-            raise ValueError(
-                "XGBoost model package must contain "
-                "'model'."
-            )
+            raise ValueError("XGBoost model package must contain 'model'.")
 
         return model
 
@@ -382,6 +327,7 @@ def _get_feature_names(model_info: Any) -> list[str]:
 # Single-step prediction
 # ---------------------------------------------------------------------------
 
+
 def _predict_single_day(
     model_info: Any,
     history_df: pd.DataFrame,
@@ -424,14 +370,11 @@ def _predict_single_day(
         drop_missing=False,
     )
 
-    current_row = features[
-        features[DATE_COLUMN] == forecast_date
-    ]
+    current_row = features[features[DATE_COLUMN] == forecast_date]
 
     if current_row.empty:
         raise ValueError(
-            f"Unable to create features for "
-            f"{forecast_date.strftime('%Y-%m-%d')}."
+            f"Unable to create features for {forecast_date.strftime('%Y-%m-%d')}."
         )
 
     # -------------------------------------------------------
@@ -439,34 +382,22 @@ def _predict_single_day(
     # -------------------------------------------------------
 
     missing_features = [
-        feature
-        for feature in feature_names
-        if feature not in current_row.columns
+        feature for feature in feature_names if feature not in current_row.columns
     ]
 
     if missing_features:
-        raise ValueError(
-            "Missing XGBoost features: "
-            f"{missing_features}"
-        )
+        raise ValueError(f"Missing XGBoost features: {missing_features}")
 
-    X = current_row[
-        feature_names
-    ].copy()
+    X = current_row[feature_names].copy()
 
     # -------------------------------------------------------
     # Final feature validation.
     # -------------------------------------------------------
 
     if X.isna().any().any():
-        missing = X.columns[
-            X.isna().any()
-        ].tolist()
+        missing = X.columns[X.isna().any()].tolist()
 
-        raise ValueError(
-            "NaN values found in XGBoost "
-            f"prediction features: {missing}"
-        )
+        raise ValueError(f"NaN values found in XGBoost prediction features: {missing}")
 
     X = X.replace(
         [np.inf, -np.inf],
@@ -474,10 +405,7 @@ def _predict_single_day(
     )
 
     if X.isna().any().any():
-        raise ValueError(
-            "Non-finite values found in XGBoost "
-            "prediction features."
-        )
+        raise ValueError("Non-finite values found in XGBoost prediction features.")
 
     # -------------------------------------------------------
     # Predict
@@ -487,18 +415,13 @@ def _predict_single_day(
 
     if len(prediction_array) != 1:
         raise ValueError(
-            "XGBoost single-day prediction returned "
-            "an unexpected number of values."
+            "XGBoost single-day prediction returned an unexpected number of values."
         )
 
-    prediction = float(
-        prediction_array[0]
-    )
+    prediction = float(prediction_array[0])
 
     if not np.isfinite(prediction):
-        raise ValueError(
-            "XGBoost returned a non-finite prediction."
-        )
+        raise ValueError("XGBoost returned a non-finite prediction.")
 
     prediction = max(
         0.0,
@@ -515,8 +438,7 @@ def _predict_single_day(
     )[0]
 
     contributions = {
-        name: float(value)
-        for name, value in zip(feature_names, contribs[:-1])
+        name: float(value) for name, value in zip(feature_names, contribs[:-1])
     }
     contributions["bias"] = float(contribs[-1])
 
@@ -535,9 +457,7 @@ def _predict_single_day(
     )
 
     return {
-        "date": forecast_date.strftime(
-            "%Y-%m-%d"
-        ),
+        "date": forecast_date.strftime("%Y-%m-%d"),
         "prediction": round(
             prediction,
             2,
@@ -557,6 +477,7 @@ def _predict_single_day(
 # ---------------------------------------------------------------------------
 # Recursive multi-day forecasting
 # ---------------------------------------------------------------------------
+
 
 def predict_future_xgboost(
     model_info: Any,
@@ -610,18 +531,12 @@ def predict_future_xgboost(
         horizon_days,
         (int, np.integer),
     ):
-        raise TypeError(
-            "horizon_days must be an integer."
-        )
+        raise TypeError("horizon_days must be an integer.")
 
-    horizon_days = int(
-        horizon_days
-    )
+    horizon_days = int(horizon_days)
 
     if horizon_days <= 0:
-        raise ValueError(
-            "horizon_days must be greater than zero."
-        )
+        raise ValueError("horizon_days must be greater than zero.")
 
     # -------------------------------------------------------
     # Validate model
@@ -633,9 +548,7 @@ def predict_future_xgboost(
     # Validate history
     # -------------------------------------------------------
 
-    history = _validate_history(
-        history_df
-    )
+    history = _validate_history(history_df)
 
     # -------------------------------------------------------
     # Recursive forecasting
@@ -645,18 +558,13 @@ def predict_future_xgboost(
 
     working_history = history.copy()
 
-    last_history_date = pd.Timestamp(
-        working_history[DATE_COLUMN].max()
-    )
+    last_history_date = pd.Timestamp(working_history[DATE_COLUMN].max())
 
     for step in range(
         1,
         horizon_days + 1,
     ):
-        forecast_date = (
-            last_history_date
-            + pd.Timedelta(days=step)
-        )
+        forecast_date = last_history_date + pd.Timedelta(days=step)
 
         forecast_row = _predict_single_day(
             model_info=model_info,
@@ -664,9 +572,7 @@ def predict_future_xgboost(
             forecast_date=forecast_date,
         )
 
-        forecasts.append(
-            forecast_row
-        )
+        forecasts.append(forecast_row)
 
         # ---------------------------------------------------
         # Feed prediction back into history.
@@ -676,12 +582,8 @@ def predict_future_xgboost(
 
         new_history_row = pd.DataFrame(
             {
-                DATE_COLUMN: [
-                    forecast_date
-                ],
-                TARGET_COLUMN: [
-                    forecast_row["prediction"]
-                ],
+                DATE_COLUMN: [forecast_date],
+                TARGET_COLUMN: [forecast_row["prediction"]],
             }
         )
 
@@ -700,6 +602,7 @@ def predict_future_xgboost(
 # Forecast validation helper
 # ---------------------------------------------------------------------------
 
+
 def validate_daily_forecast(
     forecast: list[dict[str, Any]],
     expected_days: int | None = None,
@@ -712,45 +615,31 @@ def validate_daily_forecast(
         forecast,
         list,
     ):
-        raise TypeError(
-            "forecast must be a list."
-        )
+        raise TypeError("forecast must be a list.")
 
-    if expected_days is not None:
-        if len(forecast) != expected_days:
-            raise ValueError(
-                "Forecast length does not match "
-                f"expected_days={expected_days}. "
-                f"Actual={len(forecast)}."
-            )
+    if expected_days is not None and len(forecast) != expected_days:
+        raise ValueError(
+            "Forecast length does not match "
+            f"expected_days={expected_days}. "
+            f"Actual={len(forecast)}."
+        )
 
     if not forecast:
-        raise ValueError(
-            "Forecast cannot be empty."
-        )
+        raise ValueError("Forecast cannot be empty.")
 
     dates = pd.to_datetime(
-        [
-            row["date"]
-            for row in forecast
-        ],
+        [row["date"] for row in forecast],
         errors="coerce",
     )
 
     if dates.isna().any():
-        raise ValueError(
-            "Forecast contains invalid dates."
-        )
+        raise ValueError("Forecast contains invalid dates.")
 
     if dates.duplicated().any():
-        raise ValueError(
-            "Forecast contains duplicate dates."
-        )
+        raise ValueError("Forecast contains duplicate dates.")
 
     if not dates.is_monotonic_increasing:
-        raise ValueError(
-            "Forecast dates must be increasing."
-        )
+        raise ValueError("Forecast dates must be increasing.")
 
     expected_dates = pd.date_range(
         start=dates.min(),
@@ -758,66 +647,36 @@ def validate_daily_forecast(
         freq="D",
     )
 
-    if not dates.equals(
-        expected_dates
-    ):
-        raise ValueError(
-            "Forecast dates are not continuous daily dates."
-        )
+    if not dates.equals(expected_dates):
+        raise ValueError("Forecast dates are not continuous daily dates.")
 
     for row in forecast:
-        prediction = float(
-            row["prediction"]
-        )
+        prediction = float(row["prediction"])
 
-        lower = float(
-            row["lower"]
-        )
+        lower = float(row["lower"])
 
-        upper = float(
-            row["upper"]
-        )
+        upper = float(row["upper"])
 
-        if not np.isfinite(
-            prediction
-        ):
-            raise ValueError(
-                "Forecast contains non-finite prediction."
-            )
+        if not np.isfinite(prediction):
+            raise ValueError("Forecast contains non-finite prediction.")
 
-        if not np.isfinite(
-            lower
-        ):
-            raise ValueError(
-                "Forecast contains non-finite lower bound."
-            )
+        if not np.isfinite(lower):
+            raise ValueError("Forecast contains non-finite lower bound.")
 
-        if not np.isfinite(
-            upper
-        ):
-            raise ValueError(
-                "Forecast contains non-finite upper bound."
-            )
+        if not np.isfinite(upper):
+            raise ValueError("Forecast contains non-finite upper bound.")
 
         if prediction < 0:
-            raise ValueError(
-                "Forecast prediction cannot be negative."
-            )
+            raise ValueError("Forecast prediction cannot be negative.")
 
         if lower < 0:
-            raise ValueError(
-                "Forecast lower bound cannot be negative."
-            )
+            raise ValueError("Forecast lower bound cannot be negative.")
 
         if lower > prediction:
-            raise ValueError(
-                "Forecast lower bound cannot exceed prediction."
-            )
+            raise ValueError("Forecast lower bound cannot exceed prediction.")
 
         if upper < prediction:
-            raise ValueError(
-                "Forecast upper bound cannot be below prediction."
-            )
+            raise ValueError("Forecast upper bound cannot be below prediction.")
 
 
 # ---------------------------------------------------------------------------
@@ -825,6 +684,4 @@ def validate_daily_forecast(
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    print(
-        "multi_horizon_inference.py loaded successfully."
-    )
+    print("multi_horizon_inference.py loaded successfully.")

@@ -8,7 +8,8 @@ errors (actual / predicted - 1), per horizon bucket.
 """
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import holidays
 import mlflow
@@ -30,11 +31,15 @@ def fit_prophet(daily: pd.DataFrame) -> Prophet:
     """daily: columns date, quantity_sold, one row per day."""
     model = Prophet(**PROPHET_PARAMS)
     model.add_regressor("is_holiday")
-    model.fit(pd.DataFrame({
-        "ds": daily["date"],
-        "y": daily["quantity_sold"],
-        "is_holiday": _holiday_flags(daily["date"]),
-    }))
+    model.fit(
+        pd.DataFrame(
+            {
+                "ds": daily["date"],
+                "y": daily["quantity_sold"],
+                "is_holiday": _holiday_flags(daily["date"]),
+            }
+        )
+    )
     return model
 
 
@@ -53,7 +58,9 @@ def horizon_bucket(day: int) -> str:
     raise ValueError(f"Day {day} is outside 1-{MAX_FORECAST_DAYS}.")
 
 
-def build_pair_forecast(aggregate: pd.DataFrame, share: float, intervals: dict, horizon: int) -> pd.DataFrame:
+def build_pair_forecast(
+    aggregate: pd.DataFrame, share: float, intervals: dict, horizon: int
+) -> pd.DataFrame:
     """Scale the aggregate forecast to one pair and attach the 80% interval."""
     rows = []
     head = aggregate.iloc[:horizon]
@@ -62,16 +69,21 @@ def build_pair_forecast(aggregate: pd.DataFrame, share: float, intervals: dict, 
         ratio = intervals[horizon_bucket(day)]
         lower = round(min(predicted, max(0.0, predicted * (1 + ratio["low"]))), 3)
         upper = round(max(predicted, predicted * (1 + ratio["high"])), 3)
-        rows.append({
-            "date": pd.Timestamp(date).date().isoformat(),
-            "predicted": predicted,
-            "lower_bound": lower,
-            "upper_bound": upper,
-        })
+        rows.append(
+            {
+                "date": pd.Timestamp(date).date().isoformat(),
+                "predicted": predicted,
+                "lower_bound": lower,
+                "upper_bound": upper,
+            }
+        )
     return pd.DataFrame(rows)
 
 
-class DemandForecastModel(mlflow.pyfunc.PythonModel):
+PythonModelBase: Any = mlflow.pyfunc.PythonModel
+
+
+class DemandForecastModel(PythonModelBase):
     """Input: one row of sku_id, warehouse_id, horizon. Output: `horizon` daily rows from tomorrow (UTC)."""
 
     def load_context(self, context):
@@ -87,7 +99,11 @@ class DemandForecastModel(mlflow.pyfunc.PythonModel):
             raise ValueError("Send exactly one row: sku_id, warehouse_id, horizon.")
 
         row = model_input.iloc[0]
-        sku_id, warehouse_id, horizon = str(row["sku_id"]), str(row["warehouse_id"]), int(row["horizon"])
+        sku_id, warehouse_id, horizon = (
+            str(row["sku_id"]),
+            str(row["warehouse_id"]),
+            int(row["horizon"]),
+        )
 
         if not 1 <= horizon <= MAX_FORECAST_DAYS:
             raise ValueError(f"horizon must be between 1 and {MAX_FORECAST_DAYS}")
@@ -95,6 +111,6 @@ class DemandForecastModel(mlflow.pyfunc.PythonModel):
         if key not in self.shares:
             raise ValueError(f"Unknown SKU/warehouse pair: {sku_id} at {warehouse_id}")
 
-        start = datetime.now(timezone.utc).date() + timedelta(days=1)
+        start = datetime.now(UTC).date() + timedelta(days=1)
         aggregate = aggregate_forecast(self.prophet, start, horizon)
         return build_pair_forecast(aggregate, self.shares[key], self.intervals, horizon)

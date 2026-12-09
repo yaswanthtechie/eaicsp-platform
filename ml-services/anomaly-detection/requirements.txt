@@ -10,11 +10,15 @@ uvicorn
 pytest
 httpx
 requests
-mlflow==3.17.2
+mlflow==3.18.0
 boto3==1.44.5
 confluent-kafka==2.15.1
 influxdb-client==1.50.0
 python-dotenv==1.2.3
 jsonschema[format-nongpl]==4.26.0
 evidently==0.7.23
+PyYAML>=6.0.1,<7
+sqlalchemy==2.0.51
+alembic==1.20.0
+psycopg2-binary==2.9.13
 ../eval-framework

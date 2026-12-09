@@ -1,47 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { colors, radius, space } from "../tokens";
 import { fetchKpiDashboard, mapKpiResponse, type AnalyticsKpi, type KpiQueryFilters } from "../api/kpis";
 import Skeleton from "./Skeleton";
-
-const SNAPSHOT_KEY = "analytics-kpi-snapshot:v1";
+import {
+  readAnalyticsKpiSnapshot,
+  saveAnalyticsKpiSnapshot,
+} from "../utils/analyticsKpiSnapshot";
+import { useOnlineStatus } from "../hooks/useOnlineStatus";
 
 type KpiPanelState = "error" | "empty" | null;
-
-function readSnapshot(): AnalyticsKpi[] | null {
-  try {
-    const raw = localStorage.getItem(SNAPSHOT_KEY);
-    if (!raw) return null;
-
-    const data: unknown = JSON.parse(raw);
-    if (!Array.isArray(data)) return null;
-
-    const valid = data.every(
-      (item: unknown) =>
-        typeof item === "object" &&
-        item !== null &&
-        "title" in item &&
-        typeof item.title === "string" &&
-        "value" in item &&
-        (typeof item.value === "number" || item.value === null) &&
-        "format" in item &&
-        (item.format === "percent" || item.format === "number"),
-    );
-
-    return valid ? (data as AnalyticsKpi[]) : null;
-  } catch {
-    // Ignore unavailable or invalid browser storage.
-    return null;
-  }
-}
-
-function saveSnapshot(kpis: AnalyticsKpi[]) {
-  try {
-    localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(kpis));
-  } catch {
-    // Display live data even when storage is unavailable.
-  }
-}
 
 function formatValue(kpi: AnalyticsKpi) {
   if (kpi.value === null) {
@@ -83,6 +51,8 @@ export default function AnalyticsKpiPanel({ filters }: AnalyticsKpiPanelProps = 
   const [showingSnapshot, setShowingSnapshot] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
+  const isOnline = useOnlineStatus();
+  const wasOffline = useRef(false);
 
   const loadKpis = useCallback(async (refresh = false) => {
     if (refresh) {
@@ -95,30 +65,45 @@ export default function AnalyticsKpiPanel({ filters }: AnalyticsKpiPanelProps = 
     try {
       const response = await fetchKpiDashboard(filters);
       const data = mapKpiResponse(response);
-      setLastRefreshedAt(new Date().toLocaleTimeString());
+      setLastRefreshedAt(new Date().toISOString());
       setKpis(data);
 
       setState(data.length === 0 ? "empty" : null);
       setShowingSnapshot(false);
 
       if (data.length > 0) {
-        saveSnapshot(data);
+        saveAnalyticsKpiSnapshot(data);
       }
     } catch (error: unknown) {
-      const snapshot = readSnapshot();
+      const snapshot = readAnalyticsKpiSnapshot();
 
       setErrorMessage(
         error instanceof Error
           ? error.message
           : "Unable to load analytics KPIs.",
       );
-      setKpis(snapshot);
-      setShowingSnapshot(snapshot !== null && snapshot.length > 0);
+      setKpis(snapshot?.kpis ?? null);
+      setLastRefreshedAt(
+        snapshot ? new Date(snapshot.savedAt).toLocaleTimeString() : null,
+      );
+      setShowingSnapshot(snapshot !== null && snapshot.kpis.length > 0);
       setState("error");
     } finally {
       setIsLoading(false);
     }
   }, [filters]);
+
+  useEffect(() => {
+    if (!isOnline) {
+      wasOffline.current = true;
+      return;
+    }
+
+    if (wasOffline.current) {
+      wasOffline.current = false;
+      void loadKpis(true);
+    }
+  }, [isOnline, loadKpis]);
 
   useEffect(() => {
     let cancelled = false;
@@ -130,23 +115,28 @@ export default function AnalyticsKpiPanel({ filters }: AnalyticsKpiPanelProps = 
 
         const data = mapKpiResponse(response);
         setKpis(data);
+        setLastRefreshedAt(new Date().toISOString());
+        setShowingSnapshot(false);
         setState(data.length === 0 ? "empty" : null);
 
         if (data.length > 0) {
-          saveSnapshot(data);
+          saveAnalyticsKpiSnapshot(data);
         }
       } catch (error: unknown) {
         if (cancelled) return;
 
-        const snapshot = readSnapshot();
+        const snapshot = readAnalyticsKpiSnapshot();
 
         setErrorMessage(
           error instanceof Error
             ? error.message
             : "Unable to load analytics KPIs.",
         );
-        setKpis(snapshot);
-        setShowingSnapshot(snapshot !== null && snapshot.length > 0);
+        setKpis(snapshot?.kpis ?? null);
+        setLastRefreshedAt(
+          snapshot ? new Date(snapshot.savedAt).toLocaleTimeString() : null,
+        );
+        setShowingSnapshot(snapshot !== null && snapshot.kpis.length > 0);
         setState("error");
       } finally {
         if (!cancelled) {
@@ -195,9 +185,12 @@ export default function AnalyticsKpiPanel({ filters }: AnalyticsKpiPanelProps = 
 
           {lastRefreshedAt && (
             <p role="status" style={{ color: colors.textMuted, fontSize: 12 }}>
-                Last refreshed: {lastRefreshedAt}
+                Last refreshed: {new Date(lastRefreshedAt).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
             </p>
-            )}
+          )}
         </div>
 
         <Button

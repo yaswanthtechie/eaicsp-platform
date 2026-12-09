@@ -26,6 +26,7 @@ from app.services.reorder_service import (
     calculate_reorder_point,
     calculate_urgency_score,
 )
+from app.services.stock_ledger_service import apply_stock_change
 from app.services.valuation_service import (
     add_cost_layer,
     consume_cost_layers,
@@ -416,15 +417,37 @@ def update_inventory(
 
     quantity_delta = new_quantity - old_quantity
 
+    if quantity_delta < 0:
+        from app.services.reservation_service import (
+            expire_stale_reservations_for_inventory,
+        )
+
+        expire_stale_reservations_for_inventory(db=db, inventory=item)
+        if new_quantity < int(item.reserved_quantity):
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot reduce quantity below reserved_quantity",
+            )
+
     # -----------------------------------------------------
     # Apply normal field updates.
     # -----------------------------------------------------
 
     for key, value in data.items():
+        if key == "quantity_on_hand":
+            continue
         setattr(
             item,
             key,
             value,
+        )
+
+    if quantity_delta != 0:
+        apply_stock_change(
+            db=db,
+            inventory=item,
+            delta=quantity_delta,
+            reason="inventory_update",
         )
 
     try:
@@ -734,6 +757,19 @@ def bulk_update_inventory(
                     f"{update.warehouse_id}"
                 )
 
+            if update.quantity_delta < 0:
+                from app.services.reservation_service import (
+                    expire_stale_reservations_for_inventory,
+                )
+
+                expire_stale_reservations_for_inventory(db=db, inventory=item)
+                if new_quantity < int(item.reserved_quantity):
+                    raise ValueError(
+                        "Insufficient available stock for "
+                        f"{update.sku_id}/"
+                        f"{update.warehouse_id}"
+                    )
+
             # -------------------------------------------------
             # MILESTONE 3:
             # Handle cost layers before changing quantity.
@@ -776,7 +812,12 @@ def bulk_update_inventory(
                         unit_cost=unit_cost,
                     )
 
-            item.quantity_on_hand = new_quantity
+            apply_stock_change(
+                db=db,
+                inventory=item,
+                delta=update.quantity_delta,
+                reason="bulk_update",
+            )
 
             item.version += 1
 

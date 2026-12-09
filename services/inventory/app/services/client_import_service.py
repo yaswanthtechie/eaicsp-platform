@@ -26,6 +26,7 @@ from app.services.reorder_service import (
     build_reorder_context,
     calculate_reorder_point,
 )
+from app.services.stock_ledger_service import apply_stock_change
 from app.services.supplier_performance_service import (
     calculate_all_suppliers_performance,
 )
@@ -1254,6 +1255,12 @@ def _apply_inventory_snapshots(
         else:
             changed: dict[str, Any] = {}
             if existing_obj.quantity_on_hand != item.quantity_on_hand:
+                if item.quantity_on_hand < int(existing_obj.reserved_quantity):
+                    raise ValueError(
+                        f"Cannot set quantity_on_hand ({item.quantity_on_hand}) below "
+                        f"reserved_quantity ({existing_obj.reserved_quantity}) for "
+                        f"{item.sku_id} at {item.warehouse_id}"
+                    )
                 changed["quantity_on_hand"] = item.quantity_on_hand
             if existing_obj.safety_stock != ss_val:
                 changed["safety_stock"] = ss_val
@@ -1266,7 +1273,16 @@ def _apply_inventory_snapshots(
                 counts.updated += 1
                 if not dry_run:
                     for k_name, val in changed.items():
-                        setattr(existing_obj, k_name, val)
+                        if k_name == "quantity_on_hand":
+                            apply_stock_change(
+                                db=db,
+                                inventory=existing_obj,
+                                delta=int(val) - int(existing_obj.quantity_on_hand),
+                                reason="client_snapshot_import",
+                                changed_by="client_import",
+                            )
+                        else:
+                            setattr(existing_obj, k_name, val)
 
     return counts, snapshot_records
 
@@ -1353,7 +1369,16 @@ def _apply_purchase_order_history(
                 counts.updated += 1
                 if not dry_run:
                     for k_name, val in changed.items():
-                        setattr(existing_obj, k_name, val)
+                        if k_name == "quantity_on_hand":
+                            apply_stock_change(
+                                db=db,
+                                inventory=existing_obj,
+                                delta=int(val) - int(existing_obj.quantity_on_hand),
+                                reason="client_snapshot_import",
+                                changed_by="client_import",
+                            )
+                        else:
+                            setattr(existing_obj, k_name, val)
 
     return counts
 

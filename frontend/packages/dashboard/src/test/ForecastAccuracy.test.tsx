@@ -1,3 +1,4 @@
+import { axe } from "vitest-axe";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
@@ -60,5 +61,21 @@ describe("ForecastAccuracy", () => {
         name: "Forecast accuracy chart showing historical accuracy and the 90 percent target",
       }),
     ).toBeInTheDocument();
+  });
+
+  it("has no accessibility violations", async () => {
+    const { container } = render(
+      <ForecastAccuracy
+        data={forecastAccuracy}
+        loading={false}
+        error={false}
+        onRetry={() => {}}
+        startDate=""
+        endDate=""
+      />,
+    );
+
+    const results = await axe(container);
+    expect(results.violations).toEqual([]);
   });
 });

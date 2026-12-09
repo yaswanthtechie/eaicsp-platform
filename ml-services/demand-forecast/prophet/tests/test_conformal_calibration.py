@@ -2,7 +2,6 @@ import pandas as pd
 import pytest
 
 from src.train_multi_horizon import (
-    
     _split_backtest_calibration_evaluation,
 )
 
@@ -47,36 +46,26 @@ def _make_backtest():
 def test_backtest_split_is_chronological():
     backtest = _make_backtest()
 
-    calibration, evaluation = (
-        _split_backtest_calibration_evaluation(
-            backtest,
-            calibration_cutoffs=4,
-        )
+    calibration, evaluation = _split_backtest_calibration_evaluation(
+        backtest,
+        calibration_cutoffs=4,
     )
 
     assert calibration["cutoff"].nunique() == 4
     assert evaluation["cutoff"].nunique() == 2
 
-    assert (
-        calibration["cutoff"].max()
-        < evaluation["cutoff"].min()
-    )
+    assert calibration["cutoff"].max() < evaluation["cutoff"].min()
 
 
 def test_backtest_split_preserves_all_rows():
     backtest = _make_backtest()
 
-    calibration, evaluation = (
-        _split_backtest_calibration_evaluation(
-            backtest,
-            calibration_cutoffs=4,
-        )
+    calibration, evaluation = _split_backtest_calibration_evaluation(
+        backtest,
+        calibration_cutoffs=4,
     )
 
-    assert (
-        len(calibration) + len(evaluation)
-        == len(backtest)
-    )
+    assert len(calibration) + len(evaluation) == len(backtest)
 
 
 def test_backtest_split_rejects_too_many_calibration_cutoffs():
@@ -87,9 +76,9 @@ def test_backtest_split_rejects_too_many_calibration_cutoffs():
             backtest,
             calibration_cutoffs=6,
         )
-import contextlib
 
-import pandas as pd
+
+import contextlib
 
 import src.train_multi_horizon as tmh
 
@@ -136,4 +125,3 @@ def test_train_all_runs_calibration_and_logs_to_mlflow(monkeypatch):
     tmh.train_all()
 
     assert calls == ["calibrate", "log"]
-                    

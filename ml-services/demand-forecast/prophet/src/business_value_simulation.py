@@ -19,14 +19,33 @@ import numpy as np
 import pandas as pd
 
 from src.business_value_config import (
-    ANNUAL_HOLDING_RATE, APPROACHES, FIRST_ORIGIN, LEAD_TIME_DAYS,
-    LEAD_TIME_SENSITIVITY, MAX_HORIZON, MIN_REPLAY_DAYS, MIN_WEIGHT_ORIGINS,
-    MLFLOW_EXPERIMENT, REFIT_EVERY_DAYS, REPORT_DIR, SERVICE_QUANTILE,
-    SERVICE_QUANTILE_GRID, TARGET_FILL_RATE, THINNING_SEED, UNIT_MARGIN,
-    UNIT_VALUE, VOLUME_TIERS, WEIGHT_GRID, WEIGHT_LOOKBACK_ORIGINS,
+    ANNUAL_HOLDING_RATE,
+    APPROACHES,
+    FIRST_ORIGIN,
+    LEAD_TIME_DAYS,
+    LEAD_TIME_SENSITIVITY,
+    MAX_HORIZON,
+    MIN_REPLAY_DAYS,
+    MIN_WEIGHT_ORIGINS,
+    MLFLOW_EXPERIMENT,
+    REFIT_EVERY_DAYS,
+    REPORT_DIR,
+    SERVICE_QUANTILE,
+    SERVICE_QUANTILE_GRID,
+    TARGET_FILL_RATE,
+    THINNING_SEED,
+    UNIT_MARGIN,
+    UNIT_VALUE,
+    VOLUME_TIERS,
+    WEIGHT_GRID,
+    WEIGHT_LOOKBACK_ORIGINS,
 )
 from src.inventory_sim import (
-    Costs, Policy, lead_time_forecast_and_actual, simulate, summarise,
+    Costs,
+    Policy,
+    lead_time_forecast_and_actual,
+    simulate,
+    summarise,
 )
 from src.multi_horizon_config import PROPHET_PARAMS, XGB_PARAMS
 from src.multi_horizon_data import load_daily_data
@@ -74,9 +93,7 @@ def tiers_from_csv(path):
             )
 
         if g["quantity_sold"].isna().any() or (g["quantity_sold"] < 0).any():
-            raise ValueError(
-                f"group {group!r} has missing or negative quantities"
-            )
+            raise ValueError(f"group {group!r} has missing or negative quantities")
 
         out[str(group)] = (
             pd.DatetimeIndex(g["date"]),
@@ -84,6 +101,7 @@ def tiers_from_csv(path):
         )
 
     return out
+
 
 def oracle_forecasts(y, first_origin, horizon):
     """Upper bound only: reads the future ON PURPOSE. Never a candidate approach."""
@@ -114,23 +132,10 @@ def forecast_cache_path(name, y):
         "versions": library_versions(),
     }
 
-    digest = hashlib.sha256(
-        json.dumps(key, sort_keys=True, default=str).encode()
-    )
+    digest = hashlib.sha256(json.dumps(key, sort_keys=True, default=str).encode())
     digest.update(np.ascontiguousarray(y, dtype=float).tobytes())
 
-    return (
-        REPORT_DIR
-        / "cache"
-        / f"{_slug(name)}_{digest.hexdigest()[:12]}.npz"
-    )
-
-
-def library_versions():
-    return {
-        pkg: metadata.version(pkg)
-        for pkg in ("prophet", "xgboost", "numpy", "pandas")
-    }
+    return REPORT_DIR / "cache" / f"{_slug(name)}_{digest.hexdigest()[:12]}.npz"
 
 
 def get_forecasts(name, dates, y, refresh):
@@ -157,6 +162,7 @@ def get_forecasts(name, dates, y, refresh):
     np.savez_compressed(cache, **forecasts)
 
     return forecasts
+
 
 def measurement_mask(log, policy):
     """Skip the first lead-time of days: the opening stock is a free assumption."""
@@ -198,17 +204,22 @@ def segment_rows(tier, approach, log, mask, dates, base):
         sel = np.asarray(sel) & mask
         if sel.sum() < 10:
             continue
-        out.append({"tier": tier, "approach": approach, "segment": seg, **summarise(log, COSTS, sel)})
+        out.append(
+            {
+                "tier": tier,
+                "approach": approach,
+                "segment": seg,
+                **summarise(log, COSTS, sel),
+            }
+        )
     return out
 
 
 def run_tier(name, dates, y, forecasts, lead_times):
     rows, frontier, segs, acc = [], [], [], []
     all_f = {
-    k: v
-    for k, v in forecasts.items()
-    if not k.startswith("_")
-}  # "_..." keys are metadata, not forecasts
+        k: v for k, v in forecasts.items() if not k.startswith("_")
+    }  # "_..." keys are metadata, not forecasts
     all_f[ORACLE] = oracle_forecasts(y, FIRST_ORIGIN, MAX_HORIZON)
     for lt in lead_times:
         for approach, f in all_f.items():
@@ -217,11 +228,18 @@ def run_tier(name, dates, y, forecasts, lead_times):
                 log = simulate(y, f, FIRST_ORIGIN, pol, COSTS)
                 mask = measurement_mask(log, pol)
                 m = summarise(log, COSTS, mask)
-                base = {"tier": name, "approach": approach, "lead_time": lt, "service_quantile": q}
+                base = {
+                    "tier": name,
+                    "approach": approach,
+                    "lead_time": lt,
+                    "service_quantile": q,
+                }
                 frontier.append({**base, **m})
                 if lt == LEAD_TIME_DAYS and np.isclose(q, SERVICE_QUANTILE):
                     rows.append({**base, **m})
-                    acc.append({**base, **forecast_accuracy(y, f, pol, log["day"].iloc[0])})
+                    acc.append(
+                        {**base, **forecast_accuracy(y, f, pol, log["day"].iloc[0])}
+                    )
                     segs.extend(segment_rows(name, approach, log, mask, dates, base))
     return rows, frontier, segs, acc
 
@@ -234,13 +252,22 @@ def equal_fill_rate_table(frontier, target=TARGET_FILL_RATE):
         fr = np.maximum.accumulate(g["fill_rate"].to_numpy())
         inv = g["avg_inventory"].to_numpy()
         days = g["days"].iloc[0]
-        need = np.nan if (fr.max() < target or fr.min() > target) else float(np.interp(target, fr, inv))
-        rows.append({
-            "tier": tier, "approach": approach, "lead_time": lt,
-            "target_fill_rate": target, "avg_inventory_needed": need,
-            "holding_cost_over_window": need * days * COSTS.holding_per_unit_day,
-            "window_days": int(days),
-        })
+        need = (
+            np.nan
+            if (fr.max() < target or fr.min() > target)
+            else float(np.interp(target, fr, inv))
+        )
+        rows.append(
+            {
+                "tier": tier,
+                "approach": approach,
+                "lead_time": lt,
+                "target_fill_rate": target,
+                "avg_inventory_needed": need,
+                "holding_cost_over_window": need * days * COSTS.holding_per_unit_day,
+                "window_days": int(days),
+            }
+        )
     return pd.DataFrame(rows)
 
 
@@ -249,17 +276,24 @@ def log_to_mlflow(assumptions, headline, equal, report_files):
     mlflow.set_experiment(MLFLOW_EXPERIMENT)
     with mlflow.start_run(run_name="business_value_simulation"):
         mlflow.log_params(
-            {k: json.dumps(v) if isinstance(v, (dict, list)) else v for k, v in assumptions.items()}
+            {
+                k: json.dumps(v) if isinstance(v, (dict, list)) else v
+                for k, v in assumptions.items()
+            }
         )
         for row in headline.itertuples(index=False):
             prefix = f"{_slug(row.tier)}.{_slug(row.approach)}"
-            mlflow.log_metrics({
-                f"{prefix}.stockout_days": float(row.stockout_days),
-                f"{prefix}.lost_units": float(row.lost_units),
-                f"{prefix}.avg_inventory": float(row.avg_inventory),
-                f"{prefix}.holding_cost": float(row.holding_cost),
-            })
-        at_target = equal[(equal.lead_time == LEAD_TIME_DAYS) & equal.avg_inventory_needed.notna()]
+            mlflow.log_metrics(
+                {
+                    f"{prefix}.stockout_days": float(row.stockout_days),
+                    f"{prefix}.lost_units": float(row.lost_units),
+                    f"{prefix}.avg_inventory": float(row.avg_inventory),
+                    f"{prefix}.holding_cost": float(row.holding_cost),
+                }
+            )
+        at_target = equal[
+            (equal.lead_time == LEAD_TIME_DAYS) & equal.avg_inventory_needed.notna()
+        ]
         for row in at_target.itertuples(index=False):
             mlflow.log_metric(
                 f"{_slug(row.tier)}.{_slug(row.approach)}.stock_needed_at_target_fill",
@@ -267,6 +301,7 @@ def log_to_mlflow(assumptions, headline, equal, report_files):
             )
         for path in report_files:
             mlflow.log_artifact(str(path))
+
 
 def library_versions():
     packages = (
@@ -286,14 +321,22 @@ def library_versions():
             versions[package] = "not-installed"
 
     return versions
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--input-csv", help="daily series per SKU group: group,date,quantity_sold")
+    ap.add_argument(
+        "--input-csv", help="daily series per SKU group: group,date,quantity_sold"
+    )
     ap.add_argument("--refresh", action="store_true", help="refit models, ignore cache")
     args = ap.parse_args()
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    tiers = tiers_from_csv(args.input_csv) if args.input_csv else make_tiers(load_daily_data())
+    tiers = (
+        tiers_from_csv(args.input_csv)
+        if args.input_csv
+        else make_tiers(load_daily_data())
+    )
 
     headline, frontier, segs, acc, chosen_weights = [], [], [], [], {}
     for name, (dates, y) in tiers.items():
@@ -302,7 +345,10 @@ def main():
         if "_prophet_weight" in f:
             chosen_weights[name] = round(float(np.nanmean(f["_prophet_weight"])), 3)
         r, fr, s, a = run_tier(name, dates, y, f, LEAD_TIME_SENSITIVITY)
-        headline += r; frontier += fr; segs += s; acc += a
+        headline += r
+        frontier += fr
+        segs += s
+        acc += a
 
     frontier = pd.DataFrame(frontier)
     headline = pd.DataFrame(headline)
@@ -320,8 +366,10 @@ def main():
         table.to_csv(REPORT_DIR / file_name, index=False)
 
     assumptions = {
-        "unit_value": UNIT_VALUE, "annual_holding_rate": ANNUAL_HOLDING_RATE,
-        "unit_margin_lost_per_unit": UNIT_MARGIN, "lead_time_days": LEAD_TIME_DAYS,
+        "unit_value": UNIT_VALUE,
+        "annual_holding_rate": ANNUAL_HOLDING_RATE,
+        "unit_margin_lost_per_unit": UNIT_MARGIN,
+        "lead_time_days": LEAD_TIME_DAYS,
         "headline_service_quantile": SERVICE_QUANTILE,
         "ensemble_weighting": (
             "walk-forward: Prophet weight re-chosen at every refit from realised "
@@ -329,16 +377,25 @@ def main():
             f"{WEIGHT_LOOKBACK_ORIGINS} origins; ensemble_50_50 = fixed 0.5/0.5"
         ),
         "ensemble_mean_prophet_weight": chosen_weights,
-        "refit_every_days": REFIT_EVERY_DAYS, "first_origin_day_index": FIRST_ORIGIN,
-        "target_fill_rate": TARGET_FILL_RATE, "policy": asdict(Policy()),
+        "refit_every_days": REFIT_EVERY_DAYS,
+        "first_origin_day_index": FIRST_ORIGIN,
+        "target_fill_rate": TARGET_FILL_RATE,
+        "policy": asdict(Policy()),
         "volume_tiers": "binomial thinning of ONE aggregate series (not real SKUs)"
-        if not args.input_csv else f"real groups from {args.input_csv}",
+        if not args.input_csv
+        else f"real groups from {args.input_csv}",
         "library_versions": library_versions(),
     }
     (REPORT_DIR / "assumptions.json").write_text(json.dumps(assumptions, indent=2))
 
-    log_to_mlflow(assumptions, headline, equal,
-                  [REPORT_DIR / n for n in (*outputs, "assumptions.json")])
+    log_to_mlflow(
+        assumptions,
+        headline,
+        equal,
+        [REPORT_DIR / n for n in (*outputs, "assumptions.json")],
+    )
     print("wrote", REPORT_DIR)
+
+
 if __name__ == "__main__":
     main()

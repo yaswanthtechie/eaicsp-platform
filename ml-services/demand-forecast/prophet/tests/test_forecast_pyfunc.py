@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pandas as pd
 import pytest
@@ -11,7 +11,7 @@ INTERVALS = {
     "1-1": {"low": -0.2, "high": 0.2},
     "2-7": {"low": -0.3, "high": 0.3},
     "8-30": {"low": -0.4, "high": 0.5},
-    "31-90": {"low": -1.5, "high": 0.8},   # low < -1 must clamp to 0
+    "31-90": {"low": -1.5, "high": 0.8},  # low < -1 must clamp to 0
 }
 
 
@@ -52,17 +52,35 @@ def test_pair_forecast_shape_and_bounds():
 
 
 def test_predict_starts_tomorrow_with_exact_horizon():
-    out = _model().predict(None, pd.DataFrame([{"sku_id": "SKU-000123", "warehouse_id": "WH-BLR-01", "horizon": 7}]))
+    out = _model().predict(
+        None,
+        pd.DataFrame(
+            [{"sku_id": "SKU-000123", "warehouse_id": "WH-BLR-01", "horizon": 7}]
+        ),
+    )
     assert len(out) == 7
-    assert out.iloc[0]["date"] == (datetime.now(timezone.utc).date() + timedelta(days=1)).isoformat()
+    assert (
+        out.iloc[0]["date"]
+        == (datetime.now(UTC).date() + timedelta(days=1)).isoformat()
+    )
 
 
 def test_predict_rejects_unknown_pair_and_bad_horizon():
     model = _model()
     with pytest.raises(ValueError, match="Unknown"):
-        model.predict(None, pd.DataFrame([{"sku_id": "SKU-999999", "warehouse_id": "WH-BLR-01", "horizon": 3}]))
+        model.predict(
+            None,
+            pd.DataFrame(
+                [{"sku_id": "SKU-999999", "warehouse_id": "WH-BLR-01", "horizon": 3}]
+            ),
+        )
     with pytest.raises(ValueError, match="horizon"):
-        model.predict(None, pd.DataFrame([{"sku_id": "SKU-000123", "warehouse_id": "WH-BLR-01", "horizon": 91}]))
+        model.predict(
+            None,
+            pd.DataFrame(
+                [{"sku_id": "SKU-000123", "warehouse_id": "WH-BLR-01", "horizon": 91}]
+            ),
+        )
 
 
 def test_output_passes_serving_contract_validation():
@@ -81,17 +99,21 @@ def test_output_passes_serving_contract_validation():
 
 def test_seed_loader_rejects_non_canonical_ids(tmp_path):
     path = tmp_path / "sales_daily.csv"
-    path.write_text("date,sku_id,warehouse_id,quantity_sold,unit_price\n2026-10-12,P-1,WH-BLR-01,3,10.0\n")
+    path.write_text(
+        "date,sku_id,warehouse_id,quantity_sold,unit_price\n2026-10-12,P-1,WH-BLR-01,3,10.0\n"
+    )
     with pytest.raises(ValueError, match="Non-canonical"):
         load_seed_sales(path)
 
 
 def test_pair_shares_sum_to_one():
-    sales = pd.DataFrame({
-        "date": pd.to_datetime(["2026-10-13", "2026-10-13", "2026-10-14"]),
-        "sku_id": ["SKU-000001", "SKU-000002", "SKU-000001"],
-        "warehouse_id": ["WH-BLR-01"] * 3,
-        "quantity_sold": [2, 6, 2],
-    })
+    sales = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2026-10-13", "2026-10-13", "2026-10-14"]),
+            "sku_id": ["SKU-000001", "SKU-000002", "SKU-000001"],
+            "warehouse_id": ["WH-BLR-01"] * 3,
+            "quantity_sold": [2, 6, 2],
+        }
+    )
     shares = pair_shares(sales)
     assert shares == {"SKU-000001|WH-BLR-01": 0.4, "SKU-000002|WH-BLR-01": 0.6}

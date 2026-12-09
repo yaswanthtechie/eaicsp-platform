@@ -1,4 +1,6 @@
-from pydantic import field_validator
+from typing import Any
+
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -54,10 +56,105 @@ class Settings(BaseSettings):
     CLIENT_STAGING_DIR: str | None = None
     DEFAULT_SAFETY_STOCK: int = 10
 
+    # Dynamic Service-Level Safety Stock (R16-B1)
+    USE_DYNAMIC_SAFETY_STOCK: bool = False
+    SAFETY_STOCK_DEMAND_HISTORY_WEEKS: int = 12
+    SAFETY_STOCK_MIN_DEMAND_DAYS: int = 14
+    SAFETY_STOCK_MIN_DISTINCT_SALE_DAYS: int = 2
+    SAFETY_STOCK_MIN_PO_COUNT: int = 3
+    ABC_REVENUE_A_THRESHOLD: float = 0.80
+    ABC_REVENUE_B_THRESHOLD: float = 0.95
+    XYZ_CV_X_THRESHOLD: float = 0.50
+    XYZ_CV_Y_THRESHOLD: float = 1.00
+    SAFETY_STOCK_DEFAULT_LEAD_TIME_DAYS: float = 1.0
+    SAFETY_STOCK_SERVICE_LEVELS: dict[str, float] = Field(
+        default_factory=lambda: {
+            "AX": 0.98,
+            "AY": 0.96,
+            "AZ": 0.94,
+            "BX": 0.95,
+            "BY": 0.93,
+            "BZ": 0.90,
+            "CX": 0.92,
+            "CY": 0.90,
+            "CZ": 0.90,
+        }
+    )
+
+    # Stock Reservations (R16-B3)
+    RESERVATION_EXPIRATION_SECONDS: int = Field(default=900, gt=0)
+    # Longest hold a client may ask for with ttl_seconds.
+    RESERVATION_MAX_TTL_SECONDS: int = Field(default=86400, gt=0)
+
+    # Idempotency Retention (R16-B3)
+    IDEMPOTENCY_RETENTION_SECONDS: int = Field(default=86400, gt=0)
+
+    # Inter-warehouse Transfer Recommendations (R16-B2)
+    TRANSFER_EXCESS_STOCK_COVER_DAYS: int = 30
+    TRANSFER_MAX_PO_COST_SHARE: float = 0.50
+    TRANSFER_DEFAULT_UNIT_COST: float = 50.0
+    TRANSFER_DEFAULT_PO_LEAD_TIME_DAYS: int = 7
+    TRANSFER_LANES: list[dict[str, Any]] = Field(
+        default_factory=lambda: [
+            {
+                "from_warehouse": "WH-BLR-01",
+                "to_warehouse": "WH-BOM-01",
+                "lead_time_days": 2,
+                "cost_per_unit": 5.0,
+            },
+            {
+                "from_warehouse": "WH-BOM-01",
+                "to_warehouse": "WH-BLR-01",
+                "lead_time_days": 2,
+                "cost_per_unit": 5.0,
+            },
+            {
+                "from_warehouse": "WH-DEL-01",
+                "to_warehouse": "WH-BLR-01",
+                "lead_time_days": 3,
+                "cost_per_unit": 8.0,
+            },
+            {
+                "from_warehouse": "WH-BLR-01",
+                "to_warehouse": "WH-DEL-01",
+                "lead_time_days": 3,
+                "cost_per_unit": 8.0,
+            },
+        ]
+    )
+
+    # Stock Ageing & Dead Stock Report (R16-B6)
+    DEAD_STOCK_DAYS_THRESHOLD: int = Field(default=90, gt=0)
+    STOCK_AGEING_BUCKETS: list[dict[str, Any]] = Field(
+        default_factory=lambda: [
+            {"name": "0-30", "min_days": 0, "max_days": 30},
+            {"name": "31-90", "min_days": 31, "max_days": 90},
+            {"name": "91-180", "min_days": 91, "max_days": 180},
+            {"name": "180+", "min_days": 181, "max_days": None},
+        ]
+    )
+
+    # Cycle Counting & Stock Adjustments (R16-B7)
+    CYCLE_COUNT_FREQUENCY_DAYS: dict[str, int] = Field(
+        default_factory=lambda: {"A": 30, "B": 90, "C": 180}
+    )
+    STOCK_ADJUSTMENT_APPROVAL_UNITS_THRESHOLD: int = Field(default=10, ge=0)
+    STOCK_ADJUSTMENT_APPROVAL_PERCENT_THRESHOLD: float = Field(default=10.0, ge=0.0)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore",
     )
+
+    @field_validator("SAFETY_STOCK_SERVICE_LEVELS", mode="after")
+    @classmethod
+    def validate_service_levels(cls, v: dict[str, float]) -> dict[str, float]:
+        for k, sl in v.items():
+            if not (0.0 < sl < 1.0):
+                raise ValueError(
+                    f"Service level for {k} must be strictly between 0 and 1, got {sl}"
+                )
+        return v
 
     @field_validator("DATABASE_URL", "TEST_DATABASE_URL", mode="after")
     @classmethod

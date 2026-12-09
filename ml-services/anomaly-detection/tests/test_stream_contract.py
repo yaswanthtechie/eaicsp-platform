@@ -13,6 +13,7 @@ from src.stream_processor import InMemoryPublisher, InMemoryWriter, StreamProces
 ROOT = Path(__file__).resolve().parents[3]
 SCHEMA = ROOT / "contracts" / "events" / "iot.anomaly.detected.v1.json"
 EXAMPLE = ROOT / "contracts" / "events" / "examples" / "iot.anomaly.detected.v1.json"
+ENVELOPE = ROOT / "contracts" / "events" / "envelope.v1.json"
 
 T0 = datetime(2026, 3, 1, tzinfo=UTC)
 STEP = timedelta(minutes=5)
@@ -31,6 +32,17 @@ def validator():
     assert SCHEMA.is_file(), f"contract not found: {SCHEMA}"
 
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+
+    return Draft202012Validator(schema, format_checker=FormatChecker())
+
+
+@pytest.fixture(scope="module")
+def envelope_validator():
+
+    assert ENVELOPE.is_file(), f"envelope not found: {ENVELOPE}"
+
+    schema = json.loads(ENVELOPE.read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
 
     return Draft202012Validator(schema, format_checker=FormatChecker())
@@ -185,3 +197,44 @@ def test_bad_warehouse_id_is_rejected():
 
     with pytest.raises(ValueError):
         _event(warehouse_id="WH1")
+
+
+def test_produced_event_matches_the_envelope_and_the_event_schema(
+    validator, envelope_validator
+):
+
+    event = _event(warehouse_id="WH-DEL-01")
+
+    assert list(envelope_validator.iter_errors(event)) == []
+    assert list(validator.iter_errors(event)) == []
+
+
+def test_streamed_event_matches_the_envelope(envelope_validator):
+
+    processor, publisher, _ = make_processor()
+    feed(processor, [10.0] * 12 + [0.0] * 5)
+
+    assert len(publisher.events) == 1
+    assert list(envelope_validator.iter_errors(publisher.events[0])) == []
+
+
+def test_the_contract_example_matches_the_envelope(envelope_validator):
+
+    example = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+
+    assert list(envelope_validator.iter_errors(example)) == []
+
+
+def test_the_event_schema_does_not_define_trace_id(validator):
+
+    assert "trace_id" not in validator.schema["properties"]
+
+
+def test_the_envelope_rejects_a_trace_id(envelope_validator):
+
+    event = _event(warehouse_id="WH-DEL-01")
+    event["trace_id"] = None
+
+    errors = list(envelope_validator.iter_errors(event))
+
+    assert errors and "trace_id" in errors[0].message

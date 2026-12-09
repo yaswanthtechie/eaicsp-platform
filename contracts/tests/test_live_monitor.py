@@ -110,7 +110,7 @@ def test_report_groups_violations_by_producer(validators):
     assert "| eta-prediction | 1 | 0 |" in markdown
     assert "`supplierportal.shipment.dispatched` partition 0 offset 7" in markdown
     # Blueprint topics with no schema file are called out.
-    assert "`inventory.stock.low`" in markdown
+    assert "`data.pipeline.completed`" in markdown
 
 
 def test_string_event_version_still_validates_against_v1(validators):
