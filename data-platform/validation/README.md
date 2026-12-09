@@ -1337,7 +1337,7 @@ If `DATABASE_URL` is not set, the CLI logs that the run was **not** saved.
 * **Streaming Aggregate Rules:** Rules that calculate dataset-wide metrics (e.g., quantiles, IQR, medians) cannot be evaluated accurately in chunked streaming mode because local chunk distributions will not match the global distribution. These rules must be explicitly flagged with `requires_full_dataset: true` in the YAML configuration. Attempting to stream a profile containing these rules will intentionally raise a `RuntimeError` to prevent silent data discrepancies.
 
 
-## Client ingestion contracts
+# Client ingestion contracts
 
 Validate all 10 client CSV files against `spec.yaml` and the environment-specific client rules config:
 
@@ -1354,18 +1354,18 @@ report.findings    # list of {file, row, column, value, rule, message}
 report.warehouse_iata
 ```
 
-## Client load-to-load diff
+# Client load-to-load diff
 
 A client file can pass schema validation and still be wrong (e.g., half the rows missing, prices shifted 10x, or an unexpected warehouse code). The `diff` check compares each incoming load against the previous load using `spec.yaml` (read-only) and per-environment thresholds in `configs/<env>/load_diff.yaml`.
 
-### What is checked
+## What is checked
 - **Row count change %:** Flags sudden drops or spikes against configurable `warn` / `fail` thresholds.
 - **Null rate change:** Tracks percentage-point shifts in nulls per column.
 - **Numeric columns:** Flags mean and p95 shifts, plus values falling outside the previous `[min, max]` range by more than `out_of_range_margin_pct`.
 - **Text code columns:** Flags new unseen values (`warn`) and disappeared values (`info`).
 - **First load:** If `--previous` is omitted or does not exist, emits an `info` baseline report and exits `0` with no failures.
 
-### How to run
+## How to run
 ```bash
 python -m data_validator.validate_cli diff \
   --current path/to/current_load.csv \
@@ -1374,4 +1374,25 @@ python -m data_validator.validate_cli diff \
   --config configs/dev/load_diff.yaml \
   --output-json reports/load_diff.json \
   --output-md reports/load_diff.md
+```
+
+## Client Load Diff Check (Airflow Integration)
+
+Compare each incoming client file against the previous load before ingestion:
+
+```python
+from airflow.operators.bash import BashOperator
+
+check_client_load_diff = BashOperator(
+    task_id="check_client_load_diff",
+    bash_command=(
+        "python -m data_validator.validate_cli diff "
+        "--current {{ ti.xcom_pull(task_ids='fetch_client_file') }} "
+        "--previous {{ var.value.last_client_load_path }} "
+        "--spec data-platform/etl/client_ingest/spec.yaml "
+        "--config data-platform/validation/configs/{{ var.value.env }}/load_diff.yaml "
+        "--output-json /tmp/client_load_diff.json "
+        "--output-md /tmp/client_load_diff.md"
+    ),
+)
 ```
