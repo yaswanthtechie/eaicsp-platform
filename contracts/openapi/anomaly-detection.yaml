@@ -1,0 +1,572 @@
+openapi: 3.1.0
+
+info:
+  title: Anomaly Detection History API
+  version: 1.0.0
+  description: >
+    Read-only history of the anomalies and incidents of the anomaly detection
+    service (Round 16, R16-K5). The live events (anomaly.sales.detected,
+    anomaly.incident) only show what is new; these endpoints let the dashboard
+    and other services look back.
+
+
+    An anomaly here is a stored anomaly day: one day (or, for shipment delays,
+    one week, dated its Monday) that belongs to an incident. A sales anomaly
+    day that the incident rules held back (cooldown) or could not use (an id
+    that is not canonical) is not stored and is not listed.
+
+
+    Called service-to-service with a Platform-issued service API key in the
+    X-API-Key header. GET /health stays open and is not part of this contract.
+    The gateway routes /api/v1/anomalies* and /api/v1/incidents* to this
+    service (owned by the gateway team).
+
+servers:
+  - url: http://localhost:8010
+    description: Local, anomaly detection API called directly
+
+security:
+  - ServiceApiKey: []
+
+paths:
+  /api/v1/anomalies:
+    get:
+      operationId: listAnomalies
+      summary: List stored anomaly days, newest first
+      description: >
+        Newest first (by day, then incident id). Every filter is optional and
+        filters combine with AND. type, sku_id and warehouse_id are those of
+        the incident the day belongs to; severity is the severity of the day
+        itself. date_from and date_to are inclusive. A shipment delay anomaly
+        has no sku_id, so a sku_id filter never returns one.
+      parameters:
+        - name: type
+          in: query
+          required: false
+          description: Incident type of the anomaly
+          schema:
+            $ref: "#/components/schemas/IncidentType"
+        - name: sku_id
+          in: query
+          required: false
+          description: Canonical SKU ID (blueprint section 2)
+          schema:
+            $ref: "#/components/schemas/SkuId"
+        - name: warehouse_id
+          in: query
+          required: false
+          description: Canonical warehouse ID (blueprint section 2)
+          schema:
+            $ref: "#/components/schemas/WarehouseId"
+        - name: severity
+          in: query
+          required: false
+          description: Severity of the anomaly day
+          schema:
+            $ref: "#/components/schemas/Severity"
+        - name: date_from
+          in: query
+          required: false
+          description: First day to include (YYYY-MM-DD)
+          schema:
+            type: string
+            format: date
+            examples:
+              - "2026-11-01"
+        - name: date_to
+          in: query
+          required: false
+          description: Last day to include (YYYY-MM-DD); not before date_from
+          schema:
+            type: string
+            format: date
+            examples:
+              - "2026-11-30"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: A page of anomaly days
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnomalyPage"
+              example:
+                items:
+                  - incident_id: INC-3fa91c07d2b4
+                    type: drop
+                    scope: null
+                    sku_id: SKU-000123
+                    warehouse_id: WH-BLR-01
+                    carrier: null
+                    origin_city: null
+                    day: "2026-11-18"
+                    severity: high
+                  - incident_id: INC-3fa91c07d2b4
+                    type: drop
+                    scope: null
+                    sku_id: SKU-000123
+                    warehouse_id: WH-BLR-01
+                    carrier: null
+                    origin_city: null
+                    day: "2026-11-17"
+                    severity: medium
+                total: 2
+                limit: 50
+                offset: 0
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /api/v1/incidents:
+    get:
+      operationId: listIncidents
+      summary: List incidents, open ones first
+      description: >
+        Incidents that are not resolved yet (state open or updated) come first,
+        then resolved ones. Inside each group the incident seen last comes
+        first, then the one that started last, then by incident id. Every
+        filter is optional and filters combine with AND.
+      parameters:
+        - name: state
+          in: query
+          required: false
+          description: Incident state
+          schema:
+            $ref: "#/components/schemas/IncidentState"
+        - name: type
+          in: query
+          required: false
+          description: Incident type
+          schema:
+            $ref: "#/components/schemas/IncidentType"
+        - name: severity
+          in: query
+          required: false
+          description: Incident severity (the highest of its days)
+          schema:
+            $ref: "#/components/schemas/Severity"
+        - name: sku_id
+          in: query
+          required: false
+          description: Canonical SKU ID (blueprint section 2)
+          schema:
+            $ref: "#/components/schemas/SkuId"
+        - name: warehouse_id
+          in: query
+          required: false
+          description: Canonical warehouse ID (blueprint section 2)
+          schema:
+            $ref: "#/components/schemas/WarehouseId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: A page of incidents
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IncidentPage"
+              example:
+                items:
+                  - incident_id: INC-3fa91c07d2b4
+                    type: drop
+                    state: updated
+                    severity: high
+                    scope: null
+                    sku_id: SKU-000123
+                    warehouse_id: WH-BLR-01
+                    carrier: null
+                    origin_city: null
+                    first_seen: "2026-11-14"
+                    last_seen: "2026-11-18"
+                    anomaly_count: 5
+                    resolved_on: null
+                    created_at: "2026-11-14T03:00:12Z"
+                    updated_at: "2026-11-18T03:00:09Z"
+                  - incident_id: INC-8c21d4e9a0b7
+                    type: shipment_delay
+                    state: resolved
+                    severity: medium
+                    scope: carrier
+                    sku_id: null
+                    warehouse_id: null
+                    carrier: Blue Line Carriers
+                    origin_city: null
+                    first_seen: "2026-09-14"
+                    last_seen: "2026-09-28"
+                    anomaly_count: 3
+                    resolved_on: "2026-10-19"
+                    created_at: "2026-09-14T03:00:05Z"
+                    updated_at: "2026-10-19T03:00:07Z"
+                total: 2
+                limit: 50
+                offset: 0
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /api/v1/incidents/{incident_id}:
+    get:
+      operationId: getIncident
+      summary: Get one incident with its anomalies
+      description: >
+        The incident and its anomaly days, newest first. An id that does not
+        exist, or that cannot be an incident id, gives 404.
+      parameters:
+        - name: incident_id
+          in: path
+          required: true
+          description: Incident ID (INC- and 12 hex characters)
+          schema:
+            $ref: "#/components/schemas/IncidentId"
+      responses:
+        "200":
+          description: The incident with its anomaly days
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IncidentDetail"
+              example:
+                incident_id: INC-3fa91c07d2b4
+                type: drop
+                state: updated
+                severity: high
+                scope: null
+                sku_id: SKU-000123
+                warehouse_id: WH-BLR-01
+                carrier: null
+                origin_city: null
+                first_seen: "2026-11-14"
+                last_seen: "2026-11-18"
+                anomaly_count: 5
+                resolved_on: null
+                created_at: "2026-11-14T03:00:12Z"
+                updated_at: "2026-11-18T03:00:09Z"
+                anomalies:
+                  - day: "2026-11-18"
+                    severity: high
+                  - day: "2026-11-17"
+                    severity: medium
+                  - day: "2026-11-16"
+                    severity: medium
+                  - day: "2026-11-15"
+                    severity: low
+                  - day: "2026-11-14"
+                    severity: low
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: No incident with this id
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                detail: Incident not found
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+components:
+  securitySchemes:
+    ServiceApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Service API key issued by Platform. Not a user JWT.
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 50
+    Offset:
+      name: offset
+      in: query
+      required: false
+      description: Number of items to skip
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+
+  responses:
+    Unauthorized:
+      description: Missing, invalid, revoked or expired service API key
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing_key:
+              value:
+                detail: Missing service API key
+            invalid_key:
+              value:
+                detail: Invalid service API key
+    Forbidden:
+      description: Valid service API key, but the calling service may not read the history
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            detail: Service is not authorized to read anomaly history
+    InvalidParameter:
+      description: A query parameter is not valid (unknown type, bad ID format, bad date, limit out of range, date_from after date_to)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ValidationError"
+          example:
+            detail:
+              - type: enum
+                loc: [query, severity]
+                msg: "Input should be 'low', 'medium' or 'high'"
+                input: urgent
+    Unavailable:
+      description: The authentication service or the history database is not available
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            auth_down:
+              value:
+                detail: Authentication service unavailable
+            history_down:
+              value:
+                detail: Anomaly history is unavailable
+
+  schemas:
+    SkuId:
+      type: string
+      pattern: "^SKU-[0-9]{6}$"
+      examples:
+        - SKU-000123
+
+    WarehouseId:
+      type: string
+      pattern: "^WH-[A-Z]{3}-[0-9]{2}$"
+      examples:
+        - WH-BLR-01
+
+    IncidentId:
+      type: string
+      pattern: "^INC-[0-9a-f]{12}$"
+      examples:
+        - INC-3fa91c07d2b4
+
+    Severity:
+      type: string
+      enum: [low, medium, high]
+
+    IncidentType:
+      type: string
+      enum: [spike, drop, shipment_delay]
+      description: >
+        spike or drop: sales far above or below expected for one SKU at one
+        warehouse. shipment_delay: a carrier or a lane delivering later than
+        its normal pattern.
+
+    IncidentState:
+      type: string
+      enum: [open, updated, resolved]
+
+    Scope:
+      type: string
+      enum: [carrier, lane]
+      description: Only on shipment_delay. null on a spike or drop.
+
+    Subject:
+      type: object
+      description: >
+        What the incident is about. A spike or drop has sku_id and
+        warehouse_id. A shipment delay has scope carrier (carrier) or scope
+        lane (origin_city and warehouse_id), and no sku_id. The parts that do
+        not apply are null.
+      required:
+        - type
+        - scope
+        - sku_id
+        - warehouse_id
+        - carrier
+        - origin_city
+      properties:
+        type:
+          $ref: "#/components/schemas/IncidentType"
+        scope:
+          oneOf:
+            - $ref: "#/components/schemas/Scope"
+            - type: "null"
+        sku_id:
+          oneOf:
+            - $ref: "#/components/schemas/SkuId"
+            - type: "null"
+        warehouse_id:
+          oneOf:
+            - $ref: "#/components/schemas/WarehouseId"
+            - type: "null"
+        carrier:
+          type: [string, "null"]
+          description: Carrier name; only on a shipment_delay incident of scope carrier
+        origin_city:
+          type: [string, "null"]
+          description: Origin city; only on a shipment_delay incident of scope lane
+
+    Anomaly:
+      allOf:
+        - $ref: "#/components/schemas/Subject"
+        - type: object
+          required:
+            - incident_id
+            - day
+            - severity
+          properties:
+            incident_id:
+              $ref: "#/components/schemas/IncidentId"
+            day:
+              type: string
+              format: date
+              description: The anomaly day (for a shipment delay, the Monday of the week)
+            severity:
+              $ref: "#/components/schemas/Severity"
+
+    AnomalyPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Anomaly"
+        total:
+          type: integer
+          minimum: 0
+          description: Matching anomalies before pagination
+        limit:
+          type: integer
+          minimum: 1
+        offset:
+          type: integer
+          minimum: 0
+
+    Incident:
+      allOf:
+        - $ref: "#/components/schemas/Subject"
+        - type: object
+          required:
+            - incident_id
+            - state
+            - severity
+            - first_seen
+            - last_seen
+            - anomaly_count
+            - resolved_on
+            - created_at
+            - updated_at
+          properties:
+            incident_id:
+              $ref: "#/components/schemas/IncidentId"
+            state:
+              $ref: "#/components/schemas/IncidentState"
+            severity:
+              $ref: "#/components/schemas/Severity"
+            first_seen:
+              type: string
+              format: date
+            last_seen:
+              type: string
+              format: date
+              description: Last anomaly day; not the day the incident resolved
+            anomaly_count:
+              type: integer
+              minimum: 1
+            resolved_on:
+              type: [string, "null"]
+              format: date
+              description: Day the incident resolved; null while not resolved
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+
+    IncidentPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Incident"
+        total:
+          type: integer
+          minimum: 0
+          description: Matching incidents before pagination
+        limit:
+          type: integer
+          minimum: 1
+        offset:
+          type: integer
+          minimum: 0
+
+    IncidentDay:
+      type: object
+      required: [day, severity]
+      properties:
+        day:
+          type: string
+          format: date
+        severity:
+          $ref: "#/components/schemas/Severity"
+
+    IncidentDetail:
+      allOf:
+        - $ref: "#/components/schemas/Incident"
+        - type: object
+          required: [anomalies]
+          properties:
+            anomalies:
+              type: array
+              description: The anomaly days of the incident, newest first
+              items:
+                $ref: "#/components/schemas/IncidentDay"
+
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: string
+
+    ValidationError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          description: One entry per invalid parameter, or one text for a rule between parameters
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                type: object

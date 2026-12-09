@@ -14,6 +14,7 @@ from src.predict import (
     adaptive_engine_predict_with_explanation,
     predict_with_explanation,
 )
+from src.query_routes import router as history_router
 from src.streaming import (
     get_history,
     get_latest,
@@ -26,6 +27,10 @@ from src.streaming import (
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Anomaly Detection")
+
+# R16-K5: anomaly and incident history (needs a service API key; /health and the
+# routes below stay as they were).
+app.include_router(history_router)
 
 
 # ============================================================

@@ -2798,6 +2798,76 @@ The synthetic client sample (`data-platform/etl/client_ingest/samples/client_for
 - The anomaly CI workflow has no Postgres service (issue #452), so the Postgres tests run locally only.
 - No dashboard or consumer shows `shipment_delay` incidents yet; that is for their owners.
 
+# Round 16 - Anomaly and incident query API (#454)
+
+Live events only show what is new. These endpoints let the dashboard and other services look back at the anomaly and incident history. They are read-only, served by the same FastAPI app (`app.py`, `uvicorn app:app`), with the routes in `src/query_routes.py` and the logic in `src/incident_queries.py`. Contract: `contracts/openapi/anomaly-detection.yaml` (an example for every endpoint and every error).
+
+## Endpoints
+
+| endpoint | what it returns |
+|---|---|
+| `GET /api/v1/anomalies` | the stored anomaly days, **newest first** (by day, then incident id) |
+| `GET /api/v1/incidents` | the incidents, **open ones first** |
+| `GET /api/v1/incidents/{incident_id}` | one incident with its anomaly days, newest first; `404` when there is no such incident |
+
+Filters (all optional, combined with AND):
+
+| endpoint | filters |
+|---|---|
+| `/api/v1/anomalies` | `type` (`spike`, `drop`, `shipment_delay`), `sku_id`, `warehouse_id`, `severity`, `date_from`, `date_to` (both inclusive, `YYYY-MM-DD`) |
+| `/api/v1/incidents` | `state` (`open`, `updated`, `resolved`), `type`, `severity`, `sku_id`, `warehouse_id` |
+
+Both lists are paginated with `limit` (1 to 500, default 50) and `offset` (default 0), and answer `{"items": [...], "total": n, "limit": n, "offset": n}`; `total` is the number of matches before pagination.
+
+- **What an anomaly is here**: one stored anomaly day of an incident (for a shipment delay, the Monday of the flagged week). `type`, `sku_id` and `warehouse_id` are those of its incident; `severity` is the severity of that day, which can be lower than the incident's. A sales day the incident rules held back (cooldown) or could not use (an id that is not `SKU-...` / `WH-...`) is not stored, so it is not listed.
+- **Open first**: incidents that are not resolved yet (`open` and `updated`) come before resolved ones; inside each group the incident seen last comes first. `state=open` gives only the ones still in the first day, `state=updated` the ones that have grown; there is no filter for "both", ask without `state` and read the order.
+- **Shipment delays** have `scope` `carrier` (with `carrier`) or `lane` (with `origin_city` and `warehouse_id`) and no `sku_id`; for a spike or drop `scope`, `carrier` and `origin_city` are `null`. A `sku_id` filter never returns a shipment delay.
+- **Errors**: `{"detail": ...}` like the Platform service. `422` for a value that is not valid (unknown `type`, a `sku_id` that is not `SKU-` and six digits, a bad date, `date_from` after `date_to`, `limit` out of range), `404` for an unknown incident (an id that cannot exist, such as `nonsense`, is also `404`), `503` when the history database is not available (no details in the answer).
+
+## The service API key
+
+Every new endpoint needs `X-API-Key: <service key>` (header only, never in the URL), the Platform pattern in `docs/architecture/service-api-keys.md`: this service asks Platform (`POST /api/v1/auth/service-verify`, `PLATFORM_SERVICE_URL`) who the key belongs to.
+
+| case | answer |
+|---|---|
+| no key (or an empty one or one that cannot be a key) | `401`, Platform is not asked |
+| a key Platform rejects (wrong, revoked, expired) | `401` |
+| a valid key of a service that may not read the history | `403` |
+| Platform down, slow or answering badly | `503` (fails closed, never open) |
+
+The services that may read are `ANOMALY_API_ALLOWED_SERVICES` (default `gateway-bff,inventory,supplier-portal`). The key is never logged or put in an answer. `GET /health` and every existing route (`/detect`, `/stream/...`) are not changed and still need no key.
+
+## Reading never blocks or slows the batch jobs
+
+- **Own connections**: the API reads through its own engine and a small pool of its own (3 connections, 2 more when busy), never the batch job's. Set `ANOMALY_API_DATABASE_URL` to give it a read-only user or a replica; when it is not set the API uses `ANOMALY_DATABASE_URL`.
+- **No locks**: every read is one read-only snapshot transaction (`REPEATABLE READ, READ ONLY`): no row locks, no `FOR UPDATE`, never the advisory lock the jobs take, and the page and its `total` come from the same snapshot. Postgres lets a writer commit while a reader is open and a reader never waits for a running job (it sees the last committed state).
+- **Never long**: a statement over 5 seconds is stopped (`statement_timeout`) and a read waits at most 0.5 seconds for a lock (`lock_timeout`); the answer is then `503`.
+- Checked on a real Postgres (`tests/test_query_api_postgres.py`): a whole job runs while a read is open and finishes at once; a job holding the advisory lock with uncommitted changes does not delay a read (which does not see them); four threads reading in a loop while six jobs run all get `200`; a write inside a read is refused; a slow read is cancelled.
+
+## Run it
+
+    uvicorn app:app --port 8010
+    curl -H "X-API-Key: $GATEWAY_BFF_SERVICE_API_KEY" "http://localhost:8010/api/v1/incidents?state=open&limit=10"
+    curl -H "X-API-Key: $GATEWAY_BFF_SERVICE_API_KEY" "http://localhost:8010/api/v1/anomalies?sku_id=SKU-000123&date_from=2026-11-01"
+    curl -H "X-API-Key: $GATEWAY_BFF_SERVICE_API_KEY" "http://localhost:8010/api/v1/incidents/INC-3fa91c07d2b4"
+
+It needs the incident tables (`python -m alembic upgrade head`), `ANOMALY_DATABASE_URL` and a running Platform service. Settings are in `.env.example` (`PLATFORM_SERVICE_URL`, `ANOMALY_API_ALLOWED_SERVICES`, `ANOMALY_API_DATABASE_URL`) and `src/config.py` (`QUERY_API_*`).
+
+## Gateway
+
+Routing `/api/v1/anomalies*` and `/api/v1/incidents*` to this service is owned by the gateway team (`SERVICE_ROUTES`); it is requested in a separate issue linked from #454. Until it is merged the API is reachable directly on this service's port.
+
+## Tests
+
+`tests/test_query_api.py` (no database server needed: SQLite files with an attached `anomaly` database, and a fake Platform): each filter of both lists, the order, pagination (complete pages, no overlap, past the end, defaults, bad limits), an incident with its anomalies, `404` for an unknown or impossible id, `422` for bad values, the key (missing `401` without asking Platform, wrong or revoked `401`, other service `403`, Platform down `503`, the key not logged), `/health` and the existing routes still open, and the contract (parameters match the code, every example matches its schema, real answers match the contract). `tests/test_query_api_postgres.py` is the real-Postgres part (marked `integration`; set `ANOMALY_TEST_DATABASE_URL`).
+
+## Not done / limits
+
+- Reading is capped by `limit` (500) and `offset`; a very deep `offset` on a large history gets slower (keyset paging can be added later without changing the filters).
+- Only anomaly days that became part of an incident are in the history; sales days held back or skipped by the incident rules are not stored anywhere.
+- The history is not filtered by carrier or origin city yet (a shipment incident is found by `type=shipment_delay`); adding those filters later is additive.
+- The gateway does not route these paths yet (separate issue).
+
 # Future Improvements
 
 Potential future enhancements include:
