@@ -113,6 +113,9 @@ from app.services.simulation_service import (
 from app.services.stock_ageing_service import (
     get_stock_ageing_report,
 )
+from app.services.stock_ledger_service import (
+    apply_stock_change,
+)
 from app.services.supplier_performance_service import (
     calculate_all_suppliers_performance,
     get_supplier_performance,
@@ -918,7 +921,12 @@ def decrement_inventory_route(
             )
 
         old_quantity = int(item.quantity_on_hand)
-        item.quantity_on_hand = int(item.quantity_on_hand) - quantity
+        apply_stock_change(
+            db=db,
+            inventory=item,
+            delta=-quantity,
+            reason="decrement",
+        )
 
         # Every stock change is a new version. Optimistic locking (a PUT
         # based on a pre-sale read must get 409) and the cache's version

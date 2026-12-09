@@ -8,6 +8,9 @@ from fastapi import FastAPI
 import app.models as _models  # noqa: F401
 from app.core.config import settings
 from app.database import engine
+from app.routes.cycle_counting import (
+    router as cycle_counting_router,
+)
 from app.routes.goods_receipts import (
     router as goods_receipts_router,
 )
@@ -130,6 +133,11 @@ app.include_router(
 
 app.include_router(
     goods_receipts_router,
+    prefix="/api/v1/inventory",
+)
+
+app.include_router(
+    cycle_counting_router,
     prefix="/api/v1/inventory",
 )
 
