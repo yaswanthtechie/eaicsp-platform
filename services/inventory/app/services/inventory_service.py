@@ -26,6 +26,7 @@ from app.services.reorder_service import (
     calculate_reorder_point,
     calculate_urgency_score,
 )
+from app.services.stock_ledger_service import apply_stock_change
 from app.services.valuation_service import (
     add_cost_layer,
     consume_cost_layers,
@@ -433,10 +434,20 @@ def update_inventory(
     # -----------------------------------------------------
 
     for key, value in data.items():
+        if key == "quantity_on_hand":
+            continue
         setattr(
             item,
             key,
             value,
+        )
+
+    if quantity_delta != 0:
+        apply_stock_change(
+            db=db,
+            inventory=item,
+            delta=quantity_delta,
+            reason="inventory_update",
         )
 
     try:
@@ -801,7 +812,12 @@ def bulk_update_inventory(
                         unit_cost=unit_cost,
                     )
 
-            item.quantity_on_hand = new_quantity
+            apply_stock_change(
+                db=db,
+                inventory=item,
+                delta=update.quantity_delta,
+                reason="bulk_update",
+            )
 
             item.version += 1
 

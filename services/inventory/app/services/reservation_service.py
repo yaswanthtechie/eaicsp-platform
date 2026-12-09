@@ -11,6 +11,7 @@ from app.services.inventory_service import (
     check_and_record_low_stock,
     generate_draft_po_if_required,
 )
+from app.services.stock_ledger_service import apply_stock_change
 from app.services.valuation_service import consume_cost_layers
 
 logger = logging.getLogger(__name__)
@@ -361,7 +362,13 @@ def confirm_reservation(
             )
 
         old_quantity = int(inventory.quantity_on_hand)
-        inventory.quantity_on_hand = old_quantity - qty
+        apply_stock_change(
+            db=db,
+            inventory=inventory,
+            delta=-qty,
+            reason="reservation_confirm",
+            reference=reservation_id,
+        )
         inventory.reserved_quantity = int(inventory.reserved_quantity) - qty
         inventory.version += 1
 
