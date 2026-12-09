@@ -10,6 +10,7 @@ from app.models.purchase_order import PurchaseOrder
 from app.schemas.goods_receipt import GoodsReceiptCreate
 from app.services.cache_service import invalidate_inventory_cache
 from app.services.outbox_service import record_event
+from app.services.stock_ledger_service import apply_stock_change
 from app.services.valuation_service import add_cost_layer
 
 logger = logging.getLogger(__name__)
@@ -103,6 +104,9 @@ def record_goods_receipt(
             f"still outstanding on purchase order {po.po_id}"
         )
 
+    receipt_id = generate_goods_receipt_id(db)
+    received_at = datetime.now(UTC)
+
     # 2. Update stock & cost layers for each item
     for item in data.items:
         inventory = (
@@ -122,7 +126,15 @@ def record_goods_receipt(
 
         unit_cost = item.unit_cost if item.unit_cost is not None else po.unit_cost
 
-        inventory.quantity_on_hand += item.quantity_received
+        apply_stock_change(
+            db=db,
+            inventory=inventory,
+            delta=item.quantity_received,
+            reason="goods_receipt",
+            reference=receipt_id,
+            changed_by=received_by,
+            timestamp=received_at,
+        )
         inventory.version += 1
 
         add_cost_layer(
@@ -135,8 +147,6 @@ def record_goods_receipt(
         )
 
     # 3. Insert goods receipt and receipt line items
-    receipt_id = generate_goods_receipt_id(db)
-    received_at = datetime.now(UTC)
 
     receipt = GoodsReceipt(
         receipt_id=receipt_id,

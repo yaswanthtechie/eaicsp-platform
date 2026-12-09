@@ -1,0 +1,15 @@
+{
+  "event_id": "d4e6f8a0-1b2c-4d3e-9f0a-1b2c3d4e5f6a",
+  "event_type": "inventory.stock.adjusted",
+  "event_version": 1,
+  "occurred_at": "2026-12-09T10:00:00Z",
+  "producer": "inventory-service",
+  "payload": {
+    "sku_id": "SKU-000123",
+    "warehouse_id": "WH-BLR-01",
+    "quantity_before": 100,
+    "quantity_after": 96,
+    "reason": "count_variance",
+    "adjusted_by": "warehouse.manager@company.com"
+  }
+}
