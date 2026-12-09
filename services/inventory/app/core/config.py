@@ -89,6 +89,9 @@ class Settings(BaseSettings):
     # Idempotency Retention (R16-B3)
     IDEMPOTENCY_RETENTION_SECONDS: int = Field(default=86400, gt=0)
 
+    # PO Amendment Re-approval Threshold (R16-B8)
+    PO_AMEND_REAPPROVAL_VALUE_THRESHOLD: float = Field(default=5000.0, ge=0.0)
+
     # Inter-warehouse Transfer Recommendations (R16-B2)
     TRANSFER_EXCESS_STOCK_COVER_DAYS: int = 30
     TRANSFER_MAX_PO_COST_SHARE: float = 0.50

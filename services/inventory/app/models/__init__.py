@@ -5,7 +5,7 @@ from app.models.inventory import Inventory
 from app.models.inventory_cost_layer import InventoryCostLayer
 from app.models.outbox import Outbox
 from app.models.product import Product
-from app.models.purchase_order import PurchaseOrder
+from app.models.purchase_order import PurchaseOrder, PurchaseOrderVersion
 from app.models.sales_history import SalesHistory
 from app.models.stock_ledger import CycleCountTask, StockAdjustment, StockLedger
 from app.models.stock_reservation import StockReservation
@@ -23,6 +23,7 @@ __all__ = [
     "ProcessedEvent",
     "Product",
     "PurchaseOrder",
+    "PurchaseOrderVersion",
     "SalesHistory",
     "StockAdjustment",
     "StockLedger",

@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://eaicsp.platform/contracts/events/inventory.po.amended.v1.json",
+  "title": "InventoryPOAmendedEvent",
+  "description": "Event emitted by Inventory Service when an approved Purchase Order is amended.",
+  "type": "object",
+  "required": [
+    "event_id",
+    "event_type",
+    "event_version",
+    "occurred_at",
+    "producer",
+    "payload"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique UUID v4 for idempotency tracking."
+    },
+    "event_type": {
+      "type": "string",
+      "const": "inventory.po.amended",
+      "description": "Event type identifier."
+    },
+    "event_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Schema version number (integer 1)."
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC ISO-8601 timestamp when the PO was amended."
+    },
+    "producer": {
+      "type": "string",
+      "const": "inventory-service",
+      "description": "Originating service."
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "po_id",
+        "version",
+        "old_quantity",
+        "new_quantity",
+        "old_expected_date",
+        "new_expected_date",
+        "reason",
+        "changed_by",
+        "requires_reapproval"
+      ],
+      "properties": {
+        "po_id": {
+          "type": "string",
+          "pattern": "^PO-\\d{4}-\\d{6}$",
+          "description": "Canonical Purchase Order ID."
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "New version number of the PO."
+        },
+        "old_quantity": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Previous PO quantity."
+        },
+        "new_quantity": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Updated PO quantity."
+        },
+        "old_expected_date": {
+          "type": ["string", "null"],
+          "format": "date",
+          "description": "Previous expected delivery date (ISO-8601 date or null)."
+        },
+        "new_expected_date": {
+          "type": ["string", "null"],
+          "format": "date",
+          "description": "Updated expected delivery date (ISO-8601 date or null)."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Reason for the PO amendment."
+        },
+        "changed_by": {
+          "type": "string",
+          "minLength": 1,
+          "description": "User identifier that performed the amendment."
+        },
+        "requires_reapproval": {
+          "type": "boolean",
+          "description": "True if the amendment exceeded the value threshold and requires procurement manager re-approval."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

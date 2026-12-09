@@ -1,0 +1,18 @@
+{
+  "event_id": "f2a3b4c5-6d7e-4f8a-9b0c-1d2e3f4a5b6c",
+  "event_type": "inventory.po.cancelled",
+  "event_version": 1,
+  "occurred_at": "2026-12-09T11:30:00Z",
+  "producer": "inventory-service",
+  "payload": {
+    "po_id": "PO-2026-000123",
+    "version": 2,
+    "old_quantity": 100,
+    "new_quantity": 40,
+    "old_expected_date": "2026-12-15",
+    "new_expected_date": "2026-12-15",
+    "cancelled_quantity": 60,
+    "reason": "Remaining units no longer required after partial receipt",
+    "cancelled_by": "7"
+  }
+}
