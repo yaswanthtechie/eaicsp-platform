@@ -134,6 +134,13 @@ class Settings(BaseSettings):
         ]
     )
 
+    # Cycle Counting & Stock Adjustments (R16-B7)
+    CYCLE_COUNT_FREQUENCY_DAYS: dict[str, int] = Field(
+        default_factory=lambda: {"A": 30, "B": 90, "C": 180}
+    )
+    STOCK_ADJUSTMENT_APPROVAL_UNITS_THRESHOLD: int = Field(default=10, ge=0)
+    STOCK_ADJUSTMENT_APPROVAL_PERCENT_THRESHOLD: float = Field(default=10.0, ge=0.0)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore",

@@ -310,6 +310,282 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/ledger/{sku_id}/{warehouse_id}:
+    get:
+      tags:
+      - Cycle Counting & Stock Ledger
+      summary: Read stock ledger for a SKU and warehouse (R16-B7)
+      operationId: read_stock_ledger_route_api_v1_inventory_ledger__sku_id___warehouse_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: sku_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Sku Id
+      - name: warehouse_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Warehouse Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockLedgerListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/cycle-counts/due:
+    get:
+      tags:
+      - Cycle Counting & Stock Ledger
+      summary: List due cycle count tasks for a warehouse (R16-B7)
+      operationId: list_due_cycle_counts_route_api_v1_inventory_cycle_counts_due_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: warehouse_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Warehouse Id
+      - name: as_of_date
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: As Of Date
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CycleCountTaskListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/cycle-counts/{count_id}/submit:
+    post:
+      tags:
+      - Cycle Counting & Stock Ledger
+      summary: Submit a cycle count and create/apply stock adjustment (R16-B7)
+      operationId: submit_cycle_count_route_api_v1_inventory_cycle_counts__count_id__submit_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: count_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Count Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CycleCountSubmitRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CycleCountSubmitResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/adjustments:
+    get:
+      tags:
+      - Cycle Counting & Stock Ledger
+      summary: List stock adjustments with optional filters (R16-B7)
+      operationId: list_stock_adjustments_route_api_v1_inventory_adjustments_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: warehouse_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Warehouse Id
+      - name: sku_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Sku Id
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Status
+      - name: reason
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockAdjustmentListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/adjustments/{adjustment_id}/approve:
+    post:
+      tags:
+      - Cycle Counting & Stock Ledger
+      summary: Approve a pending stock adjustment (warehouse_manager only) (R16-B7)
+      operationId: approve_stock_adjustment_route_api_v1_inventory_adjustments__adjustment_id__approve_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: adjustment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Adjustment Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockAdjustmentResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/adjustments/{adjustment_id}/reject:
+    post:
+      tags:
+      - Cycle Counting & Stock Ledger
+      summary: Reject a pending stock adjustment (warehouse_manager only) (R16-B7)
+      operationId: reject_stock_adjustment_route_api_v1_inventory_adjustments__adjustment_id__reject_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: adjustment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Adjustment Id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/StockAdjustmentRejectRequest'
+              - type: 'null'
+              title: Data
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockAdjustmentResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/inventory:
     get:
       tags:
@@ -1381,6 +1657,122 @@ components:
       - message
       - total_records
       title: BulkUploadResponse
+    CycleCountSubmitRequest:
+      properties:
+        counted_quantity:
+          type: integer
+          minimum: 0.0
+          title: Counted Quantity
+        counted_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Counted By
+        reason:
+          type: string
+          enum:
+          - count_variance
+          - damage
+          - loss
+          - found
+          - other
+          title: Reason
+          default: count_variance
+      additionalProperties: false
+      type: object
+      required:
+      - counted_quantity
+      title: CycleCountSubmitRequest
+    CycleCountSubmitResponse:
+      properties:
+        task:
+          $ref: '#/components/schemas/CycleCountTaskResponse'
+        adjustment:
+          anyOf:
+          - $ref: '#/components/schemas/StockAdjustmentResponse'
+          - type: 'null'
+      type: object
+      required:
+      - task
+      title: CycleCountSubmitResponse
+    CycleCountTaskListResponse:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/CycleCountTaskResponse'
+          type: array
+          title: Items
+        total:
+          type: integer
+          title: Total
+        limit:
+          type: integer
+          title: Limit
+        offset:
+          type: integer
+          title: Offset
+      type: object
+      required:
+      - items
+      - total
+      - limit
+      - offset
+      title: CycleCountTaskListResponse
+    CycleCountTaskResponse:
+      properties:
+        count_id:
+          type: string
+          title: Count Id
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        abc_class:
+          type: string
+          title: Abc Class
+        frequency_days:
+          type: integer
+          title: Frequency Days
+        due_date:
+          type: string
+          format: date
+          title: Due Date
+        status:
+          type: string
+          title: Status
+        counted_quantity:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Counted Quantity
+        system_quantity_at_count:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: System Quantity At Count
+        counted_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Counted By
+        counted_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Counted At
+      type: object
+      required:
+      - count_id
+      - sku_id
+      - warehouse_id
+      - abc_class
+      - frequency_days
+      - due_date
+      - status
+      title: CycleCountTaskResponse
     DeleteResponse:
       properties:
         message:
@@ -2319,6 +2711,120 @@ components:
       - needs_reorder
       - suggested_order_qty
       title: SimulationResponse
+    StockAdjustmentListResponse:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/StockAdjustmentResponse'
+          type: array
+          title: Items
+        total:
+          type: integer
+          title: Total
+        limit:
+          type: integer
+          title: Limit
+        offset:
+          type: integer
+          title: Offset
+      type: object
+      required:
+      - items
+      - total
+      - limit
+      - offset
+      title: StockAdjustmentListResponse
+    StockAdjustmentRejectRequest:
+      properties:
+        rejection_reason:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Rejection Reason
+      additionalProperties: false
+      type: object
+      title: StockAdjustmentRejectRequest
+    StockAdjustmentResponse:
+      properties:
+        adjustment_id:
+          type: string
+          title: Adjustment Id
+        count_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Count Id
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        system_quantity:
+          type: integer
+          title: System Quantity
+        counted_quantity:
+          type: integer
+          title: Counted Quantity
+        variance:
+          type: integer
+          title: Variance
+        variance_percent:
+          type: number
+          title: Variance Percent
+        reason:
+          type: string
+          title: Reason
+        status:
+          type: string
+          title: Status
+        requires_approval:
+          type: boolean
+          title: Requires Approval
+        requested_by:
+          type: string
+          title: Requested By
+        approved_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Approved By
+        reviewed_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Reviewed At
+        rejection_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Rejection Reason
+        ledger_entry_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Ledger Entry Id
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - adjustment_id
+      - sku_id
+      - warehouse_id
+      - system_quantity
+      - counted_quantity
+      - variance
+      - variance_percent
+      - reason
+      - status
+      - requires_approval
+      - requested_by
+      - created_at
+      title: StockAdjustmentResponse
     StockAgeingBucketTotal:
       properties:
         bucket:
@@ -2450,6 +2956,84 @@ components:
       - missing_cost_count
       - dead_stock_count
       title: StockAgeingReportResponse
+    StockLedgerEntryResponse:
+      properties:
+        id:
+          type: integer
+          title: Id
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        change:
+          type: integer
+          title: Change
+        quantity_before:
+          type: integer
+          title: Quantity Before
+        quantity_after:
+          type: integer
+          title: Quantity After
+        reason:
+          type: string
+          title: Reason
+        reference:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reference
+        changed_by:
+          type: string
+          title: Changed By
+        timestamp:
+          type: string
+          format: date-time
+          title: Timestamp
+      type: object
+      required:
+      - id
+      - sku_id
+      - warehouse_id
+      - change
+      - quantity_before
+      - quantity_after
+      - reason
+      - changed_by
+      - timestamp
+      title: StockLedgerEntryResponse
+    StockLedgerListResponse:
+      properties:
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        items:
+          items:
+            $ref: '#/components/schemas/StockLedgerEntryResponse'
+          type: array
+          title: Items
+        total:
+          type: integer
+          title: Total
+        limit:
+          type: integer
+          title: Limit
+        offset:
+          type: integer
+          title: Offset
+      type: object
+      required:
+      - sku_id
+      - warehouse_id
+      - items
+      - total
+      - limit
+      - offset
+      title: StockLedgerListResponse
     SupplierPerformanceResponse:
       properties:
         supplier_id:

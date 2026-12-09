@@ -7,11 +7,13 @@ from app.models.outbox import Outbox
 from app.models.product import Product
 from app.models.purchase_order import PurchaseOrder
 from app.models.sales_history import SalesHistory
+from app.models.stock_ledger import CycleCountTask, StockAdjustment, StockLedger
 from app.models.stock_reservation import StockReservation
 from app.models.supplier import Supplier, SupplierLeadTime
 from app.models.warehouse import Warehouse
 
 __all__ = [
+    "CycleCountTask",
     "GoodsReceipt",
     "GoodsReceiptItem",
     "IdempotencyRecord",
@@ -22,6 +24,8 @@ __all__ = [
     "Product",
     "PurchaseOrder",
     "SalesHistory",
+    "StockAdjustment",
+    "StockLedger",
     "StockReservation",
     "Supplier",
     "SupplierComplianceState",

@@ -1,0 +1,366 @@
+name: Reusable Python Service CI
+
+on:
+  workflow_call:
+    inputs:
+      service_path:
+        description: Path to the Python service or package directory relative to the repo root
+        required: true
+        type: string
+      image_name:
+        description: Image and coverage artifact name
+        required: true
+        type: string
+      python_version:
+        description: Python version for setup-python
+        required: false
+        type: string
+        default: "3.12"
+      source_dir:
+        description: Source directory inside service_path (app or src)
+        required: false
+        type: string
+        default: app
+      coverage_floor:
+        description: Minimum coverage percentage enforced by pytest-cov
+        required: false
+        type: number
+        default: 85
+      timeout_minutes:
+        description: Timeout in minutes for each job
+        required: false
+        type: number
+        default: 15
+      cache_dependency_path:
+        description: Optional setup-python cache-dependency-path override
+        required: false
+        type: string
+        default: ""
+      pre_install_command:
+        description: Optional command run before installing service requirements
+        required: false
+        type: string
+        default: ""
+      install_requirements_dev:
+        description: Install requirements-dev.txt instead of requirements.txt
+        required: false
+        type: boolean
+        default: false
+      install_editable:
+        description: Install local package in editable mode (--no-deps -e .) after requirements
+        required: false
+        type: boolean
+        default: false
+      install_ci_tools:
+        description: Install pinned CI tool packages in addition to requirements
+        required: false
+        type: boolean
+        default: true
+      ci_tools:
+        description: CI tool packages installed when install_ci_tools is true
+        required: false
+        type: string
+        default: "ruff==0.17.4 mypy==1.14.0 bandit==1.9.4 pip-audit==2.7.3 pytest-cov==6.0.0"
+      extra_pip_packages:
+        description: Optional additional pip packages to install
+        required: false
+        type: string
+        default: ""
+      env_vars:
+        description: Optional newline-delimited KEY=VALUE pairs exported via GITHUB_ENV for quality/unit steps
+        required: false
+        type: string
+        default: ""
+      ruff_continue_on_error:
+        description: Treat Ruff lint and format checks as report-only
+        required: false
+        type: boolean
+        default: false
+      mypy_continue_on_error:
+        description: Treat Mypy type check as report-only
+        required: false
+        type: boolean
+        default: false
+      mypy_args:
+        description: Optional arguments passed to mypy (defaults to source_dir)
+        required: false
+        type: string
+        default: ""
+      run_compileall:
+        description: Run python -m compileall on source_dir
+        required: false
+        type: boolean
+        default: true
+      compileall_quiet:
+        description: Pass -q to python -m compileall
+        required: false
+        type: boolean
+        default: false
+      bandit_continue_on_error:
+        description: Treat Bandit security scan as report-only
+        required: false
+        type: boolean
+        default: false
+      pip_audit_continue_on_error:
+        description: Treat pip-audit dependency scan as report-only
+        required: false
+        type: boolean
+        default: false
+      pip_audit_args:
+        description: Arguments passed to python -m pip_audit
+        required: false
+        type: string
+        default: "-r requirements.txt --desc"
+      pytest_args:
+        description: Additional arguments passed to pytest before coverage flags
+        required: false
+        type: string
+        default: '-m "not integration"'
+      pytest_continue_on_error:
+        description: Treat unit tests as report-only (only for services onboarding with known failures; link an owner issue)
+        required: false
+        type: boolean
+        default: false
+      coverage_summary_ignore_errors:
+        description: Use coverage report -i and ignore summary errors (matches services with ignore/temp modules)
+        required: false
+        type: boolean
+        default: false
+      coverage_summary_heading:
+        description: Optional markdown heading override for GITHUB_STEP_SUMMARY
+        required: false
+        type: string
+        default: ""
+      coverage_summary_only_if_present:
+        description: Only write coverage summary when .coverage exists (skip warning when absent)
+        required: false
+        type: boolean
+        default: false
+      require_coverage_xml:
+        description: Fail Coverage summary if unit tests succeed without generating coverage.xml
+        required: false
+        type: boolean
+        default: true
+      artifact_name:
+        description: Optional coverage artifact name override (defaults to <image_name>-coverage)
+        required: false
+        type: string
+        default: ""
+      artifact_if_no_files_found:
+        description: Behavior when coverage artifact file is missing (warn, ignore, or error)
+        required: false
+        type: string
+        default: warn
+      run_docker_trivy:
+        description: Build Docker image and run Trivy vulnerability scan
+        required: false
+        type: boolean
+        default: true
+      docker_context:
+        description: Optional Docker build context override (defaults to service_path)
+        required: false
+        type: string
+        default: ""
+      smoke_test_script:
+        description: Optional shell script to smoke-test the built image using IMAGE_REF
+        required: false
+        type: string
+        default: ""
+      trivy_continue_on_error:
+        description: Treat Trivy image scan as report-only
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  quality-security-unit:
+    name: Lint, type check, security and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.service_path }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Export service environment variables
+        if: ${{ inputs.env_vars != '' }}
+        env:
+          SERVICE_ENV_VARS: ${{ inputs.env_vars }}
+        run: |
+          while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in
+              ""|\#*) continue ;;
+              *) echo "$line" >> "$GITHUB_ENV" ;;
+            esac
+          done <<< "$SERVICE_ENV_VARS"
+
+      - name: Set up Python
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: ${{ inputs.python_version }}
+          cache: pip
+          cache-dependency-path: ${{ inputs.cache_dependency_path != '' && inputs.cache_dependency_path || format('{0}/requirements*.txt', inputs.service_path) }}
+
+      - name: Pre-install dependencies
+        if: ${{ inputs.pre_install_command != '' }}
+        env:
+          PRE_INSTALL_COMMAND: ${{ inputs.pre_install_command }}
+        run: eval "$PRE_INSTALL_COMMAND"
+
+      - name: Install dependencies and CI tools
+        env:
+          INSTALL_DEV: ${{ inputs.install_requirements_dev }}
+          INSTALL_EDITABLE: ${{ inputs.install_editable }}
+          INSTALL_TOOLS: ${{ inputs.install_ci_tools }}
+          CI_TOOLS: ${{ inputs.ci_tools }}
+          EXTRA_PACKAGES: ${{ inputs.extra_pip_packages }}
+        run: |
+          python -m pip install --upgrade pip
+          if [ "$INSTALL_DEV" = "true" ]; then
+            python -m pip install -r requirements-dev.txt
+          else
+            python -m pip install -r requirements.txt
+          fi
+          if [ "$INSTALL_EDITABLE" = "true" ]; then
+            python -m pip install --no-deps -e .
+          fi
+          if [ "$INSTALL_TOOLS" = "true" ] && [ -n "$CI_TOOLS" ]; then
+            # Word-splitting intentional for package list
+            python -m pip install $CI_TOOLS
+          fi
+          if [ -n "$EXTRA_PACKAGES" ]; then
+            python -m pip install $EXTRA_PACKAGES
+          fi
+
+      - name: Ruff lint
+        continue-on-error: ${{ inputs.ruff_continue_on_error }}
+        run: python -m ruff check --output-format=github .
+
+      - name: Ruff format check
+        continue-on-error: ${{ inputs.ruff_continue_on_error }}
+        run: python -m ruff format --check .
+
+      - name: Mypy
+        continue-on-error: ${{ inputs.mypy_continue_on_error }}
+        env:
+          MYPY_TARGET_ARGS: ${{ inputs.mypy_args != '' && inputs.mypy_args || inputs.source_dir }}
+        run: python -m mypy $MYPY_TARGET_ARGS
+
+      - name: Python syntax check
+        if: ${{ inputs.run_compileall }}
+        env:
+          COMPILEALL_QUIET: ${{ inputs.compileall_quiet }}
+          SOURCE_DIR: ${{ inputs.source_dir }}
+        run: |
+          if [ "$COMPILEALL_QUIET" = "true" ]; then
+            python -m compileall -q "$SOURCE_DIR"
+          else
+            python -m compileall "$SOURCE_DIR"
+          fi
+
+      - name: Bandit (code security)
+        continue-on-error: ${{ inputs.bandit_continue_on_error }}
+        env:
+          SOURCE_DIR: ${{ inputs.source_dir }}
+        run: python -m bandit -r "$SOURCE_DIR" -ll
+
+      - name: pip-audit (dependency security)
+        continue-on-error: ${{ inputs.pip_audit_continue_on_error }}
+        env:
+          PIP_AUDIT_ARGS: ${{ inputs.pip_audit_args }}
+        run: python -m pip_audit $PIP_AUDIT_ARGS
+
+      - name: Unit tests with coverage
+        id: unit-tests
+        continue-on-error: ${{ inputs.pytest_continue_on_error }}
+        env:
+          PYTEST_EXTRA_ARGS: ${{ inputs.pytest_args }}
+          SOURCE_DIR: ${{ inputs.source_dir }}
+          COVERAGE_FLOOR: ${{ inputs.coverage_floor }}
+        run: |
+          eval "python -m pytest -o addopts= ${PYTEST_EXTRA_ARGS} --tb=short -ra --cov=${SOURCE_DIR} --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=${COVERAGE_FLOOR}"
+
+      - name: Coverage summary
+        if: always()
+        continue-on-error: ${{ inputs.coverage_summary_ignore_errors }}
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          HEADING_OVERRIDE: ${{ inputs.coverage_summary_heading }}
+          IGNORE_ERRORS: ${{ inputs.coverage_summary_ignore_errors }}
+          ONLY_IF_PRESENT: ${{ inputs.coverage_summary_only_if_present }}
+          REQUIRE_COVERAGE_XML: ${{ inputs.require_coverage_xml }}
+          UNIT_OUTCOME: ${{ steps.unit-tests.outcome }}
+        run: |
+          if [ -f .coverage ] || [ "$ONLY_IF_PRESENT" != "true" ]; then
+            if [ -n "$HEADING_OVERRIDE" ]; then
+              echo "$HEADING_OVERRIDE" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "## Coverage Summary - ${IMAGE_NAME}" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          if [ -f .coverage ]; then
+            if [ "$IGNORE_ERRORS" = "true" ]; then
+              python -m coverage report --format=markdown -i >> "$GITHUB_STEP_SUMMARY"
+            else
+              python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [ "$ONLY_IF_PRESENT" != "true" ] && [ "$IGNORE_ERRORS" != "true" ]; then
+            echo "::warning::No .coverage file found. Tests may have failed or coverage was not generated."
+            echo ":warning: **No .coverage data file found.** Tests may have failed before coverage was written." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$REQUIRE_COVERAGE_XML" = "true" ] && [ "$IGNORE_ERRORS" != "true" ] && [ "$UNIT_OUTCOME" = "success" ] && [ ! -f coverage.xml ]; then
+            echo "::error::Unit tests succeeded but coverage.xml was not generated."
+            exit 1
+          fi
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: ${{ inputs.artifact_name != '' && inputs.artifact_name || format('{0}-coverage', inputs.image_name) }}
+          path: ${{ inputs.service_path }}/coverage.xml
+          if-no-files-found: ${{ inputs.artifact_if_no_files_found }}
+
+  docker-trivy:
+    name: Build Docker image and scan vulnerabilities
+    if: ${{ inputs.run_docker_trivy }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build image (with layer cache)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ inputs.docker_context != '' && inputs.docker_context || inputs.service_path }}
+          file: ${{ inputs.service_path }}/Dockerfile
+          tags: ${{ inputs.image_name }}:${{ github.sha }}
+          load: true
+          cache-from: type=gha,scope=${{ inputs.image_name }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.image_name }}
+
+      - name: Smoke-test container
+        if: ${{ inputs.smoke_test_script != '' }}
+        env:
+          IMAGE_REF: ${{ inputs.image_name }}:${{ github.sha }}
+          SMOKE_TEST_SCRIPT: ${{ inputs.smoke_test_script }}
+        run: eval "$SMOKE_TEST_SCRIPT"
+
+      # Report-only is done through exit-code, not continue-on-error: on this
+      # action step the runner fails to evaluate an inputs-based
+      # continue-on-error after a failure ("Unexpected value ''").
+      - name: Scan image with Trivy (fail on CRITICAL unless report-only)
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          image-ref: ${{ inputs.image_name }}:${{ github.sha }}
+          format: table
+          exit-code: ${{ inputs.trivy_continue_on_error && '0' || '1' }}
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL
