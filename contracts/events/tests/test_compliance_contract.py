@@ -13,7 +13,7 @@ def _load(name):
 def test_compliance_status_changed_example_matches_schema():
     schema = _load("compliance.supplier.status_changed.v1.json")
     example = json.loads(
-        (CONTRACTS_DIR / "examples" / "compliance.supplier.status_changed.v1.example.json").read_text()
+        (CONTRACTS_DIR / "examples" / "compliance.supplier.status_changed.v1.json").read_text()
     )
 
     envelope_schema = _load("envelope.v1.json")
