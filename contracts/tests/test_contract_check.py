@@ -480,6 +480,5 @@ components:
     )
 
 
-@pytest.mark.xfail(reason="develop failures tracked in #442, #443, #444, #445", strict=True)
 def test_real_contracts_directory_passes():
     assert check_contracts(str(CONTRACTS_DIR)) == []
