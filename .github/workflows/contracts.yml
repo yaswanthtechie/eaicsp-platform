@@ -26,6 +26,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -42,3 +44,7 @@ jobs:
       - name: Run Contract Validation Tests
         run: |
           python -m pytest contracts/tests/ -v
+
+      - name: Check contracts against base branch
+        if: github.event_name == 'pull_request'
+        run: python contracts/contract_check.py contracts/ --against origin/${{ github.base_ref }}
