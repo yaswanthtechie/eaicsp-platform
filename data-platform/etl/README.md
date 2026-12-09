@@ -1482,3 +1482,11 @@ This creates the tables required for client data ingestion:
 - client_ingest_reports
 
 After creating the schema, run the client data loader using the configured client data directory.
+
+## Client data quality gate
+
+The `client_data_load` DAG runs `load_client_files -> check_client_quality -> build_client_kpis`. Thresholds live in `client_ingest/quality_thresholds.yaml`. Each run writes `trusted`, `untrusted_reason` and `quality_results` on its rows in `client_ingest_reports`.
+
+- `max_invalid_rows: 0` means any rejected reference row marks the whole load untrusted, so the bundled sample is always untrusted on purpose.
+- `max_missing_days_per_pair: 0` fails a client that leaves out zero sale days.
+- Freshness is measured against today's date, so the bundled sample (latest sale 2026-11-09) starts failing freshness around 2026-12-09.

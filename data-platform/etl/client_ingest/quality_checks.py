@@ -1,4 +1,4 @@
-﻿from collections import defaultdict
+from collections import defaultdict
 from datetime import date
 from pathlib import Path
 import csv
@@ -238,27 +238,9 @@ def write_quality_status(engine, run_id, trusted, reason, results):
 
 
 def run_quality_checks(folder, run_id, engine):
-    config_path = Path(__file__).with_name("quality_thresholds.yaml")
-
-    with config_path.open(encoding="utf-8") as stream:
-        thresholds = yaml.safe_load(stream)
-
-    with engine.connect() as connection:
-        rejected = connection.execute(
-            text("""
-                SELECT source_file, source_row
-                FROM client_ingest_rejects
-                WHERE run_id = :run_id
-            """),
-            {"run_id": run_id},
-        ).fetchall()
-
-    rejected_rows = {
-        (Path(source_file).name, int(source_row))
-        for source_file, source_row in rejected
-    }
-
     try:
+        thresholds = _load_thresholds()
+        rejected_rows = _rejected_rows(engine, run_id)
         report = evaluate_quality(folder, thresholds, rejected_rows)
     except Exception as exc:
         write_quality_status(
@@ -284,3 +266,26 @@ def run_quality_checks(folder, run_id, engine):
         raise RuntimeError("Client data quality failed: " + reason)
 
     return report
+
+
+def _load_thresholds():
+    config_path = Path(__file__).with_name("quality_thresholds.yaml")
+    with config_path.open(encoding="utf-8") as stream:
+        return yaml.safe_load(stream)
+
+
+def _rejected_rows(engine, run_id):
+    with engine.connect() as connection:
+        rejected = connection.execute(
+            text("""
+                SELECT source_file, source_row
+                FROM client_ingest_rejects
+                WHERE run_id = :run_id
+            """),
+            {"run_id": run_id},
+        ).fetchall()
+
+    return {
+        (Path(source_file).name, int(source_row))
+        for source_file, source_row in rejected
+    }

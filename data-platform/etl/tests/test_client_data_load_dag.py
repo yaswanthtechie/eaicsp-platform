@@ -82,3 +82,62 @@ def test_client_data_load_dag_imports_and_orders_tasks():
     assert dag.get_task("check_client_quality").downstream_task_ids == {
         "build_client_kpis"
     }
+
+
+def _thresholds():
+    thresholds = yaml.safe_load(
+        (ETL_ROOT / "client_ingest" / "quality_thresholds.yaml").read_text()
+    )
+    thresholds["freshness"]["max_age_days"] = 9999
+    thresholds["freshness"]["per_file_max_age_days"] = {
+        "supplier_lead_times": 9999,
+        "supplier_incidents": 9999,
+    }
+    return thresholds
+
+
+def test_missing_master_file_marks_run_untrusted(tmp_path):
+    from client_ingest.quality_checks import evaluate_quality
+
+    folder = tmp_path / "client"
+    shutil.copytree(SAMPLE_DIR, folder)
+    (folder / "product_master.csv").unlink()
+
+    report = evaluate_quality(folder, _thresholds())
+
+    assert report["trusted"] is False
+    assert any("master file missing" in reason for reason in report["reasons"])
+
+
+def test_quality_error_still_writes_untrusted(tmp_path):
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.exc import OperationalError
+
+    from client_ingest.quality_checks import run_quality_checks
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'reports.db'}")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "CREATE TABLE client_ingest_reports ("
+                "run_id TEXT, trusted BOOLEAN, untrusted_reason TEXT, "
+                "quality_results TEXT)"
+            )
+        )
+        connection.execute(
+            text("INSERT INTO client_ingest_reports (run_id) VALUES ('run-1')")
+        )
+
+    # client_ingest_rejects does not exist, so reading the rejects fails.
+    with pytest.raises(OperationalError):
+        run_quality_checks(SAMPLE_DIR, "run-1", engine)
+
+    with engine.connect() as connection:
+        trusted, reason = connection.execute(
+            text(
+                "SELECT trusted, untrusted_reason FROM client_ingest_reports "
+                "WHERE run_id = 'run-1'"
+            )
+        ).one()
+    assert trusted == 0
+    assert reason.startswith("quality check error:")

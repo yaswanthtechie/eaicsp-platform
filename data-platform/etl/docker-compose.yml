@@ -106,6 +106,7 @@ x-airflow-common:
     - ${AIRFLOW_PROJ_DIR:-.}/etl:/opt/airflow/etl
     - ${AIRFLOW_PROJ_DIR:-.}/client_ingest:/opt/airflow/client_ingest
     - ${AIRFLOW_PROJ_DIR:-.}/../seed:/opt/seed
+    - ${AIRFLOW_PROJ_DIR:-.}/clickhouse:/opt/airflow/clickhouse:ro
     - ${AIRFLOW_PROJ_DIR:-.}/data:/opt/airflow/data
     # Pipeline environment configurations
     - ${AIRFLOW_PROJ_DIR:-.}/pipeline_config.yaml:/opt/airflow/pipeline_config.yaml

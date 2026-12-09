@@ -315,11 +315,12 @@ def main(folder=None, run_id=None):
         parser.add_argument("--dir", required=True)
         args = parser.parse_args()
         folder = Path(args.dir)
+        if not folder.is_dir():
+            parser.error(f"Folder not found: {folder}")
     else:
         folder = Path(folder)
-
-    if not folder.is_dir():
-        raise FileNotFoundError(f"Folder not found: {folder}")
+        if not folder.is_dir():
+            raise FileNotFoundError(f"Folder not found: {folder}")
 
     spec = yaml.safe_load(SPEC.read_text(encoding="utf-8"))
     paths = {p.stem: p for p in folder.glob("*.csv")}
