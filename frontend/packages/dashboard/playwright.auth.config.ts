@@ -8,7 +8,8 @@ export default defineConfig({
   use: {
     baseURL: "http://localhost:5173",
     headless: true,
-    trace: "on-first-retry",
+    screenshot: "only-on-failure",
+    trace: "retain-on-failure",
   },
 
   webServer: {

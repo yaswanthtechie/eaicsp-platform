@@ -9,9 +9,7 @@ import numpy as np
 
 def _validate_coverage(coverage: float) -> None:
     if not 0.0 < coverage < 1.0:
-        raise ValueError(
-            f"coverage must be between 0 and 1, got {coverage}"
-        )
+        raise ValueError(f"coverage must be between 0 and 1, got {coverage}")
 
 
 def _validate_arrays(
@@ -19,24 +17,16 @@ def _validate_arrays(
     predicted: np.ndarray,
 ) -> None:
     if len(actual) != len(predicted):
-        raise ValueError(
-            "actual and predicted must have the same length."
-        )
+        raise ValueError("actual and predicted must have the same length.")
 
     if len(actual) == 0:
-        raise ValueError(
-            "actual and predicted cannot be empty."
-        )
+        raise ValueError("actual and predicted cannot be empty.")
 
     if not np.all(np.isfinite(actual)):
-        raise ValueError(
-            "actual contains non-finite values."
-        )
+        raise ValueError("actual contains non-finite values.")
 
     if not np.all(np.isfinite(predicted)):
-        raise ValueError(
-            "predicted contains non-finite values."
-        )
+        raise ValueError("predicted contains non-finite values.")
 
 
 def relative_nonconformity_scores(
@@ -59,20 +49,17 @@ def relative_nonconformity_scores(
     _validate_arrays(actual, predicted)
 
     if epsilon <= 0:
-        raise ValueError(
-            f"epsilon must be positive, got {epsilon}"
-        )
+        raise ValueError(f"epsilon must be positive, got {epsilon}")
 
     denominator = np.maximum(
         np.abs(predicted),
         epsilon,
     )
 
-    scores = np.abs(
-        actual - predicted
-    ) / denominator
+    scores = np.abs(actual - predicted) / denominator
 
     return scores
+
 
 def calibration_radius(
     actual,
@@ -95,6 +82,7 @@ def calibration_radius(
         scores,
         coverage=coverage,
     )
+
 
 def conformal_quantile(
     scores,
@@ -119,34 +107,24 @@ def conformal_quantile(
     )
 
     if len(scores) == 0:
-        raise ValueError(
-            "At least one calibration score is required."
-        )
+        raise ValueError("At least one calibration score is required.")
 
     if not np.all(np.isfinite(scores)):
-        raise ValueError(
-            "Conformal scores contain non-finite values."
-        )
+        raise ValueError("Conformal scores contain non-finite values.")
 
     if np.any(scores < 0):
-        raise ValueError(
-            "Conformal scores must be non-negative."
-        )
+        raise ValueError("Conformal scores must be non-negative.")
 
     sorted_scores = np.sort(scores)
 
-    rank = math.ceil(
-        (len(sorted_scores) + 1) * coverage
-    )
+    rank = math.ceil((len(sorted_scores) + 1) * coverage)
 
     rank = min(
         max(rank, 1),
         len(sorted_scores),
     )
 
-    return float(
-        sorted_scores[rank - 1]
-    )
+    return float(sorted_scores[rank - 1])
 
 
 def build_relative_conformal_interval(
@@ -167,14 +145,10 @@ def build_relative_conformal_interval(
     )
 
     if not np.all(np.isfinite(predicted)):
-        raise ValueError(
-            "predicted contains non-finite values."
-        )
+        raise ValueError("predicted contains non-finite values.")
 
     if radius < 0 or not np.isfinite(radius):
-        raise ValueError(
-            f"radius must be finite and non-negative, got {radius}"
-        )
+        raise ValueError(f"radius must be finite and non-negative, got {radius}")
 
     lower = np.maximum(
         0.0,
@@ -200,48 +174,27 @@ def interval_coverage(
     lower = np.asarray(lower, dtype=float)
     upper = np.asarray(upper, dtype=float)
 
-    if not (
-        len(actual)
-        == len(lower)
-        == len(upper)
-    ):
-        raise ValueError(
-            "actual, lower and upper must have the same length."
-        )
+    if not (len(actual) == len(lower) == len(upper)):
+        raise ValueError("actual, lower and upper must have the same length.")
 
     if len(actual) == 0:
-        raise ValueError(
-            "Interval coverage requires at least one observation."
-        )
+        raise ValueError("Interval coverage requires at least one observation.")
 
     if not np.all(np.isfinite(actual)):
-        raise ValueError(
-            "actual contains non-finite values."
-        )
+        raise ValueError("actual contains non-finite values.")
 
     if not np.all(np.isfinite(lower)):
-        raise ValueError(
-            "lower contains non-finite values."
-        )
+        raise ValueError("lower contains non-finite values.")
 
     if not np.all(np.isfinite(upper)):
-        raise ValueError(
-            "upper contains non-finite values."
-        )
+        raise ValueError("upper contains non-finite values.")
 
     if np.any(lower > upper):
-        raise ValueError(
-            "lower interval bound cannot exceed upper bound."
-        )
+        raise ValueError("lower interval bound cannot exceed upper bound.")
 
-    inside = (
-        (actual >= lower)
-        & (actual <= upper)
-    )
+    inside = (actual >= lower) & (actual <= upper)
 
-    return float(
-        np.mean(inside)
-    )
+    return float(np.mean(inside))
 
 
 def pinball_loss(
@@ -266,27 +219,16 @@ def pinball_loss(
     )
 
     if len(actual) != len(predicted_quantile):
-        raise ValueError(
-            "actual and predicted_quantile must have "
-            "the same length."
-        )
+        raise ValueError("actual and predicted_quantile must have the same length.")
 
     if len(actual) == 0:
-        raise ValueError(
-            "Pinball loss requires at least one observation."
-        )
+        raise ValueError("Pinball loss requires at least one observation.")
 
     if not np.all(np.isfinite(actual)):
-        raise ValueError(
-            "actual contains non-finite values."
-        )
+        raise ValueError("actual contains non-finite values.")
 
-    if not np.all(
-        np.isfinite(predicted_quantile)
-    ):
-        raise ValueError(
-            "predicted_quantile contains non-finite values."
-        )
+    if not np.all(np.isfinite(predicted_quantile)):
+        raise ValueError("predicted_quantile contains non-finite values.")
 
     error = actual - predicted_quantile
 
@@ -295,9 +237,7 @@ def pinball_loss(
         (quantile - 1.0) * error,
     )
 
-    return float(
-        np.mean(loss)
-    )
+    return float(np.mean(loss))
 
 
 def interval_pinball_loss(
@@ -318,13 +258,9 @@ def interval_pinball_loss(
 
     _validate_coverage(coverage)
 
-    lower_quantile = (
-        1.0 - coverage
-    ) / 2.0
+    lower_quantile = (1.0 - coverage) / 2.0
 
-    upper_quantile = (
-        1.0 + coverage
-    ) / 2.0
+    upper_quantile = (1.0 + coverage) / 2.0
 
     lower_loss = pinball_loss(
         actual,
@@ -338,9 +274,8 @@ def interval_pinball_loss(
         upper_quantile,
     )
 
-    return float(
-        (lower_loss + upper_loss) / 2.0
-    )
+    return float((lower_loss + upper_loss) / 2.0)
+
 
 def empirical_relative_interval(
     predicted,
@@ -365,9 +300,7 @@ def empirical_relative_interval(
         1e-8,
     )
 
-    signed_error = (
-        actual / denominator
-    ) - 1.0
+    signed_error = (actual / denominator) - 1.0
 
     lower_quantile = (1.0 - coverage) / 2.0
     upper_quantile = (1.0 + coverage) / 2.0
@@ -387,6 +320,8 @@ def empirical_relative_interval(
     )
 
     return low, high
+
+
 def evaluate_interval_methods(
     calibration_actual,
     calibration_predicted,
@@ -422,24 +357,20 @@ def evaluate_interval_methods(
     # -----------------------------
     # BEFORE: empirical interval
     # -----------------------------
-    low_multiplier, high_multiplier = (
-        empirical_relative_interval(
-            calibration_predicted,
-            calibration_actual,
-            coverage,
-        )
+    low_multiplier, high_multiplier = empirical_relative_interval(
+        calibration_predicted,
+        calibration_actual,
+        coverage,
     )
 
     before_lower = np.maximum(
         0.0,
-        evaluation_predicted
-        * (1.0 + low_multiplier),
+        evaluation_predicted * (1.0 + low_multiplier),
     )
 
     before_upper = np.maximum(
         before_lower,
-        evaluation_predicted
-        * (1.0 + high_multiplier),
+        evaluation_predicted * (1.0 + high_multiplier),
     )
 
     # -----------------------------
@@ -451,11 +382,9 @@ def evaluate_interval_methods(
         coverage,
     )
 
-    after_lower, after_upper = (
-        build_relative_conformal_interval(
-            evaluation_predicted,
-            radius,
-        )
+    after_lower, after_upper = build_relative_conformal_interval(
+        evaluation_predicted,
+        radius,
     )
 
     return {

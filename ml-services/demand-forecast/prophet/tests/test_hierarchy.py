@@ -5,47 +5,51 @@ from src.hierarchy import bottom_up_reconcile
 
 def test_bottom_up_reconciliation():
 
-    hierarchy = pd.DataFrame({
-        "sku_id": [
-            "SKU001",
-            "SKU002",
-            "SKU003",
-            "SKU004",
-        ],
-        "category": [
-            "Electronics",
-            "Electronics",
-            "Furniture",
-            "Furniture",
-        ],
-        "region": [
-            "South",
-            "South",
-            "South",
-            "South",
-        ],
-    })
+    hierarchy = pd.DataFrame(
+        {
+            "sku_id": [
+                "SKU001",
+                "SKU002",
+                "SKU003",
+                "SKU004",
+            ],
+            "category": [
+                "Electronics",
+                "Electronics",
+                "Furniture",
+                "Furniture",
+            ],
+            "region": [
+                "South",
+                "South",
+                "South",
+                "South",
+            ],
+        }
+    )
 
-    sku_forecasts = pd.DataFrame({
-        "date": [
-            "2025-04-01",
-            "2025-04-01",
-            "2025-04-01",
-            "2025-04-01",
-        ],
-        "sku_id": [
-            "SKU001",
-            "SKU002",
-            "SKU003",
-            "SKU004",
-        ],
-        "predicted": [
-            100,
-            150,
-            80,
-            70,
-        ],
-    })
+    sku_forecasts = pd.DataFrame(
+        {
+            "date": [
+                "2025-04-01",
+                "2025-04-01",
+                "2025-04-01",
+                "2025-04-01",
+            ],
+            "sku_id": [
+                "SKU001",
+                "SKU002",
+                "SKU003",
+                "SKU004",
+            ],
+            "predicted": [
+                100,
+                150,
+                80,
+                70,
+            ],
+        }
+    )
 
     (
         sku_result,

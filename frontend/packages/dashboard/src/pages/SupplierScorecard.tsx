@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
 } from "react";
@@ -13,6 +14,13 @@ import {
   fetchSupplierScorecard,
   type SupplierScorecardRow,
 } from "../api/supplierScorecard";
+
+import { useOnlineStatus } from "../hooks/useOnlineStatus";
+import {
+  getSupplierScorecardSnapshot,
+  saveSupplierScorecardSnapshot,
+} from "../utils/supplierScorecardSnapshot";
+import OfflineBanner from "../components/OfflineBanner";
 
 import { colors, radius, space } from "../tokens";
 
@@ -103,6 +111,27 @@ function getScoreDisplay(score: number | null | undefined): string {
   return score == null ? "Unavailable" : score.toFixed(1);
 }
 
+// fetchSupplierScorecard wraps the real error, so look through the cause chain.
+function shouldUseSnapshot(error: unknown): boolean {
+  let current: unknown = error;
+
+  while (typeof current === "object" && current !== null) {
+    // A network failure (TypeError) or a timeout (AbortError).
+    if (current instanceof TypeError || (current as Error).name === "AbortError") {
+      return true;
+    }
+
+    const status = (current as { status?: unknown }).status;
+    if (typeof status === "number") {
+      return status >= 500 && status <= 599;
+    }
+
+    current = (current as { cause?: unknown }).cause;
+  }
+
+  return false;
+}
+
 const tableCellStyle: CSSProperties = {
   padding: `${space.md}px`,
   borderBottom: `1px solid ${colors.border}`,
@@ -129,6 +158,10 @@ export default function SupplierScorecard({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+  const [showingCachedData, setShowingCachedData] = useState(false);
+  const isOnline = useOnlineStatus();
+
   const [searchQuery, setSearchQuery] = useState("");
 
   const [expandedSupplier, setExpandedSupplier] = useState<string | null>(null);
@@ -146,13 +179,35 @@ export default function SupplierScorecard({
 
     try {
       const data = await fetchSupplierScorecard(onAuthSessionRefreshed);
+      saveSupplierScorecardSnapshot(data);
       setRows(data);
+      setSavedAt(new Date().toISOString());
+      setShowingCachedData(false);
       setCurrentPage(1);
       setExpandedSupplier(null);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Unable to load supplier data.",
-      );
+      if (shouldUseSnapshot(err)) {
+        const snapshot = getSupplierScorecardSnapshot();
+
+        if (snapshot) {
+          setRows(snapshot.rows);
+          setSavedAt(snapshot.savedAt);
+          setShowingCachedData(true);
+          setError(null);
+        } else {
+          setShowingCachedData(false);
+          setError(
+            err instanceof Error ? err.message : "Unable to load supplier data.",
+          );
+        }
+      } else {
+        setShowingCachedData(false);
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Unable to load supplier data.",
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -166,16 +221,38 @@ export default function SupplierScorecard({
         const data = await fetchSupplierScorecard(onAuthSessionRefreshed);
 
         if (!cancelled) {
+          saveSupplierScorecardSnapshot(data);
           setRows(data);
+          setSavedAt(new Date().toISOString());
+          setShowingCachedData(false);
           setError(null);
         }
       } catch (err) {
         if (!cancelled) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Unable to load supplier data.",
-          );
+          if (shouldUseSnapshot(err)) {
+            const snapshot = getSupplierScorecardSnapshot();
+
+            if (snapshot) {
+              setRows(snapshot.rows);
+              setSavedAt(snapshot.savedAt);
+              setShowingCachedData(true);
+              setError(null);
+            } else {
+              setShowingCachedData(false);
+              setError(
+                err instanceof Error
+                  ? err.message
+                  : "Unable to load supplier data.",
+              );
+            }
+          } else {
+            setShowingCachedData(false);
+            setError(
+              err instanceof Error
+                ? err.message
+                : "Unable to load supplier data.",
+            );
+          }
         }
       } finally {
         if (!cancelled) {
@@ -190,6 +267,20 @@ export default function SupplierScorecard({
       cancelled = true;
     };
   }, [onAuthSessionRefreshed]);
+
+  const wasOffline = useRef(false);
+
+  useEffect(() => {
+    if (!isOnline) {
+      wasOffline.current = true;
+      return;
+    }
+
+    if (wasOffline.current) {
+      wasOffline.current = false;
+      void loadData();
+    }
+  }, [isOnline, loadData]);
 
   const filteredRows = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -415,6 +506,15 @@ export default function SupplierScorecard({
           </button>
         </nav>
       </header>
+
+      {showingCachedData && savedAt && (
+        <OfflineBanner
+          savedAt={savedAt}
+          isOnline={isOnline}
+          hasServerError={isOnline}
+          onRetry={() => void loadData()}
+        />
+      )}
 
       {/* Loading state */}
       {loading && (

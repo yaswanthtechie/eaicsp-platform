@@ -42,6 +42,62 @@ const EMPTY_NAME_MAPS: InventoryNameMaps = {
   warehouses: {},
 };
 
+const INVENTORY_NAMES_STORAGE_KEY = "dashboard-inventory-names";
+
+export function getCachedInventoryNames(): InventoryNameMaps {
+  try {
+    const stored = localStorage.getItem(INVENTORY_NAMES_STORAGE_KEY);
+
+    if (!stored) {
+      return EMPTY_NAME_MAPS;
+    }
+
+    const parsed: unknown = JSON.parse(stored);
+
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      !("products" in parsed) ||
+      !("warehouses" in parsed)
+    ) {
+      return EMPTY_NAME_MAPS;
+    }
+
+    return parsed as InventoryNameMaps;
+  } catch {
+    return EMPTY_NAME_MAPS;
+  }
+}
+
+function saveCachedInventoryNames(names: InventoryNameMaps): void {
+  if (
+    Object.keys(names.products).length === 0 &&
+    Object.keys(names.warehouses).length === 0
+  ) {
+    return;
+  }
+
+  try {
+    localStorage.setItem(
+      INVENTORY_NAMES_STORAGE_KEY,
+      JSON.stringify(names),
+    );
+  } catch {
+    // Keep the dashboard usable if local storage is unavailable.
+  }
+}
+
+export function clearCachedInventoryNames(): void {
+  try {
+    localStorage.removeItem(INVENTORY_NAMES_STORAGE_KEY);
+  } catch {
+    // Ignore storage cleanup errors.
+  }
+
+  cachedAccessToken = null;
+  cachedInventoryNames = null;
+}
+
 let cachedAccessToken: string | null = null;
 let cachedInventoryNames: Promise<InventoryNameMaps> | null = null;
 
@@ -82,7 +138,7 @@ async function fetchInventoryPages<T>(
       );
     }
 
-    payload = await response.json();
+      payload = await response.json();
     } finally {
       clearTimeout(timeoutId);
     }
@@ -139,7 +195,7 @@ export async function fetchInventoryNames(): Promise<InventoryNameMaps> {
   const session = getAuthSession();
 
   if (!session) {
-    return EMPTY_NAME_MAPS;
+    return getCachedInventoryNames();
   }
 
   const accessToken = session.access_token;
@@ -174,7 +230,9 @@ export async function fetchInventoryNames(): Promise<InventoryNameMaps> {
       cachedAccessToken = null;
     }
 
-    return {
+    const cachedNames = getCachedInventoryNames();
+
+    const names: InventoryNameMaps = {
       products:
         productsResult.status === "fulfilled"
           ? Object.fromEntries(
@@ -183,7 +241,7 @@ export async function fetchInventoryNames(): Promise<InventoryNameMaps> {
                 product.name,
               ]),
             )
-          : {},
+          : cachedNames.products,
 
       warehouses:
         warehousesResult.status === "fulfilled"
@@ -193,8 +251,11 @@ export async function fetchInventoryNames(): Promise<InventoryNameMaps> {
                 warehouse.name,
               ]),
             )
-          : {},
+          : cachedNames.warehouses,
     };
+    saveCachedInventoryNames(names);
+
+    return names;
   })();
 
   return cachedInventoryNames;

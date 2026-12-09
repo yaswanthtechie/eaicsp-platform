@@ -15,7 +15,6 @@ from pathlib import Path
 
 import pytest
 
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 MODEL_PATH = PROJECT_ROOT / "models" / "xgb_model.pkl"
@@ -28,7 +27,9 @@ def ensure_model_artifacts():
     if MODEL_PATH.exists():
         return
 
-    print(f"\n[conftest] {MODEL_PATH.name} not found — training it for this test session...")
+    print(
+        f"\n[conftest] {MODEL_PATH.name} not found — training it for this test session..."
+    )
 
     from src.data import load_sales_data
     from src.train_xgboost import train_xgboost

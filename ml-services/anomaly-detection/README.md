@@ -2166,7 +2166,7 @@ Simulator -> Kafka `iot.sensor.reading` -> consumer -> InfluxDB (every reading)
 - `min_flagged_readings=2` by default. A single reading with `score >= threshold + severe_margin * scale` (`severe_margin=3.0`, a fixed design value, not tuned on results) still opens an episode. This keeps the recall-first policy (miss 500, false alarm 2).
 - Threshold: `SignificanceThresholdTuner(percentile=97)`, calibrated on normal data only. It is fed only readings that are unflagged and outside any episode. Each sensor has 1,000 clean readings before its first episode. The M2 cold-start limitation applies.
 - Seeds differ for training, calibration, evaluation, held-out and tuning streams. Readings carry no labels.
-- Event envelope follows the inventory-service schema: `event_id, event_type, producer, occurred_at, event_version (integer 1), trace_id, payload`. `occurred_at` is wall-clock creation time; sensor time is in the payload.
+- Event envelope is exactly the six blueprint fields of `contracts/events/envelope.v1.json`: `event_id, event_type, producer, occurred_at, event_version (integer 1), payload`. There is no `trace_id`: the envelope has `additionalProperties: false`, and a team that needs tracing proposes it on the blueprint first. `occurred_at` is wall-clock creation time; sensor time is in the payload. A test (`tests/test_stream_contract.py`) validates every produced event against both `envelope.v1.json` and the event schema, so the code and the contract cannot drift apart.
 - `payload.top_features`: each feature's share of the positive (toward-anomaly) SHAP push; features pushing toward normal are not listed. Each item also carries the signed `shap_value` and `direction` (high/low vs the training mean). Computed once per episode, on the peak-score reading.
 - Delivery is at-least-once. Consumers de-duplicate on `payload.episode_id` (`sensor_id|window_start`).
 - InfluxDB 2.x: measurement `warehouse_sensor`, tag `sensor_id`, fields `temperature, humidity, door_open, power, anomaly_score, is_flagged`.
@@ -2561,6 +2561,242 @@ Synthetic only (`src/sales_anomaly_festival_eval.py`, seed 9901): 40 series over
 v2 cuts false alarms inside festival windows by 68% and loses 0 recall points (the limit is 5). Over seeds 1, 2, 3 and 9901 the recall loss is at most 1.8 points and festival false alarms fall from 73 to 94 down to 20 to 30. Known cost: false alarms outside windows rise from 1.7 to 2.1 per 1000 days, because v1's baseline was inflated by earlier festival days, which hid some ordinary spikes. Both are close to the 2 per 1000 budget of v1.
 
 Tests: `tests/test_sales_anomaly_v2.py` (festival spike not flagged, injected anomaly on a festival day still flagged, short series skipped, no future data, calendar, switch, MLflow run names) and `tests/test_sales_anomaly_festival_eval.py`.
+
+# Round 16 - Stockout-driven vs demand-driven sales drops (#400)
+
+A sales drop means one of two things: customers stopped buying, or there was nothing on the shelf. For each sales DROP anomaly the cause is set from the on-hand of the same product and warehouse, so planners fix the right problem. Spikes get no cause.
+
+## The rule
+
+The on-hand values come from the inventory snapshots, read with the same cleaning as the stock shrinkage check in `src/stock_shrinkage.py`. Both column formats load: the client format (`product_code`, `warehouse_code`) and the seed format (`sku_id`, `warehouse_id`). The window is the drop day and the `STOCKOUT_WINDOW_DAYS` days before it (default 1: the day before is the stock the day started with, the drop day is the stock it ended with, as a snapshot is end-of-day).
+
+| cause | when |
+|---|---|
+| `stockout_driven` | the on-hand was at or below `STOCKOUT_ON_HAND_FLOOR` (default 0) on any snapshot day of the window |
+| `demand_driven` | every day of the window has a snapshot, and all of them are above the floor: stock was available |
+| `unknown` | some day of the window has no usable snapshot and none of the others was at the floor: nothing proves stock was there |
+
+- A shelf empty at the start of the day counts as a stockout even if it was refilled by the end of it (the sales fell because the day started empty).
+- Two identical rows for one day (a re-sent file) count once. Rows that disagree, or an invalid quantity, are not guessed: that day counts as missing.
+- Product and warehouse codes in the inventory file must be the same codes as in the sales file.
+- The floor and the window are in `src/config.py`, not in the code. The floor is in units, default 0 (the issue's "zero"). A shelf with 1 to 5 units left is **not** a stockout at floor 0 (see the evaluation); set `STOCKOUT_ON_HAND_FLOOR` to a small number if that matters for a client. A floor as a share of normal stock is a possible follow-up; it needs real data to set.
+- Without `--inventory` no cause is set at all (the job behaves as before).
+
+## Incidents
+
+A run of drop days is one incident (as for the events). The incident gets one `incident_cause` over its days found so far: `stockout_driven` if any day was, `demand_driven` only if every day was, otherwise `unknown`. This is the cause sent on the event.
+
+**Limit:** the daily batch publishes an incident the first time it sees it, usually on day D. A stockout that starts on D+1 cannot change an event that is already out, so it only shows in the results file (the `late_stockout_drops_results_file` row of the evaluation scores that file, not what a day-D run publishes). A backfill over D to D+3 sees the later stockout and publishes `stockout_driven` for the same incident, so the cause on an event depends on the run window; the contract description says so. If planners need it on the event, that is a follow-up for an update event.
+
+## What is stored with each anomaly result
+
+Every anomaly day has `cause` (that day's own cause, empty for spikes), `on_hand_min` (the lowest on-hand in the window) and `on_hand_used` (the values used, for example `2026-03-09=30;2026-03-10=0`). Drop days also have `incident_cause`; the results file has one row per anomaly day with `incident_start` marking the first day of each incident. They are in the scores frame (`src/sales_anomaly_cause.py`), in the file given with `--results-out` and in the command output below.
+
+The `anomaly.sales.detected` event gets an optional `cause` field (`stockout_driven`, `demand_driven`, `unknown`); it is left out for spikes and when no inventory file is given. Only a field was added, so the event stays v1; `contracts/events/anomaly.sales.detected.v1.json` and its example are updated. The v1 schema does not allow extra fields, so a consumer that validates strictly must load the current schema; the api-gateway ignores unknown fields.
+
+## Run it
+
+    python -m src.sales_anomaly_cause --sales <sales.csv> --inventory <inventory_snapshot.csv>
+    python -m src.sales_anomaly_batch --input <sales.csv> --inventory <inventory_snapshot.csv> --results-out output/sales_incidents.csv --last-days 7
+
+The first writes the drops with their cause to `output/sales_anomaly_causes.csv` (`--out` changes it); the exit code is 2 when a file or column is wrong. The batch job with `--inventory` adds the cause to each event and logs `cause_stockout_driven`, `cause_demand_driven` and `cause_unknown` (the incidents published in that run, or that would be in a dry run, by cause; incidents outside `--last-days`, already published or skipped are not counted) to MLflow.
+
+## Evaluation on planted stockouts
+
+    python -m src.sales_anomaly_cause_eval
+
+Synthetic only (seed 4242): 30 series over 420 days with a daily inventory snapshot, and 9 planted events per series, at least 21 days apart: 2 stockouts (on-hand 0 for 3 days), 2 demand drops (healthy stock), 1 drop with the snapshot rows missing, 1 spike, and three patterns the rule was not built around (below). 2% of all snapshot rows are also missing at random. Each event is checked on its first day; "correct" means what a planner would want. The run is logged to MLflow (`sales-anomaly-cause-eval`: seed, floor and window as parameters, the counts as metrics, the CSV as an artifact). Output: `results/sales_anomaly_cause_eval.csv`.
+
+| planted event | planted | found by the sales detector | labelled correctly |
+|---|---|---|---|
+| stockout drops (on-hand 0) | 60 | 60 | **60** (all stockout_driven) |
+| demand drops (healthy stock) | 60 | 60 | 57 (3 unknown: random missing snapshots) |
+| drops with no snapshot | 30 | 30 | 30 (all unknown) |
+| near empty (1 to 5 units) | 30 | 30 | **0** at floor 0 (all demand_driven); 30 at floor 5 |
+| empty at the start of the day, full at the end | 30 | 30 | 29 (1 unknown) |
+| demand drop, then stock 0 from the next day | 30 | 30 | 30 (the incident is stockout_driven) |
+| spikes (check only) | 30 | 26 | 26 have no cause (a non-drop always has none; this checks the rule, it is not an accuracy) |
+
+What this says: the rule is right on the patterns it was built for, and it does exactly what its floor says on a near-empty shelf: with the default floor 0 a nearly empty shelf is labelled demand_driven, so the floor is the setting to change (floor 5 labels all 30 correctly, and no demand drop has so little stock). On seeds 1, 2 and 3 every stockout drop the sales detector found was labelled correctly (60 of 60, 60 of 60 and 59 of 59). A planted drop the sales detector does not flag is not labelled (a sales detector miss, not a cause error).
+
+Tests: `tests/test_sales_anomaly_cause.py` (zero stock gives stockout_driven, stock available gives demand_driven, missing snapshot gives unknown, spikes get no cause, the event and the contract, incidents, the batch job, the seed files) and `tests/test_sales_anomaly_cause_eval.py`.
+
+# Round 16 - Anomaly incidents: grouping, cooldown and lifecycle (#401)
+
+One problem that lasts five days used to be five alerts on a dashboard. The anomaly days of one product at one warehouse are now grouped into an **incident** that opens, updates and resolves, and one `anomaly.incident` event is published for each state change. `anomaly.sales.detected` is published exactly as before; nothing that consumes it changes.
+
+## The rules
+
+An incident is the anomaly days of one SKU, one warehouse and one type (`spike` or `drop`; a spike and a drop of the same product are two incidents). All numbers are in `src/config.py`:
+
+| setting | default | meaning |
+|---|---|---|
+| `INCIDENT_MAX_GAP_DAYS` (N) | 3 | a day joins the open incident when it comes at most N days after the incident's last day (1 = only the next day) |
+| `INCIDENT_RESOLVE_AFTER_DAYS` (M) | 7 | the incident is **resolved** when M days have passed since its last anomaly day with no new one (the last day of the data counts) |
+| `INCIDENT_COOLDOWN_DAYS` (K) | 7 | after an incident resolves, no new one is opened for the same key for K days (counted from the day it resolved) unless the new anomaly has severity `high` |
+
+| state | when |
+|---|---|
+| `open` | the first anomaly day |
+| `updated` | a new day was added; the severity is the highest of the days, so a rise in severity always comes with a new day |
+| `resolved` | M quiet days |
+
+- M must be larger than N (checked at start-up). Keep it larger than N + 1 as well: a day just outside the gap then opens a second incident while the first is quiet but not resolved yet (both are open for a few days, the old one resolves on schedule). With M = N + 1 the same day would resolve the first incident and fall into its cooldown.
+- **Cooldown and the days before resolving.** The cooldown starts when the incident resolves (`last_seen` + M), not at its last day. With the defaults (N = 3, M = 7, K = 7) a low-severity day 4 to 6 days after the last one is too far to join but the old incident is not resolved yet, so it opens a second incident straight away; a day 7 to 13 days after the last one is held by the cooldown; from day 14 on it opens a new incident. A recurrence that comes sooner is therefore announced and one that comes later is held. To make the whole period behave the same, set M = N + 1 (for example M = 4): the first incident then resolves at the first day outside the gap, and every later low-severity day is held for K days. A `high` severity day always opens a new incident.
+- A day inside the cooldown is not stored; the run summary counts it (`held by cooldown`). The same days are held again on a re-run.
+- A `resolved` incident keeps `last_seen` = its last anomaly day, not the day it resolved.
+- These grouping numbers are separate from `RUN_GAP_DAYS` (7), which decides the first-day-only `anomaly.sales.detected` events and is not changed. One long run can therefore be one sales event and two incidents.
+
+## One event per state change, and a re-run sends nothing
+
+Each run compares what an event would say now (state, severity, last day, count) with the last event of that incident and writes a new one only when it differs. A run that covers several days sends the net change once: the first event of an incident that is still going says `open` even when it already has several days, and an incident that is already over is announced as `resolved`. Consumers keep the latest event per `incident_id` and treat an unknown id as new.
+
+History is not rewritten: an anomaly day that is not newer than the last day of the key's latest incident is ignored. That is why running the same file again, or a longer file that still holds the old days, changes nothing.
+
+Events are written in the same transaction as the incident state (status `pending`) and marked `published` after delivery. If the job dies in between, or Kafka is down, the next run sends the same event again with the **same `event_id`** (at-least-once; consumers de-duplicate on `event_id`). With `--last-days N`, incidents that were never announced and whose last day is older than the last N days are stored, but their event is recorded as `skipped` and never sent, as for `anomaly.sales.detected`. An incident that was announced always gets its later events (its resolve too), so a dashboard never keeps one open for ever.
+
+The `incident_id` is `INC-` plus 12 hex characters of a hash of the SKU, warehouse, type and first day, so the same data always gives the same ids.
+
+## Where it is stored
+
+Postgres, schema `anomaly`, created by the Alembic migration in `alembic/versions/` (same pattern as `services/inventory/`). The JSONL ledger is still used for `anomaly.sales.detected` only; incidents do not use it.
+
+| table | content |
+|---|---|
+| `anomaly.incidents` | one row per incident: id, key, state, severity, `first_seen`, `last_seen`, `anomaly_count`, `resolved_on` |
+| `anomaly.incident_days` | the anomaly days of each incident (a day is counted once) |
+| `anomaly.incident_events` | every event (full envelope), with status `pending`, `published` or `skipped` |
+| `anomaly.alembic_version` | the migration version (inside the schema, so it never clashes with another service's) |
+
+The connection comes from the environment: `ANOMALY_DATABASE_URL` (a fake value is in `.env.example`; use your own user and password, never commit them). Only one job at a time changes incident state (Postgres advisory lock).
+
+## Contract
+
+`contracts/events/anomaly.incident.v1.json` and its example: `incident_id`, `sku_id`, `warehouse_id`, `type`, `state`, `severity`, `first_seen`, `last_seen`, `anomaly_count`, in the standard envelope. Topic `anomaly.incident`, key `sku_id|warehouse_id`. New event, so nothing existing is changed.
+
+## Run it
+
+From `ml-services/anomaly-detection`, with `ANOMALY_DATABASE_URL` set:
+
+    python -m alembic upgrade head
+    python -m src.sales_anomaly_batch --input <sales.csv> --last-days 7 --incidents
+    python -m src.sales_anomaly_batch --input <sales.csv> --last-days 7 --incidents --no-kafka --events-log output/sales_events.jsonl --incident-events-log output/incident_events.jsonl
+    python -m src.sales_anomaly_batch --input <sales.csv> --incidents --dry-run
+
+- Incident tracking is on only with `--incidents`; without it the batch job behaves exactly as before.
+- Like the ledger, an empty incident table needs `--last-days N` (recommended) or `--publish-all` on the first run; otherwise the whole history would go out as live incident events.
+- `--dry-run` rolls everything back and sends nothing; the run line says how many events it would send.
+- The run line shows `incidents: <opened> opened, <updated> updated, <resolved> resolved, <n> held by cooldown, sent <n> events`; the same counts go to MLflow (`incidents_opened`, `incidents_updated`, `incidents_resolved`, `incident_suppressed_by_cooldown`, `incident_events_sent`).
+- `python -m alembic downgrade base` removes the tables again.
+
+## Tests
+
+`tests/test_sales_incidents.py` (no database needed: the same tables run on SQLite files with an attached `anomaly` database): five consecutive days give one incident, a gap longer than N gives two, resolve after M quiet days, cooldown blocks a low-severity reopen (and not a high one), a re-run is idempotent, a failed delivery is re-sent with the same `event_id`, `--last-days` skips old incidents, the events validate against the contract, the batch and the command line.
+
+`tests/test_sales_incidents_postgres.py` runs the Alembic migration on a real Postgres, checks that it matches the table definitions in the code (`alembic check`), that it can be undone, and the same scenarios. It is marked `integration` and skipped without a throwaway database:
+
+    set ANOMALY_TEST_DATABASE_URL=postgresql+psycopg2://<user>:<password>@localhost:5432/<throwaway database>
+    python -m pytest tests/test_sales_incidents_postgres.py -o addopts= -m integration
+
+## Incidents never stop the sales events
+
+Incident tracking runs before the `anomaly.sales.detected` events are sent, but it cannot stop them:
+
+- Rows whose SKU or warehouse is not canonical (`SKU-...`, `WH-...`) are skipped by the incident tracker too, and counted (`skipped_ids` in the incident summary), exactly as for the sales events.
+- If incident tracking fails (the database, Kafka or anything else), the error is logged with its traceback, the run line says `incidents: FAILED (<error class>); sales events not affected`, `summary["incident_error"]` holds the class name, and the sales events are sent as usual. Incident events that were already written stay `pending` and go out, with the same `event_id`, on the next run. The command still exits with 0 in that case; watch the log line.
+
+## Not done / limits
+
+- The anomaly CI workflow has no Postgres service, so the Postgres tests do not run there (they run locally); adding one is a change to the workflow, which belongs to its owner.
+- Incident state is kept per key only for the latest incident; a day older than it is never added later (data that is corrected after the fact does not change past incidents).
+- The cause of a drop (R16-K2) is on the `anomaly.sales.detected` event, not on the incident event.
+- Dashboards and consumers do not show incidents yet; that is a separate issue for their owner.
+
+# Round 16 - Shipment delay anomalies by carrier and lane (#453)
+
+Catches a carrier or a route that suddenly gets slower than its own normal pattern, before it shows up as late stock. A slow carrier or lane becomes **one incident** (type `shipment_delay`) in the same incident system as the sales anomalies, not one alert a week.
+
+## Input
+
+Shipment history in the client format (`data-platform/etl/client_ingest/spec.yaml`, entity `shipment_history`), read the same way as the sales files: `--input` is one staging CSV or a folder of CSVs, read as text. Used columns: `carrier_name`, `origin_city`, `dispatch_date`, `planned_delivery_date`, `actual_delivery_date`, `shipment_id`, and the destination warehouse as `warehouse_id` (canonical, e.g. `WH-BOM-01`) or `destination_warehouse_code` (client code, e.g. `MUM-01`); staged rows carry both and the canonical one wins, as for the sales files. The detector does not change the client loader or the spec.
+
+`--staging-db` reads the same rows from the client ingest database instead (`client_ingest_staging`, entity `shipment_history`): one `SELECT` in a read-only transaction, URL from `CLIENT_INGEST_DATABASE_URL`, nothing is ever written to staging (checked on a real Postgres: a write in that transaction is refused).
+
+Left out and counted (each row once, for the first reason): `duplicates` (a `shipment_id` seen again; the last row wins), `missing_fields` (no carrier, origin or warehouse), `missing_actual` (no actual delivery date: still in transit), `bad_dates` (an invalid date, or delivered before it was dispatched). The run line and MLflow show all four.
+
+## The method, and why
+
+- **Delay** = actual minus planned delivery date in days, never below 0 (an early delivery is not a negative delay and must not cancel a late one).
+- **Week** = Monday to Sunday of the *actual* delivery date: that is the day the delay becomes known.
+- **Two kinds of series**: each **carrier** (all its lanes) and each **lane** (origin city to destination warehouse, all carriers). A carrier-wide slowdown can also show up on the lanes it runs on; those are separate incidents with their own keys.
+- **Baseline** for a week = the shipments of the 8 weeks before it. Only earlier weeks are used, so a later week can never change an earlier answer (tested). Weeks already flagged for that carrier or lane are left out of the baseline, so a five-week slowdown does not turn into its own normal after two weeks; a permanent shift is flagged for a while and stops once the history in the baseline has caught up with the new level.
+- **Flag** a week when its mean delay is at least `SHIPMENT_Z_LOW` (4) standard errors above the baseline mean **and** at least `SHIPMENT_MIN_EXCESS_DAYS` (1.5) days above it. The standard error is the spread of one shipment's delay in the baseline divided by the square root of this week's shipments, with the spread never below 1 day (`SHIPMENT_SD_FLOOR_DAYS`), so a very steady lane does not turn half a day into a huge score. Why a mean and a standard error: a week has only a handful of shipments, most on time and a few late, so the weekly mean is noisy and the score has to account for how many shipments it rests on; why also a minimum in days: a statistically clear change of a few hours is not something anyone acts on.
+- **Skipped, never flagged**: a carrier or lane with fewer than `SHIPMENT_MIN_WEEKLY_SHIPMENTS` (5) delivered shipments in that week, and a week whose baseline has fewer than 4 weeks with shipments or fewer than 20 shipments. Both are counted (`skipped_low_volume`, `skipped_no_baseline`).
+- **Severity** needs both the score and the extra days of its level:
+
+| severity | score at least | extra days at least |
+|---|---|---|
+| high | 10 | 4 |
+| medium | 6 | 2.5 |
+| low | 4 | 1.5 |
+
+Each flag carries its numbers: `baseline_delay_days`, `week_delay_days`, `shipments` (this week), `baseline_shipments`, `baseline_weeks`, `excess_days` and `score` (`--results-out` writes them to a CSV; MLflow gets the same CSV as an artifact).
+
+All numbers are in `src/config.py` (`SHIPMENT_*`) and checked at start-up (`ShipmentSettings`).
+
+## Incidents
+
+The flagged weeks feed the existing incident grouping with `type = shipment_delay` (`src/sales_incidents.py`, same lifecycle: open, updated, resolved, cooldown, one event per state change, re-run sends nothing). An incident is the flagged weeks of one **carrier** (`scope = carrier`) or one **lane** (`scope = lane`, origin city and canonical destination warehouse). A flag is dated the Monday of its week, so the numbers are in days but mean whole weeks: `SHIPMENT_INCIDENT_MAX_GAP_DAYS` 14 (one quiet week in between still joins), `SHIPMENT_INCIDENT_RESOLVE_AFTER_DAYS` 21 (three quiet weeks), `SHIPMENT_INCIDENT_COOLDOWN_DAYS` 14. `--last-days N` counts days of data, so use 14 or more.
+
+- A run only resolves incidents of its own family: a sales run never resolves a shipment incident and the other way round (tested).
+- A lane whose warehouse is only a client code (no canonical `WH-...`) is still flagged and counted, but cannot be an incident; it is counted in `skipped_ids`, as for the sales incidents.
+- **Tables**: migration `002_shipment_delay_incidents` makes `sku_id` and `warehouse_id` nullable, adds `carrier` and `origin_city`, lets `type` be `shipment_delay`, and adds a check so every row is complete for its type. Existing sales incidents are not changed. The downgrade deletes the shipment delay incidents (the old tables cannot hold them).
+- **Contract**: `contracts/events/anomaly.incident.v1.json` gets the `type` value `shipment_delay` and the optional fields `scope`, `carrier` and `origin_city` (new fields only; sales incidents are unchanged). `sku_id` and `warehouse_id` move from the plain `required` list to a conditional one: they are still required for every `spike` or `drop` incident, and a `shipment_delay` incident requires `scope` and `carrier`, or `scope`, `origin_city` and `warehouse_id`. Partition key for shipment incidents: `carrier|<carrier>` or `lane|<origin city>|<warehouse>`.
+
+## Run it
+
+From `ml-services/anomaly-detection`:
+
+    python -m src.shipment_delay_batch --input <staging shipment file or folder>
+    python -m src.shipment_delay_batch --input <shipments.csv> --results-out output/shipment_delay_flags.csv
+    python -m alembic upgrade head
+    python -m src.shipment_delay_batch --input <shipments.csv> --incidents --last-days 14
+    python -m src.shipment_delay_batch --input <shipments.csv> --incidents --no-kafka --incident-events-log output/incident_events.jsonl --last-days 14
+    python -m src.shipment_delay_batch --staging-db --incidents --dry-run
+
+The run line shows the shipments used and left out (with the reason), the weeks scored, the weeks skipped, the flags by severity, and with `--incidents` the incident counts. Without `--incidents` nothing is stored or published.
+
+## MLflow
+
+Every run is logged when `MLFLOW_TRACKING_URI` is set, to the experiment `anomaly-detection-r16-shipment-delay` (run `shipment-delay-batch`; the evaluation logs `shipment-delay-eval`): the thresholds as parameters, the data range, the rows read, used and left out (by reason), weeks scored and skipped, flags by scope and by severity (`anomalies_high/medium/low/total`), the incident counts, and the flags CSV. An MLflow problem is a warning and never stops the job.
+
+## Evaluation on synthetic data with planted slowdowns
+
+`python -m src.shipment_delay_eval` (synthetic only; `--calibrate` runs clean data). The generator makes 6 carriers, 4 origin cities, 5 warehouses and 40 weeks of shipments in the client format; every carrier and lane has its own normal pattern (most shipments on time, some late by a few days). Each seed plants 6 slowdowns, each on a carrier or on a lane, for 2 to 5 weeks, adding 1 to 6 days to every shipment of it, starting after the detector has had 14 weeks to learn the pattern. Only carriers and lanes busy enough to be scored are planted (the others are skipped by design and cannot be caught). *Caught* = a planted slowdown with a flag of the same carrier or lane in its weeks; a *false alarm* = a flag on a week where fewer than 20% of the shipments were slowed (a carrier slowdown also slows the lanes it runs on, and flags on those are real).
+
+The thresholds were chosen on clean data (calibration seeds 11 to 15) for a false-alarm budget of about 2 per 1000 scored weeks, and then evaluated on different seeds (101 to 105), so the numbers below are not fitted to them:
+
+| data | seeds | planted | caught | false alarms | scored weeks | false alarms per 1000 |
+|---|---|---|---|---|---|---|
+| clean, nothing planted (calibration) | 11-15 | 0 | | 4 | 3,499 | 1.14 |
+| planted slowdowns (evaluation) | 101-105 | 30 | **28** (recall 0.933) | **2** | 3,334 | 0.60 |
+
+On the evaluation seeds the first flag came 0.07 weeks after the start of a slowdown on average (almost always in its first week), and the 5 seeds flagged 146 carrier-weeks and lane-weeks (34 high, 49 medium, 63 low). The two misses are both slowdowns of **1 extra day**, below the 1.5 days a week must exceed its baseline by. Tuning on seeds 21 to 25 gave the same picture: lowering the minimum to 1 day catches them but doubles the false alarms on clean data, so the 1.5 days stay as the stated limit.
+
+The synthetic client sample (`data-platform/etl/client_ingest/samples/client_format/shipment_history.csv`, copied to `tests/fixtures/`) has 353 shipments over a year: 12 have no actual delivery date and 1 has a bad date; its carriers and lanes are all below 5 shipments a week, so every week is skipped and nothing is flagged, as intended.
+
+## Tests
+
+`tests/test_shipment_delay.py`: a steady lane is not flagged; a planted slowdown is flagged (carrier and lane) with its numbers; low-volume series and weeks without history are skipped and counted; rows without an actual delivery date are excluded and counted (and the other bad rows, once each); only past data is used (a later mess does not change earlier weeks); flagged weeks are left out of the baseline; severity needs the score and the days; the staging reader only reads; five slow weeks are one incident per carrier and per lane, with the lifecycle open, updated, resolved, the gap, the cooldown (low held, high opened), and a re-run that changes and sends nothing; sales and shipment runs do not resolve each other; real events match `contracts/events/anomaly.incident.v1.json`; the job, its MLflow logging and the evaluation. `tests/test_sales_incidents_postgres.py` also runs migration 002 on a real Postgres (up, down, the completeness check, a slow carrier end to end).
+
+## Not done / limits
+
+- Two incidents for one problem are possible: a carrier that is slow on every lane gives a carrier incident and, where the lanes are busy enough, lane incidents too. They are separate on purpose (different owners: carrier contract vs route); a consumer can join them on the carrier.
+- A week with fewer than 5 shipments is skipped, so a small carrier or lane can be slow without a flag; lower `SHIPMENT_MIN_WEEKLY_SHIPMENTS` to include them at the price of noisier scores.
+- The last week of the data can be partial; the volume minimum is what protects it.
+- Thresholds are calibrated on synthetic data only; there is no labelled real delay history yet.
+- The anomaly CI workflow has no Postgres service (issue #452), so the Postgres tests run locally only.
+- No dashboard or consumer shows `shipment_delay` incidents yet; that is for their owners.
 
 # Future Improvements
 

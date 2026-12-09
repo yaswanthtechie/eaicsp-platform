@@ -1,34 +1,36 @@
 import pandas as pd
 import pytest
-import src.automated_retraining as retraining
 
+import src.automated_retraining as retraining
 from src.automated_retraining import (
+    WEIGHT_GRID,
     is_better_model,
     select_best_result,
-    WEIGHT_GRID,
 )
-
 from src.hierarchy import (
     bottom_up_reconcile,
     verify_reconciliation,
 )
 
-
 # ============================================================
 # R5 PROMOTION DECISION TESTS
 # ============================================================
+
 
 def test_better_model_is_promoted():
     """
     Better MAPE should result in promotion.
     """
 
-    assert is_better_model(
-        new_mape=2.0,
-        new_rmse=100.0,
-        old_mape=3.0,
-        old_rmse=200.0,
-    ) is True
+    assert (
+        is_better_model(
+            new_mape=2.0,
+            new_rmse=100.0,
+            old_mape=3.0,
+            old_rmse=200.0,
+        )
+        is True
+    )
 
 
 def test_worse_model_is_rejected():
@@ -36,12 +38,15 @@ def test_worse_model_is_rejected():
     Worse MAPE should result in rejection.
     """
 
-    assert is_better_model(
-        new_mape=4.0,
-        new_rmse=100.0,
-        old_mape=3.0,
-        old_rmse=200.0,
-    ) is False
+    assert (
+        is_better_model(
+            new_mape=4.0,
+            new_rmse=100.0,
+            old_mape=3.0,
+            old_rmse=200.0,
+        )
+        is False
+    )
 
 
 def test_equal_mape_uses_rmse():
@@ -49,24 +54,31 @@ def test_equal_mape_uses_rmse():
     When MAPE is tied, lower RMSE wins.
     """
 
-    assert is_better_model(
-        new_mape=3.0,
-        new_rmse=100.0,
-        old_mape=3.0,
-        old_rmse=200.0,
-    ) is True
+    assert (
+        is_better_model(
+            new_mape=3.0,
+            new_rmse=100.0,
+            old_mape=3.0,
+            old_rmse=200.0,
+        )
+        is True
+    )
 
-    assert is_better_model(
-        new_mape=3.0,
-        new_rmse=300.0,
-        old_mape=3.0,
-        old_rmse=200.0,
-    ) is False
+    assert (
+        is_better_model(
+            new_mape=3.0,
+            new_rmse=300.0,
+            old_mape=3.0,
+            old_rmse=200.0,
+        )
+        is False
+    )
 
 
 # ============================================================
 # R5 GRID SEARCH TESTS
 # ============================================================
+
 
 def test_all_11_ensemble_weights_are_present():
     """
@@ -142,6 +154,7 @@ def test_grid_search_uses_rmse_as_tie_breaker():
 # ============================================================
 # R5 3-LEVEL HIERARCHICAL RECONCILIATION
 # ============================================================
+
 
 def test_three_level_reconciliation_multiple_regions():
     """
@@ -253,13 +266,11 @@ def test_three_level_reconciliation_multiple_regions():
     # --------------------------------------------------------
 
     jan_north = region_result[
-        (region_result["date"] == "2026-01-01")
-        & (region_result["region"] == "North")
+        (region_result["date"] == "2026-01-01") & (region_result["region"] == "North")
     ]["predicted"].iloc[0]
 
     jan_south = region_result[
-        (region_result["date"] == "2026-01-01")
-        & (region_result["region"] == "South")
+        (region_result["date"] == "2026-01-01") & (region_result["region"] == "South")
     ]["predicted"].iloc[0]
 
     assert jan_north == pytest.approx(250.0)
@@ -281,6 +292,7 @@ def test_three_level_reconciliation_multiple_regions():
 # ============================================================
 # R5 RECONCILIATION FAILURE PATH
 # ============================================================
+
 
 def test_verify_reconciliation_failure():
     """
@@ -347,6 +359,7 @@ def test_verify_reconciliation_failure():
 # R5 MULTI-CYCLE RETRAINING TEST
 # ============================================================
 
+
 def test_multiple_retraining_cycles_execute(monkeypatch):
     """
     Verify that run_retraining() executes multiple yearly
@@ -402,21 +415,15 @@ def test_multiple_retraining_cycles_execute(monkeypatch):
         old_mape,
         old_rmse,
     ):
-        executed_cycles.append(
-            trigger_date.year
-        )
+        executed_cycles.append(trigger_date.year)
 
-        cycle_number = len(
-            executed_cycles
-        )
+        cycle_number = len(executed_cycles)
 
         # Return an improving candidate
         # so the next cycle receives
         # the updated baseline.
         new_mape = 10.0 - cycle_number
-        new_rmse = 1000.0 - (
-            cycle_number * 10
-        )
+        new_rmse = 1000.0 - (cycle_number * 10)
 
         return (
             new_mape,
@@ -457,8 +464,10 @@ def test_multiple_retraining_cycles_execute(monkeypatch):
 
     # Confirm at least two distinct cycles.
     assert len(set(executed_cycles)) >= 2
+
+
 def test_rejected_cycle_does_not_advance_baseline(monkeypatch):
-    #A rejected candidate must not become the next cycle's baseline#
+    # A rejected candidate must not become the next cycle's baseline#
     dates = pd.date_range("2003-01-01", periods=156, freq="MS")
     data = pd.DataFrame({"ds": dates, "y": range(100, 256)})
 

@@ -32,21 +32,13 @@ def log_model(model, model_name):
     """
 
     if "prophet" in model_name.lower():
-        mlflow.prophet.log_model(
-            model,
-            name=model_name
-        )
+        mlflow.prophet.log_model(model, name=model_name)
 
     elif "xgboost" in model_name.lower():
-        mlflow.xgboost.log_model(
-            model,
-            name=model_name
-        )
+        mlflow.xgboost.log_model(model, name=model_name)
     else:
-        mlflow.log_dict(
-            model,
-            f"{model_name}.json"
-        )
+        mlflow.log_dict(model, f"{model_name}.json")
+
 
 def end_run():
     mlflow.end_run()

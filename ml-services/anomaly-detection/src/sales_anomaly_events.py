@@ -21,6 +21,9 @@ EVENT_VERSION = 1
 
 SEVERITY_VALUES = ("low", "medium", "high")
 
+# Optional payload field (R16-K2): why a sales DROP happened. Never set on a spike.
+CAUSE_VALUES = ("stockout_driven", "demand_driven", "unknown")
+
 # Same patterns as the contract: only canonical ids are published.
 SKU_PATTERN = re.compile(r"SKU-\d{6}")
 WAREHOUSE_PATTERN = re.compile(r"WH-[A-Z]{3}-[0-9]{2}")
@@ -75,12 +78,17 @@ def build_sales_anomaly_event(
     severity,
     event_id=None,
     occurred_at=None,
+    cause=None,
 ):
     """
     Build one anomaly.sales.detected event.
 
     event_id and occurred_at can be passed in so tests are deterministic.
     In production leave them as None.
+
+    cause is optional (stockout_driven, demand_driven or unknown, set only for
+    drops). When it is None or empty the field is left out, so events from
+    before R16-K2 and events without inventory data look the same as before.
     """
 
     if not SKU_PATTERN.fullmatch(str(sku_id)):
@@ -106,6 +114,12 @@ def build_sales_anomaly_event(
         "severity": severity,
     }
 
+    if cause:
+        if cause not in CAUSE_VALUES:
+            raise ValueError(f"cause must be one of {CAUSE_VALUES}.")
+
+        payload["cause"] = cause
+
     return {
         "event_id": event_id or str(uuid.uuid4()),
         "event_type": EVENT_TYPE,
@@ -121,8 +135,18 @@ def build_sales_anomaly_event(
 
 
 def event_key(event):
-    """Kafka partition key: one product at one warehouse stays ordered."""
+    """
+    Kafka partition key: one product at one warehouse stays ordered. A
+    shipment delay incident (anomaly.incident, R16-K4) has no product: its key
+    is its carrier, or its lane (origin city and destination warehouse).
+    """
 
     payload = event["payload"]
+
+    if "sku_id" not in payload and payload.get("scope") == "carrier":
+        return f"carrier|{payload['carrier']}"
+
+    if "sku_id" not in payload and payload.get("scope") == "lane":
+        return f"lane|{payload['origin_city']}|{payload['warehouse_id']}"
 
     return f"{payload['sku_id']}|{payload['warehouse_id']}"

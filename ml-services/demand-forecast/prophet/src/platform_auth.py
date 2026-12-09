@@ -6,7 +6,6 @@ import httpx
 
 from src.errors import ContractError
 
-
 # Platform service names allowed to call the forecast endpoint (#300).
 ALLOWED_CALLERS = frozenset({"inventory"})
 
@@ -25,9 +24,7 @@ def verify_platform_api_key(api_key: str | None) -> str:
     if not api_key.isascii():
         raise ContractError(401, "UNAUTHORIZED", "Invalid service API key")
 
-    base_url = os.getenv(
-        "PLATFORM_SERVICE_URL", "http://localhost:8005"
-    ).rstrip("/")
+    base_url = os.getenv("PLATFORM_SERVICE_URL", "http://localhost:8005").rstrip("/")
 
     try:
         response = httpx.post(

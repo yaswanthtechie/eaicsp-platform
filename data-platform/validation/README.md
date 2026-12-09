@@ -1335,3 +1335,21 @@ If `DATABASE_URL` is not set, the CLI logs that the run was **not** saved.
 * **Conflict Detection Boundaries:** The _detect_conflicts method only catches impossible range vs range bounds. Contradictions between not_null + strict regex, or unique + custom duplicate checks on the same field currently pass through undetected.
 * **WARNING Rule Thresholds:** `max_fail_pct` is strictly enforced on `ERROR`-severity rules to trigger batch rejection. Setting `max_fail_pct` on `WARNING`-severity rules is unsupported and ignored, as warnings are non-blocking and designed strictly for observability and drift tracking rather than halting pipelines.
 * **Streaming Aggregate Rules:** Rules that calculate dataset-wide metrics (e.g., quantiles, IQR, medians) cannot be evaluated accurately in chunked streaming mode because local chunk distributions will not match the global distribution. These rules must be explicitly flagged with `requires_full_dataset: true` in the YAML configuration. Attempting to stream a profile containing these rules will intentionally raise a `RuntimeError` to prevent silent data discrepancies.
+
+
+## Client ingestion contracts
+
+Validate all 10 client CSV files against `spec.yaml` and the environment-specific client rules config:
+
+```python
+from data_validator.client_ingest import validate_client_folder
+
+report = validate_client_folder(
+    folder="path/to/client_csvs",
+    spec_path="data-platform/etl/client_ingest/spec.yaml",
+    env="dev",
+)
+report.passed      # bool
+report.findings    # list of {file, row, column, value, rule, message}
+report.warehouse_iata
+```

@@ -172,19 +172,48 @@ export const analyticsEvents: Omit<AnalyticsEventEnvelope, "event_id" | "occurre
 ];
 
 let serverStarted = false;
+let mockServer: Server | null = null;
+
+const manualMode = import.meta.env.VITE_E2E_MANUAL_WS === "true";
+
+export function pushMockAlert(event: AnalyticsEventEnvelope) {
+  const message = JSON.stringify(event);
+
+  mockServer?.clients().forEach((socket) => {
+    socket.send(message);
+  });
+}
+
+export function dropMockWebSocketConnections() {
+  mockServer?.clients().forEach((socket) => {
+    socket.close({
+      wasClean: false,
+      code: 4000,
+      reason: "Mock network interruption",
+    });
+  });
+}
 
 export function startMockWebSocketServer() {
   if (serverStarted) return;
 
   serverStarted = true;
 
-  const server = new Server("ws://localhost:8080");
+  mockServer = new Server("ws://localhost:8080");
 
-  server.on("connection", (socket) => {
+  mockServer.on("connection", (socket) => {
     console.log("Mock WebSocket connected");
 
     let alertTimer: ReturnType<typeof setTimeout> | undefined;
     let inventoryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    if (manualMode) {
+      socket.on("close", () => {
+        console.log("Mock WebSocket disconnected.");
+      });
+
+      return;
+    }
 
     let firstAlert = true;
 
@@ -209,12 +238,6 @@ export function startMockWebSocketServer() {
         ...randomAlert,
         occurred_at: new Date().toISOString(),
       };
-
-      console.log(
-        "Analytics event sent:",
-        event.event_type,
-        event.event_id
-      );
 
       socket.send(JSON.stringify(event));
 
@@ -241,8 +264,6 @@ export function startMockWebSocketServer() {
         type: "inventory_update",
         item: inventoryItem,
       };
-
-      console.log("Inventory update sent:",update);
 
       socket.send(JSON.stringify(update));
 

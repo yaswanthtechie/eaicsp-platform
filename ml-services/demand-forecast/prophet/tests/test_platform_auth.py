@@ -66,9 +66,11 @@ def test_valid_key_from_other_service_returns_403():
 
 
 def test_non_ascii_api_key_returns_401_without_calling_platform():
-    with patch("src.platform_auth.httpx.post") as post:
-        with pytest.raises(HTTPException) as exc:
-            verify_platform_api_key("k\xe9y")
+    with (
+        patch("src.platform_auth.httpx.post") as post,
+        pytest.raises(HTTPException) as exc,
+    ):
+        verify_platform_api_key("k\xe9y")
 
     assert exc.value.status_code == 401
     post.assert_not_called()
@@ -78,9 +80,7 @@ def test_revoked_api_key_from_platform_returns_401():
     with patch("src.platform_auth.httpx.post") as post:
         post.return_value = Mock(
             status_code=401,
-            json=lambda: {
-                "detail": "Service API key is inactive or revoked"
-            },
+            json=lambda: {"detail": "Service API key is inactive or revoked"},
         )
 
         with pytest.raises(HTTPException) as exc:
@@ -91,12 +91,14 @@ def test_revoked_api_key_from_platform_returns_401():
 
 
 def test_platform_unavailable_returns_503():
-    with patch(
-        "src.platform_auth.httpx.post",
-        side_effect=httpx.ConnectError("Platform offline"),
+    with (
+        patch(
+            "src.platform_auth.httpx.post",
+            side_effect=httpx.ConnectError("Platform offline"),
+        ),
+        pytest.raises(HTTPException) as exc,
     ):
-        with pytest.raises(HTTPException) as exc:
-            verify_platform_api_key("test-key")
+        verify_platform_api_key("test-key")
 
     assert exc.value.status_code == 503
 
