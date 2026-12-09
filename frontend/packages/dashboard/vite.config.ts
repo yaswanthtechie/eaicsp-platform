@@ -109,6 +109,24 @@ export default defineConfig({
     dedupe: ["react", "react-dom"],
   },
 
+  optimizeDeps: {
+    include: [
+      "react",
+      "react-dom",
+      "react-router-dom",
+      "@apollo/client",
+      "graphql",
+      "lucide-react",
+      "recharts",
+      "date-fns",
+      "@mui/material",
+      "@emotion/react",
+      "@emotion/styled",
+      "react-window",
+      "react-day-picker",
+    ],
+  },
+
   server: {
     proxy: {
       "/api/v1/auth": {

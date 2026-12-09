@@ -224,7 +224,7 @@ def test_inventory_example_event_is_persisted(consumer, po_db):
     assert po.supplier_id == payload["supplier_id"]
     assert po.warehouse_id == payload["warehouse_id"]
     assert po.approved_by == payload["approved_by"]
-    assert po.trace_id == event["trace_id"]
+    assert po.trace_id == event.get("trace_id")
     assert po.lines == payload["lines"]
     assert po.status == "approved"
 

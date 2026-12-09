@@ -15,6 +15,35 @@ ACCESS_TOKEN_EXPIRE_MINUTES = 15
 REFRESH_TOKEN_EXPIRE_DAYS = 7
 
 
+def _get_int_env(
+    key: str,
+    default: int,
+    *,
+    min_value: int = 1,
+    max_value: int | None = 1_000_000,
+) -> int:
+    val = os.getenv(key)
+    if val is None or not val.strip():
+        return default
+    raw = val.strip()
+    try:
+        parsed = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"Invalid integer configuration for {key}: {val!r}") from exc
+    if parsed < min_value:
+        raise ValueError(f"Configuration {key} must be >= {min_value}, got {parsed}")
+    if max_value is not None and parsed > max_value:
+        raise ValueError(f"Configuration {key} must be <= {max_value}, got {parsed}")
+    return parsed
+
+
+# ---- Login Lockout & Rate Limiting (RH2) ----------------
+LOGIN_LOCKOUT_THRESHOLD = _get_int_env("LOGIN_LOCKOUT_THRESHOLD", 5)
+LOGIN_LOCKOUT_WINDOW_MINUTES = _get_int_env("LOGIN_LOCKOUT_WINDOW_MINUTES", 15)
+LOGIN_LOCKOUT_DURATION_MINUTES = _get_int_env("LOGIN_LOCKOUT_DURATION_MINUTES", 15)
+LOGIN_RATE_LIMIT_PER_MINUTE = _get_int_env("LOGIN_RATE_LIMIT_PER_MINUTE", 20)
+
+
 def parse_grace_period_seconds(raw_val: str | None = None) -> int:
     """Parse and validate REFRESH_TOKEN_GRACE_PERIOD_SECONDS.
 

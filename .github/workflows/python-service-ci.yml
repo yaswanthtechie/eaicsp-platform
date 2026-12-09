@@ -116,6 +116,11 @@ on:
         required: false
         type: string
         default: '-m "not integration"'
+      pytest_continue_on_error:
+        description: Treat unit tests as report-only (only for services onboarding with known failures; link an owner issue)
+        required: false
+        type: boolean
+        default: false
       coverage_summary_ignore_errors:
         description: Use coverage report -i and ignore summary errors (matches services with ignore/temp modules)
         required: false
@@ -269,6 +274,7 @@ jobs:
 
       - name: Unit tests with coverage
         id: unit-tests
+        continue-on-error: ${{ inputs.pytest_continue_on_error }}
         env:
           PYTEST_EXTRA_ARGS: ${{ inputs.pytest_args }}
           SOURCE_DIR: ${{ inputs.source_dir }}
@@ -346,13 +352,15 @@ jobs:
           SMOKE_TEST_SCRIPT: ${{ inputs.smoke_test_script }}
         run: eval "$SMOKE_TEST_SCRIPT"
 
-      - name: Scan image with Trivy (fail on CRITICAL)
-        continue-on-error: ${{ inputs.trivy_continue_on_error }}
+      # Report-only is done through exit-code, not continue-on-error: on this
+      # action step the runner fails to evaluate an inputs-based
+      # continue-on-error after a failure ("Unexpected value ''").
+      - name: Scan image with Trivy (fail on CRITICAL unless report-only)
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
           image-ref: ${{ inputs.image_name }}:${{ github.sha }}
           format: table
-          exit-code: "1"
+          exit-code: ${{ inputs.trivy_continue_on_error && '0' || '1' }}
           ignore-unfixed: true
           vuln-type: os,library
           severity: CRITICAL

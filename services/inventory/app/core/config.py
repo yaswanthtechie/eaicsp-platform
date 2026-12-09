@@ -81,6 +81,14 @@ class Settings(BaseSettings):
         }
     )
 
+    # Stock Reservations (R16-B3)
+    RESERVATION_EXPIRATION_SECONDS: int = Field(default=900, gt=0)
+    # Longest hold a client may ask for with ttl_seconds.
+    RESERVATION_MAX_TTL_SECONDS: int = Field(default=86400, gt=0)
+
+    # Idempotency Retention (R16-B3)
+    IDEMPOTENCY_RETENTION_SECONDS: int = Field(default=86400, gt=0)
+
     # Inter-warehouse Transfer Recommendations (R16-B2)
     TRANSFER_EXCESS_STOCK_COVER_DAYS: int = 30
     TRANSFER_MAX_PO_COST_SHARE: float = 0.50
@@ -112,6 +120,17 @@ class Settings(BaseSettings):
                 "lead_time_days": 3,
                 "cost_per_unit": 8.0,
             },
+        ]
+    )
+
+    # Stock Ageing & Dead Stock Report (R16-B6)
+    DEAD_STOCK_DAYS_THRESHOLD: int = Field(default=90, gt=0)
+    STOCK_AGEING_BUCKETS: list[dict[str, Any]] = Field(
+        default_factory=lambda: [
+            {"name": "0-30", "min_days": 0, "max_days": 30},
+            {"name": "31-90", "min_days": 31, "max_days": 90},
+            {"name": "91-180", "min_days": 91, "max_days": 180},
+            {"name": "180+", "min_days": 181, "max_days": None},
         ]
     )
 

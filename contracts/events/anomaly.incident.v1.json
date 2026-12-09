@@ -1,0 +1,118 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://eaicsp.internal/contracts/events/anomaly.incident.v1.json",
+  "title": "anomaly.incident",
+  "description": "One event per state change of an anomaly incident: a sales incident (type spike or drop) or a shipment delay incident (type shipment_delay, added by R16-K4; see the end of this description). A sales incident groups the anomaly days of one product at one warehouse and of one type (spike or drop) that follow each other, so a problem that lasts five days is one incident that opens, updates and resolves instead of five alerts. Published by the anomaly-detection service batch job to the Kafka topic named after event_type (anomaly.incident), partition key = payload.sku_id + '|' + payload.warehouse_id. The payload is the incident as it is after the change; consumers keep the latest event per incident_id. state: open (the first event of an incident that is still going), updated (a new anomaly day was added, which can also raise the severity) and resolved (no new anomaly day for the configured number of days). A run that covers several days sends the net change once, so an incident can be announced for the first time as resolved, and consumers must treat an unknown incident_id as new. After an incident resolves, a new one for the same product, warehouse and type is not opened for a configured number of days unless its severity is high. Delivery is at-least-once: a crash replay re-publishes the same event with the SAME event_id, so consumers de-duplicate on event_id like every other topic. anomaly.sales.detected is a separate event and is not changed by this one. Shipment delay incidents (type shipment_delay) group the unusually slow weeks of one carrier (scope carrier) or of one lane, an origin city to a destination warehouse (scope lane), the same way: a slow lane is one incident that opens, updates and resolves. They carry scope and carrier, or scope, origin_city and warehouse_id, and no sku_id; first_seen and last_seen are the Monday of the first and of the latest flagged week, and anomaly_count is the number of flagged weeks. Partition key for a shipment delay incident: 'carrier|' + payload.carrier, or 'lane|' + payload.origin_city + '|' + payload.warehouse_id. Sales incidents are exactly as before: sku_id and warehouse_id stay present on every spike or drop incident. Consumers must ignore unknown fields and unknown type values so additive changes do not break them.",
+  "type": "object",
+  "allOf": [
+    { "$ref": "envelope.v1.json" },
+    {
+      "properties": {
+        "event_type": { "const": "anomaly.incident" },
+        "event_version": { "const": 1 },
+        "producer": { "const": "anomaly-detection-service" },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "incident_id": {
+              "type": "string",
+              "pattern": "^INC-[0-9a-f]{12}$",
+              "description": "Stable id of the incident, e.g. INC-3fa91c07d2b4. The same product, warehouse, type and first day always give the same id."
+            },
+            "sku_id": {
+              "type": "string",
+              "pattern": "^SKU-\\d{6}$",
+              "description": "Canonical product id, e.g. SKU-000123."
+            },
+            "warehouse_id": {
+              "type": "string",
+              "pattern": "^WH-[A-Z]{3}-[0-9]{2}$",
+              "description": "Canonical warehouse id (city IATA code), e.g. WH-BLR-01."
+            },
+            "type": {
+              "type": "string",
+              "enum": ["spike", "drop", "shipment_delay"],
+              "description": "Kind of incident: spike (sales far above expected) or drop (sales far below expected), the direction of the anomaly days of a sales incident, or shipment_delay (a carrier or a lane delivering later than its normal pattern). A spike and a drop of the same product are separate incidents."
+            },
+            "scope": {
+              "type": "string",
+              "enum": ["carrier", "lane"],
+              "description": "Only on a shipment_delay incident. carrier: the incident is about all shipments of one carrier. lane: it is about the shipments of one origin city to one destination warehouse, of any carrier."
+            },
+            "carrier": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "Only on a shipment_delay incident of scope carrier: the carrier name as in the client carriers file."
+            },
+            "origin_city": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "Only on a shipment_delay incident of scope lane: the origin city of the lane."
+            },
+            "state": {
+              "type": "string",
+              "enum": ["open", "updated", "resolved"],
+              "description": "Lifecycle state after this change."
+            },
+            "severity": {
+              "type": "string",
+              "enum": ["high", "medium", "low"],
+              "description": "The highest severity of the incident's anomaly days so far, ordered low < medium < high. It never goes down while the incident lasts."
+            },
+            "first_seen": {
+              "type": "string",
+              "format": "date",
+              "description": "First anomaly day of the incident, YYYY-MM-DD."
+            },
+            "last_seen": {
+              "type": "string",
+              "format": "date",
+              "description": "Latest anomaly day of the incident, YYYY-MM-DD. On a resolved incident it is the last day with an anomaly, not the day it resolved."
+            },
+            "anomaly_count": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Number of anomaly days in the incident (each day counted once), not the number of days between first_seen and last_seen."
+            }
+          },
+          "required": [
+            "incident_id",
+            "type",
+            "state",
+            "severity",
+            "first_seen",
+            "last_seen",
+            "anomaly_count"
+          ],
+          "allOf": [
+            {
+              "if": { "properties": { "type": { "enum": ["spike", "drop"] } } },
+              "then": { "required": ["sku_id", "warehouse_id"] }
+            },
+            {
+              "if": { "properties": { "type": { "const": "shipment_delay" } } },
+              "then": { "required": ["scope"] }
+            },
+            {
+              "if": {
+                "properties": { "scope": { "const": "carrier" } },
+                "required": ["scope"]
+              },
+              "then": { "required": ["carrier"] }
+            },
+            {
+              "if": {
+                "properties": { "scope": { "const": "lane" } },
+                "required": ["scope"]
+              },
+              "then": { "required": ["origin_city", "warehouse_id"] }
+            }
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  ]
+}

@@ -16,6 +16,7 @@ on:
       - "services/platform/**"
       - ".github/workflows/platform-ci.yml"
       - ".github/workflows/python-service-ci.yml"
+      - "contracts/**"
 
 permissions:
   contents: read

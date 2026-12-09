@@ -4221,6 +4221,62 @@ Repeated runs of `seed_database()` preserve these UUIDs and do not overwrite or 
 
 ---
 
+# R16-RH2: Security Audit Log and Login Lockout (#406)
+
+## 1. Overview and Core Features
+
+Issue #406 (R16-RH2) introduces comprehensive enterprise-grade security audit logging, tamper-resistant append-only guarantees, account lockout with anti-enumeration protection, and shared Redis sliding-window IP rate limiting:
+
+1. **Extended Immutable Audit Logs (`auth_audit_logs`):** Stores `actor`, `target`, `outcome`, `ip_address`, `user_agent`, `timestamp` (`created_at`), and sanitized JSON/text `details`.
+2. **Comprehensive Event Coverage:** Records `LOGIN_SUCCESS`, `LOGIN_FAILED`, `TOKEN_REFRESH`, `LOGOUT`, `SERVICE_KEY_CREATED`, `SERVICE_KEY_REVOKED`, `ROLE_CHANGED`, `ACCOUNT_LOCKED`, `ACCOUNT_UNLOCKED`, `REFRESH_TOKEN_REUSE`, `PASSWORD_RESET`, `MFA_VERIFIED`, `MFA_FAILED`, `SSO_LOGIN`, `SSO_REJECTED`, and `RATE_LIMIT_EXCEEDED`.
+3. **Strict Credential & Secret Exclusion:** Sanitizes all audit details before persistence. Passwords, access/refresh tokens, API keys, credentials, and OTP assertions are redacted (`[REDACTED]`) and never persisted.
+4. **Configurable Lockout ($N, M, L$):** Failed login threshold ($N$), observation window ($M$ minutes), and lockout duration ($L$ minutes) configured via environment variables.
+5. **Anti-Enumeration Guarantee:** Lockout responses and credential verification behave identically for existing and non-existing accounts. Attackers cannot infer whether an email address exists via timing or status codes (HTTP 401 vs HTTP 423).
+6. **Per-IP Rate Limiting:** Enforced at the gateway layer via Redis sliding-window sorted sets (`RATE_LIMIT_SCRIPT`).
+7. **Admin-Only Query Endpoint (`GET /api/v1/audit`):** Paginated, filtered, newest-first ordered endpoint restricted strictly to administrators.
+8. **Append-Only Protections:** Multi-layered defense preventing audit tampering via both ORM event listeners and database triggers (PostgreSQL and SQLite).
+9. **OpenAPI Contract:** Fully documented in `contracts/openapi/audit_contract.json`.
+
+## 2. Configuration Settings
+
+| Setting | Default | Description |
+|---|---|---|
+| `LOGIN_LOCKOUT_THRESHOLD` | `5` | Failed login attempt count ($N$) required to trigger temporary lockout. |
+| `LOGIN_LOCKOUT_WINDOW_MINUTES` | `15` | Window ($M$) in minutes within which failed login attempts are accumulated. |
+| `LOGIN_LOCKOUT_DURATION_MINUTES` | `15` | Duration ($L$) in minutes an account remains locked once threshold is reached. |
+| `LOGIN_RATE_LIMIT_PER_MINUTE` | `20` | Maximum login requests allowed per client IP per minute before Redis rate limiter returns HTTP 429. |
+
+## 3. Append-Only Tamper Resistance
+
+Audit logs must remain immutable and resilient against tampering:
+- **ORM-Level Protection:** SQLAlchemy event listeners intercept `before_update` and `before_delete` on `AuthAuditLog`, raising `RuntimeError` immediately if an application attempt is made to update or delete any audit log entry.
+- **PostgreSQL Database Triggers:** The idempotent migration script `scripts/migrate_auth_audit_logs.py` installs:
+  - Row-level trigger `trg_protect_auth_audit_logs` (`BEFORE UPDATE OR DELETE ON auth_audit_logs`) invoking `prevent_auth_audit_logs_modification()` which raises an exception.
+  - Statement-level trigger `trg_protect_auth_audit_logs_truncate` (`BEFORE TRUNCATE ON auth_audit_logs`) invoking `prevent_auth_audit_logs_modification()` which aborts table truncations.
+- **SQLite Database Triggers:** On SQLite, triggers `trg_prevent_audit_log_update` (`BEFORE UPDATE`) and `trg_prevent_audit_log_delete` (`BEFORE DELETE`) invoke `RAISE(ABORT, 'auth_audit_logs is append-only: updates are prohibited')` and `RAISE(ABORT, 'auth_audit_logs is append-only: deletes are prohibited')`.
+- **Database Role Permission Hardening (Recommended):** In addition to database triggers and ORM controls, the runtime application database role must NOT own the `auth_audit_logs` table and must NOT inherit table ownership privileges or superuser status through any assigned role or group (in PostgreSQL, table owners and superusers bypass grant-level restrictions and can alter or disable triggers). Ownership of the table must reside with a separate database administrator or migration role. For the application database user, restrict modification and truncation privileges:
+  ```sql
+  REVOKE UPDATE, DELETE, TRUNCATE ON auth_audit_logs FROM <application_user>;
+  ```
+
+## 4. Authorization Policy for Audit Endpoints (`/api/v1/audit`, `/api/v1/admin/audit-logs`, `/api/v1/admin/audit/export`)
+
+- **Permitted Roles:** `platform_admin`, `ceo`, `vp_operations`.
+- **Denied Roles:** All business roles (`analyst`, `procurement_officer`, `warehouse_manager`, `supplier`, etc.) and the read-only `auditor` role receive `HTTP 403 Forbidden`.
+- **Policy Rationale:** While `auditor` has read-only access to standard business entities (such as inventory, purchase orders, and shipments), all platform security audit records and export reports are restricted strictly to platform and executive administrators.
+
+## 5. Audit Query API (`GET /api/v1/audit`)
+
+**Parameters:**
+- `event` or `event_type`: Filter by event type string.
+- `actor`: Filter by actor email or principal.
+- `target`: Filter by target user or resource name.
+- `from_date` / `to_date`: ISO-8601 timestamp range filters.
+- `limit`: Number of records (1-1000, default 50).
+- `offset`: Pagination offset (default 0).
+
+**Ordering:**
+Always newest-first: `created_at DESC, id DESC`.
 # Refresh Token Rotation with Reuse Detection (Round 16 – Issue #405 / R16-RH1)
 
 ## 1. Overview & Rotation Lifecycle

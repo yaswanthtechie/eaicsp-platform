@@ -13,11 +13,13 @@ on:
       - "ml-services/eval-framework/**"
       - ".github/workflows/eval-framework-ci.yml"
       - ".github/workflows/python-service-ci.yml"
+      - "contracts/**"
   pull_request:
     paths:
       - "ml-services/eval-framework/**"
       - ".github/workflows/eval-framework-ci.yml"
       - ".github/workflows/python-service-ci.yml"
+      - "contracts/**"
 
 permissions:
   contents: read

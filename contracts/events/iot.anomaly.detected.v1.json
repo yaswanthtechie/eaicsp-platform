@@ -34,10 +34,6 @@
     "producer": {
       "const": "anomaly-detection-service"
     },
-    "trace_id": {
-      "type": ["string", "null"],
-      "description": "Optional distributed trace id."
-    },
     "payload": {
       "type": "object",
       "required": [

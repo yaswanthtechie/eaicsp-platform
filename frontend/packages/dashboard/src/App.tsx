@@ -1,6 +1,8 @@
 import {
   lazy,
+  memo,
   Profiler,
+  startTransition,
   Suspense,
   useCallback,
   useEffect,
@@ -36,16 +38,12 @@ import ExportPdfButton from "./components/export/ExportPdfButton";
 import Skeleton from "./components/Skeleton";
 import KpiGrid from "./components/KpiGrid";
 import OfflineBanner from "./components/OfflineBanner";
-import { mergeAlert } from "./utils/mergeAlert";
+import { mergeAlerts } from "./utils/mergeAlert";
 import AnalyticsKpiPanel from "./components/AnalyticsKpiPanel";
-import {
-  fetchInventoryNames,
-  type InventoryNameMaps,
-} from "./api/inventory";
+import { fetchInventoryNames, type InventoryNameMaps } from "./api/inventory";
 import { useOnlineStatus } from "./hooks/useOnlineStatus";
 import { useWebSocket } from "./hooks/useWebSocket";
 import { mockUser, type UserRole } from "./mocks/user";
-import { startMockWebSocketServer } from "./mocks/wsServer";
 import { colors, radius, space } from "./tokens";
 import type {
   AlertMessage,
@@ -56,11 +54,23 @@ import { getKpiSnapshot, saveKpiSnapshot } from "./utils/kpiSnapshot";
 import { clearUserData } from "./utils/clearUserData";
 import PWAUpdatePrompt from "./components/PWAUpdatePrompt";
 
-
 const ForecastChart = lazy(() => import("./components/ForecastChart"));
 const ForecastAccuracy = lazy(() => import("./components/ForecastAccuracy"));
 const SupplierScorecard = lazy(() => import("./pages/SupplierScorecard"));
-const SupplierRiskDistribution = lazy(() => import("./components/SupplierRiskDistribution"));
+const SupplierRiskDistribution = lazy(
+  () => import("./components/SupplierRiskDistribution"),
+);
+
+const MemoizedInventoryHealth = memo(InventoryHealth);
+const MemoizedInventoryHeatmap = memo(InventoryHeatmap);
+const MemoizedInventoryTable = memo(InventoryTable);
+const MemoizedNarrativeInsights = memo(NarrativeInsights);
+const MemoizedShipmentStatus = memo(ShipmentStatus);
+const MemoizedSupplierRisk = memo(SupplierRisk);
+const MemoizedKpiGrid = memo(KpiGrid);
+const MemoizedDashboardFilters = memo(DashboardFilters);
+const MemoizedAnalyticsKpiPanel = memo(AnalyticsKpiPanel);
+
 const USE_MOCK_AUTH = import.meta.env.VITE_USE_MOCK_AUTH === "true";
 // Refresh this long before the access token expires.
 const REFRESH_BEFORE_EXPIRY_MS = 60_000;
@@ -73,7 +83,10 @@ const handleProfilerRender: ProfilerOnRenderCallback = (
   actualDuration,
   baseDuration,
 ) => {
-  if (import.meta.env.DEV) {
+  if (
+    import.meta.env.DEV &&
+    import.meta.env.VITE_ENABLE_PROFILER_LOGS === "true"
+  ) {
     console.log(
       `[Profiler] ${id} | ${phase} | actual: ${actualDuration.toFixed(
         2,
@@ -155,6 +168,9 @@ function DashboardApp({
     warehouses: {},
   });
   const latestEtaRef = useRef(new Map<string, number>());
+
+  const pendingAlertsRef = useRef<AlertMessage[]>([]);
+  const alertFlushTimerRef = useRef<number | null>(null);
   const [liveInventory, setLiveInventory] = useState<InventoryItem[]>(
     () => dashboardData?.dashboard.inventory ?? [],
   );
@@ -236,9 +252,42 @@ function DashboardApp({
   }, []);
 
   useEffect(() => {
-    if (import.meta.env.DEV && import.meta.env.VITE_USE_MOCK_WS === "true") {
-      startMockWebSocketServer();
+    if (!import.meta.env.DEV || import.meta.env.VITE_USE_MOCK_WS !== "true") {
+      return;
     }
+
+    let active = true;
+
+    void import("./mocks/wsServer").then((mockModule) => {
+      if (!active) return;
+
+      const {
+        startMockWebSocketServer,
+        pushMockAlert,
+        dropMockWebSocketConnections,
+      } = mockModule;
+
+      startMockWebSocketServer();
+
+      const mockWindow = window as Window & {
+        __pushAlert?: typeof pushMockAlert;
+        __dropWebSocket?: typeof dropMockWebSocketConnections;
+      };
+
+      mockWindow.__pushAlert = pushMockAlert;
+      mockWindow.__dropWebSocket = dropMockWebSocketConnections;
+    });
+
+    return () => {
+      active = false;
+
+      const mockWindow = window as Window & {
+        __pushAlert?: unknown;
+        __dropWebSocket?: unknown;
+      };
+      delete mockWindow.__pushAlert;
+      delete mockWindow.__dropWebSocket;
+    };
   }, []);
 
   const handleMessage = useCallback((data: WebSocketMessage) => {
@@ -277,8 +326,35 @@ function DashboardApp({
       latestEtaRef.current.set(data.shipmentId, predictedAt);
     }
 
-    setAlerts((prev) => mergeAlert(prev, data));
+    pendingAlertsRef.current.push(data);
+
+    if (alertFlushTimerRef.current === null) {
+      alertFlushTimerRef.current = window.requestAnimationFrame(() => {
+        alertFlushTimerRef.current = null;
+
+        const batch = pendingAlertsRef.current;
+        pendingAlertsRef.current = [];
+
+        if (batch.length === 0) return;
+
+        startTransition(() => {
+          setAlerts((prev) => mergeAlerts(prev, batch));
+        });
+      });
+    }
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (alertFlushTimerRef.current !== null) {
+        window.cancelAnimationFrame(alertFlushTimerRef.current);
+      }
+
+      alertFlushTimerRef.current = null;
+      pendingAlertsRef.current = [];
+    };
+  }, []);
+
   const removeAlert = useCallback((id: string) => {
     setAlerts((prev) => prev.filter((alert) => alert.id !== id));
   }, []);
@@ -294,7 +370,7 @@ function DashboardApp({
   const { connected, isConnecting, failed, retryConnection } = useWebSocket({
     url:
       import.meta.env.VITE_ALERTS_WS_URL ||
-      (import.meta.env.VITE_USE_MOCK_WS === "true"
+      (import.meta.env.DEV && import.meta.env.VITE_USE_MOCK_WS === "true"
         ? "ws://localhost:8080"
         : ""),
     onMessage: handleMessage,
@@ -323,9 +399,9 @@ function DashboardApp({
     connected,
     isConnecting,
     refreshDashboardData,
-    retryConnection
+    retryConnection,
   ]);
-  
+
   const effectiveWarehouse =
     role === "warehouse_manager"
       ? (mockUser.warehouse ?? "")
@@ -420,49 +496,52 @@ function DashboardApp({
     saveKpiSnapshot(snapshotScope, snapshotKpis, loadedAt.current.at);
   }, [dashboardData, dashboardError, snapshotScope, snapshotKpis]);
 
-  const handleKpiClick = (title: string) => {
-    const params = new URLSearchParams(window.location.search);
-    let nextLowStock = lowStockOnly;
+  const handleKpiClick = useCallback(
+    (title: string) => {
+      const params = new URLSearchParams(window.location.search);
+      let nextLowStock = lowStockOnly;
 
-    if (title === "Low Stock" || title === "Reorder Items") {
-      nextLowStock = !lowStockOnly;
-    } else if (
-      title === "SKUs" ||
-      title === "Total Units" ||
-      title === "Warehouse SKUs" ||
-      title === "Warehouse Units"
-    ) {
-      nextLowStock = false;
-    }
-
-    params.set("selectedKpi", title);
-    params.set("lowStock", String(nextLowStock));
-
-    const queryString = params.toString();
-
-    window.history.pushState(
-      {},
-      "",
-      queryString
-        ? `${window.location.pathname}?${queryString}`
-        : window.location.pathname,
-    );
-
-    setSelectedKpi(title);
-    setLowStockOnly(nextLowStock);
-
-    setTimeout(() => {
-      if (title === "Alerts") {
-        document.getElementById("alerts-section")?.scrollIntoView({
-          behavior: "smooth",
-        });
-      } else {
-        document.getElementById("inventory-section")?.scrollIntoView({
-          behavior: "smooth",
-        });
+      if (title === "Low Stock" || title === "Reorder Items") {
+        nextLowStock = !lowStockOnly;
+      } else if (
+        title === "SKUs" ||
+        title === "Total Units" ||
+        title === "Warehouse SKUs" ||
+        title === "Warehouse Units"
+      ) {
+        nextLowStock = false;
       }
-    }, 0);
-  };
+
+      params.set("selectedKpi", title);
+      params.set("lowStock", String(nextLowStock));
+
+      const queryString = params.toString();
+
+      window.history.pushState(
+        {},
+        "",
+        queryString
+          ? `${window.location.pathname}?${queryString}`
+          : window.location.pathname,
+      );
+
+      setSelectedKpi(title);
+      setLowStockOnly(nextLowStock);
+
+      setTimeout(() => {
+        if (title === "Alerts") {
+          document.getElementById("alerts-section")?.scrollIntoView({
+            behavior: "smooth",
+          });
+        } else {
+          document.getElementById("inventory-section")?.scrollIntoView({
+            behavior: "smooth",
+          });
+        }
+      }, 0);
+    },
+    [lowStockOnly],
+  );
   const header = (
     <div
       style={{
@@ -531,7 +610,7 @@ function DashboardApp({
           onRetry={() => void refreshDashboardData()}
         />
 
-        <AnalyticsKpiPanel />
+        <MemoizedAnalyticsKpiPanel />
 
         <KpiGrid
           kpis={offlineSnapshot.kpis}
@@ -626,7 +705,7 @@ function DashboardApp({
     >
       {header}
 
-      <DashboardFilters
+      <MemoizedDashboardFilters
         filters={filters}
         onFilterChange={setFilters}
         lockedWarehouse={
@@ -690,8 +769,8 @@ function DashboardApp({
           onRetry={() => void refreshDashboardData()}
         />
       )}
-      <AnalyticsKpiPanel />
-      <KpiGrid
+      <MemoizedAnalyticsKpiPanel />
+      <MemoizedKpiGrid
         kpis={kpis}
         selectedKpi={selectedKpi}
         lowStockOnly={lowStockOnly}
@@ -707,7 +786,7 @@ function DashboardApp({
         }}
       >
         <ErrorBoundary>
-          <NarrativeInsights
+          <MemoizedNarrativeInsights
             inventory={baseFilteredInventory}
             warehouseNames={inventoryNames.warehouses}
             suppliers={dashboardData?.dashboard.supplierRisk ?? []}
@@ -801,7 +880,7 @@ function DashboardApp({
         </ErrorBoundary>
 
         <ErrorBoundary>
-          <InventoryHealth
+          <MemoizedInventoryHealth
             inventory={liveInventory}
             warehouse={effectiveWarehouse}
             category={filters.category}
@@ -812,21 +891,21 @@ function DashboardApp({
 
         {role === "ceo" && (
           <ErrorBoundary>
-            <SupplierRisk
+            <MemoizedSupplierRisk
               supplierRisk={dashboardData?.dashboard.supplierRisk ?? []}
               loading={panelLoading}
               error={panelError}
-              onRetry={() => void refetch()}
+              onRetry={refreshDashboardData}
             />
           </ErrorBoundary>
         )}
 
         <ErrorBoundary>
-          <ShipmentStatus
+          <MemoizedShipmentStatus
             shipmentStatus={dashboardData?.dashboard.shipmentStatus}
             loading={panelLoading}
             error={panelError}
-            onRetry={() => void refetch()}
+            onRetry={refreshDashboardData}
           />
         </ErrorBoundary>
       </div>
@@ -850,7 +929,7 @@ function DashboardApp({
         >
           <ErrorBoundary>
             <Profiler id="InventoryTable" onRender={handleProfilerRender}>
-              <InventoryTable
+              <MemoizedInventoryTable
                 data={filteredInventory}
                 productNames={inventoryNames.products}
                 warehouseNames={inventoryNames.warehouses}
@@ -871,7 +950,7 @@ function DashboardApp({
         >
           <ErrorBoundary>
             <Profiler id="InventoryHeatmap" onRender={handleProfilerRender}>
-              <InventoryHeatmap
+              <MemoizedInventoryHeatmap
                 data={filteredInventory}
                 productNames={inventoryNames.products}
                 warehouseNames={inventoryNames.warehouses}

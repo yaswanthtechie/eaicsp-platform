@@ -4,7 +4,6 @@
   "event_version": 1,
   "occurred_at": "2026-11-24T12:00:00Z",
   "producer": "inventory-service",
-  "trace_id": "trace-b5c7d9e1-f3a5-4b7c-9d1e-2f4a6b8c0d2e",
   "payload": {
     "sku_id": "SKU-000123",
     "source_warehouse_id": "WH-BOM-01",

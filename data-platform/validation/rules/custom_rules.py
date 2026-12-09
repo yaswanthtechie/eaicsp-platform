@@ -207,3 +207,58 @@ def clean_whitespace_and_case(df: pd.DataFrame, *, field: str, target_case: str 
         cleaned = df_c.loc[mask, field].astype(str).str.strip()
         df_c.loc[mask, field] = cleaned.str.upper() if target_case == 'upper' else cleaned.str.lower()
     return df_c
+
+
+@register_rule()
+def check_allowed_values(df: pd.DataFrame, *, field: str, allowed: list, case_insensitive: bool = True, **kwargs) -> pd.Series:
+    s = df[field]
+    non_null = s.notna() & (s.astype(str).str.strip() != "")
+    if case_insensitive:
+        valid = {str(v).strip().casefold() for v in allowed}
+        return non_null & ~s.astype(str).str.strip().str.casefold().isin(valid)
+    valid = {str(v).strip() for v in allowed}
+    return non_null & ~s.astype(str).str.strip().isin(valid)
+
+
+@register_rule()
+def check_conditional_required(
+    df: pd.DataFrame,
+    *,
+    field: str,
+    when_field: str,
+    when_values: list,
+    case_insensitive: bool = True,
+    **kwargs,
+) -> pd.Series:
+    cond_s = df[when_field].fillna("").astype(str).str.strip()
+    if case_insensitive:
+        targets = {str(v).strip().casefold() for v in when_values}
+        cond_mask = cond_s.str.casefold().isin(targets)
+    else:
+        targets = {str(v).strip() for v in when_values}
+        cond_mask = cond_s.isin(targets)
+
+    target_blank = df[field].isna() | (df[field].astype(str).str.strip() == "")
+    return cond_mask & target_blank
+
+
+@register_rule()
+def check_conditional_blank(
+    df: pd.DataFrame,
+    *,
+    field: str,
+    when_field: str,
+    when_values: list,
+    case_insensitive: bool = True,
+    **kwargs,
+) -> pd.Series:
+    cond_s = df[when_field].fillna("").astype(str).str.strip()
+    if case_insensitive:
+        targets = {str(v).strip().casefold() for v in when_values}
+        cond_mask = cond_s.str.casefold().isin(targets)
+    else:
+        targets = {str(v).strip() for v in when_values}
+        cond_mask = cond_s.isin(targets)
+
+    target_present = df[field].notna() & (df[field].astype(str).str.strip() != "")
+    return cond_mask & target_present

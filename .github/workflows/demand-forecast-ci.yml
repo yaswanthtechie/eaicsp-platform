@@ -13,12 +13,14 @@ on:
       - "data-platform/seed/**"
       - ".github/workflows/demand-forecast-ci.yml"
       - ".github/workflows/python-service-ci.yml"
+      - "contracts/**"
   pull_request:
     paths:
       - "ml-services/demand-forecast/**"
       - "data-platform/seed/**"
       - ".github/workflows/demand-forecast-ci.yml"
       - ".github/workflows/python-service-ci.yml"
+      - "contracts/**"
 
 permissions:
   contents: read

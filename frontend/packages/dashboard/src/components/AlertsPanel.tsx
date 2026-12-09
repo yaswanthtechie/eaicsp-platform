@@ -9,7 +9,8 @@ import {
   X,
 } from "lucide-react";
 import { formatProductLabel, formatWarehouseLabel } from "../api/inventory";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { List, type RowComponentProps } from "react-window";
 import { colors, radius, space } from "../tokens";
 import type { AlertMessage } from "../types/forecast";
 import Skeleton from "./Skeleton";
@@ -19,7 +20,6 @@ import {
   ALERT_ANNOUNCE_THROTTLE_MS,
 } from "../config/alerts";
 
-const MAX_VISIBLE_ALERTS = 2;
 interface AlertsPanelProps {
   alerts: AlertMessage[];
   connected: boolean;
@@ -196,6 +196,35 @@ function getTitle(alert: AlertMessage): string {
   return "System Status";
 }
 
+function getAlertSeverityBadge(severity: AlertMessage["severity"]) {
+  switch (normalizeSeverity(severity)) {
+    case "critical":
+      return {
+        label: "Critical",
+        icon: ShieldAlert,
+        color: colors.danger,
+      };
+    case "warning":
+      return {
+        label: "Warning",
+        icon: AlertTriangle,
+        color: colors.warning,
+      };
+    case "success":
+      return {
+        label: "Success",
+        icon: CheckCircle2,
+        color: colors.success,
+      };
+    default:
+      return {
+        label: "Info",
+        icon: Info,
+        color: colors.info,
+      };
+  }
+}
+
 function AlertPayloadDetails({
   alert,
   productNames,
@@ -285,7 +314,8 @@ function AlertAnnouncer({
   const [criticalText, setCriticalText] = useState("");
   const [politeText, setPoliteText] = useState("");
   const seenIds = useRef(new Set(alerts.map((alert) => alert.id)));
-  const pendingPolite = useRef<AlertMessage[]>([]);
+  const pendingPoliteCount = useRef(0);
+  const pendingPoliteLatest = useRef<AlertMessage | null>(null);
   const politeScheduled = useRef(false);
   const lastPoliteAt = useRef(Number.NEGATIVE_INFINITY);
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
@@ -306,15 +336,36 @@ function AlertAnnouncer({
 
   useEffect(() => {
     // The newest alert is first in the list; announce the oldest first.
-    const fresh = alerts
-      .filter((alert) => !seenIds.current.has(alert.id))
-      .reverse();
+    if (alerts.length === 0) return;
+
+    let criticalCount = 0;
+    let criticalLatest: AlertMessage | null = null;
+    let politeCount = 0;
+    let politeLatest: AlertMessage | null = null;
+
+    const processAlert = (alert: AlertMessage) => {
+      const severity = normalizeSeverity(alert.severity);
+
+      if (severity === "critical") {
+        criticalCount++;
+        criticalLatest = alert;
+      } else if (severity === "warning" || severity === "info") {
+        politeCount++;
+        politeLatest = alert;
+      }
+    };
+
+    // Walk oldest to newest and announce every alert not seen before.
+    for (let i = alerts.length - 1; i >= 0; i--) {
+      if (!seenIds.current.has(alerts[i].id)) {
+        processAlert(alerts[i]);
+      }
+    }
 
     seenIds.current = new Set(alerts.map((alert) => alert.id));
 
-    if (fresh.length === 0) {
-      return;
-    }
+
+    if (criticalCount === 0 && politeCount === 0) return;
 
     const later = (run: () => void, ms: number) => {
       const timer = setTimeout(() => {
@@ -332,10 +383,10 @@ function AlertAnnouncer({
         names.current.warehouseNames,
       )}`;
 
-    const summarize = (items: AlertMessage[]) =>
-      items.length === 1
-        ? describe(items[0])
-        : `${items.length} new alerts. Latest: ${describe(items[items.length - 1])}`;
+    const summarize = (count: number, latest: AlertMessage) =>
+      count === 1
+        ? describe(latest)
+        : `${count} new alerts. Latest: ${describe(latest)}`;
 
     // Clear first, then write, so identical text is still a change that gets read.
     const announce = (setText: (text: string) => void, text: string) => {
@@ -343,23 +394,16 @@ function AlertAnnouncer({
       later(() => setText(text), ALERT_ANNOUNCE_CLEAR_MS);
     };
 
-    const critical = fresh.filter(
-      (alert) => normalizeSeverity(alert.severity) === "critical",
-    );
-
-    if (critical.length > 0) {
-      announce(setCriticalText, summarize(critical));
+    if (criticalCount > 0 && criticalLatest) {
+      announce(setCriticalText, summarize(criticalCount, criticalLatest));
     }
 
-    pendingPolite.current.push(
-      ...fresh.filter((alert) => {
-        const severity = normalizeSeverity(alert.severity);
+    if (politeCount > 0 && politeLatest) {
+      pendingPoliteCount.current += politeCount;
+      pendingPoliteLatest.current = politeLatest;
+    }
 
-        return severity === "warning" || severity === "info";
-      }),
-    );
-
-    if (pendingPolite.current.length === 0 || politeScheduled.current) {
+    if (pendingPoliteCount.current === 0 || politeScheduled.current) {
       return;
     }
 
@@ -367,11 +411,16 @@ function AlertAnnouncer({
     const flush = () => {
       politeScheduled.current = false;
 
-      const items = pendingPolite.current;
+      const count = pendingPoliteCount.current;
+      const latest = pendingPoliteLatest.current;
 
-      pendingPolite.current = [];
-      lastPoliteAt.current = Date.now();
-      announce(setPoliteText, summarize(items));
+      pendingPoliteCount.current = 0;
+      pendingPoliteLatest.current = null;
+
+      if (latest) {
+        lastPoliteAt.current = Date.now();
+        announce(setPoliteText, summarize(count, latest));
+      }
     };
 
     const wait = lastPoliteAt.current + ALERT_ANNOUNCE_THROTTLE_MS - Date.now();
@@ -397,6 +446,137 @@ function AlertAnnouncer({
   );
 }
 
+interface AlertRowProps {
+  items: AlertMessage[];
+  productNames: Record<string, string>;
+  warehouseNames: Record<string, string>;
+  fadingAlertIds: Set<string>;
+  onOpen: (alert: AlertMessage, trigger: HTMLElement) => void;
+}
+
+function AlertRow({
+  ariaAttributes,
+  index,
+  style,
+  items,
+  productNames,
+  warehouseNames,
+  fadingAlertIds,
+  onOpen,
+}: RowComponentProps<AlertRowProps>) {
+  const alert = items[index];
+  const isFading = fadingAlertIds.has(alert.id);
+
+  const severityBadge = getAlertSeverityBadge(alert.severity);
+  const SeverityIcon = severityBadge.icon;
+
+  const displayMessage = formatAlertMessage(
+    alert,
+    productNames,
+    warehouseNames,
+  );
+
+  return (
+    <div
+      {...ariaAttributes}
+      style={{
+        ...style,
+        boxSizing: "border-box",
+        paddingBottom: space.sm,
+        opacity: isFading ? 0 : 1,
+        transition: "opacity 0.5s ease",
+        pointerEvents: isFading ? "none" : "auto",
+      }}
+    >
+      <div
+        style={{
+          height: "100%",
+          boxSizing: "border-box",
+          overflow: "hidden",
+          padding: space.md,
+          borderRadius: radius.md,
+          borderLeft: `4px solid ${severityBadge.color}`,
+          background: colors.bg,
+        }}
+      >
+        <h3
+          style={{
+            margin: 0,
+            color: colors.text,
+            fontSize: "15px",
+          }}
+        >
+          {getTitle(alert)}
+        </h3>
+
+        <button
+          type="button"
+          tabIndex={isFading ? -1 : 0}
+          aria-haspopup="dialog"
+          aria-label={`${getTitle(alert)}: ${displayMessage}. Press Enter to view details`}
+          onClick={(event) => onOpen(alert, event.currentTarget)}
+          style={{
+            display: "block",
+            width: "100%",
+            padding: 0,
+            border: "none",
+            background: "transparent",
+            color: colors.text,
+            textAlign: "left",
+            cursor: "pointer",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "flex-end",
+              marginBottom: space.xs,
+            }}
+          >
+            <Badge
+              className="px-3 py-1.5 text-base font-semibold"
+              style={{
+                color: severityBadge.color,
+                backgroundColor: colors.surface,
+                borderColor: severityBadge.color,
+              }}
+            >
+              <SeverityIcon size={20} />
+              {severityBadge.label}
+            </Badge>
+          </div>
+
+          <p
+            style={{
+              margin: 0,
+              color: colors.textMuted,
+              fontSize: "14px",
+              lineHeight: 1.5,
+              display: "-webkit-box",
+              WebkitBoxOrient: "vertical",
+              WebkitLineClamp: 2,
+              overflow: "hidden",
+            }}
+          >
+            {displayMessage}
+          </p>
+
+          <span
+            style={{
+              display: "block",
+              marginTop: space.xs,
+              color: colors.textMuted,
+              fontSize: "12px",
+            }}
+          >
+            {new Date(alert.timestamp).toLocaleTimeString("en-GB")}
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function AlertsPanelBody({
   alerts,
   connected,
@@ -404,146 +584,162 @@ function AlertsPanelBody({
   failed,
   onRemove,
   onRetry,
-  productNames = {},
-  warehouseNames = {},
+  productNames = EMPTY_NAMES,
+  warehouseNames = EMPTY_NAMES,
 }: AlertsPanelProps) {
-  const [fadingAlerts, setFadingAlerts] = useState<string[]>([]);
   const [severityFilter, setSeverityFilter] = useState<
     "all" | "critical" | "warning" | "info"
   >("all");
 
   const [selectedAlert, setSelectedAlert] = useState<AlertMessage | null>(null);
   const alertTriggerRef = useRef<HTMLElement | null>(null);
-  const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
-  const removeTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>(
-    {},
+  const alertListContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const [visibleAlertIds, setVisibleAlertIds] = useState<string[]>([]);
+  const [fadingAlertIds, setFadingAlertIds] = useState<Set<string>>(
+    () => new Set(),
   );
 
-  const severityOrder: Record<string, number> = {
-    critical: 0,
-    warning: 1,
-    info: 2,
-    success: 3,
-  };
+  const dismissalTimersRef = useRef(
+    new Map<string, { fade: number; remove: number }>(),
+  );
 
-  const filteredAlerts = alerts
-    .filter((alert) => {
-      const severity = normalizeSeverity(alert.severity);
+  const filteredAlerts = useMemo(() => {
+    if (severityFilter !== "all") {
+      return alerts.filter(
+        (alert) => normalizeSeverity(alert.severity) === severityFilter,
+      );
+    }
 
-      return severityFilter === "all" || severity === severityFilter;
-    })
-    .sort(
-      (a, b) =>
-        severityOrder[normalizeSeverity(a.severity)] -
-        severityOrder[normalizeSeverity(b.severity)],
+    const grouped: Record<
+      "critical" | "warning" | "info" | "success",
+      AlertMessage[]
+    > = {
+      critical: [],
+      warning: [],
+      info: [],
+      success: [],
+    };
+
+    for (const alert of alerts) {
+      grouped[normalizeSeverity(alert.severity)].push(alert);
+    }
+
+    return [
+      ...grouped.critical,
+      ...grouped.warning,
+      ...grouped.info,
+      ...grouped.success,
+    ];
+  }, [alerts, severityFilter]);
+
+  const handleRowsRendered = useCallback(
+    (visibleRows: { startIndex: number; stopIndex: number }) => {
+      const nextVisibleIds =
+        visibleRows.stopIndex < visibleRows.startIndex
+          ? []
+          : filteredAlerts
+              .slice(
+                visibleRows.startIndex,
+                Math.min(visibleRows.stopIndex + 1, visibleRows.startIndex + 2),
+              )
+              .map((alert) => alert.id);
+
+      setVisibleAlertIds((current) => {
+        if (
+          current.length === nextVisibleIds.length &&
+          current.every((id, index) => id === nextVisibleIds[index])
+        ) {
+          return current;
+        }
+
+        return nextVisibleIds;
+      });
+    },
+    [filteredAlerts],
+  );
+
+  useEffect(() => {
+    const activeIds = new Set(
+      visibleAlertIds.filter((id) => id !== selectedAlert?.id),
     );
 
-  const visibleAlerts = filteredAlerts.slice(0, MAX_VISIBLE_ALERTS);
+    for (const [id, timers] of dismissalTimersRef.current) {
+      if (!activeIds.has(id)) {
+        window.clearTimeout(timers.fade);
+        window.clearTimeout(timers.remove);
+        dismissalTimersRef.current.delete(id);
 
-  const openAlert = (alert: AlertMessage, trigger: HTMLElement) => {
-    alertTriggerRef.current = trigger;
+        setFadingAlertIds((current) => {
+          if (!current.has(id)) return current;
 
-    // C6: the opened alert must not auto-dismiss while its drawer is open.
-    // Its timers restart from zero when the drawer closes.
-    clearTimeout(timers.current[alert.id]);
-    clearTimeout(removeTimers.current[alert.id]);
-    delete timers.current[alert.id];
-    delete removeTimers.current[alert.id];
-    setFadingAlerts((prev) => prev.filter((id) => id !== alert.id));
-    setSelectedAlert(alert);
-  };
-
-  const closeAlert = () => {
-    setSelectedAlert(null);
-
-    requestAnimationFrame(() => {
-      alertTriggerRef.current?.focus();
-    });
-  };
-
-  // C5: Auto-dismiss only alerts that are actually visible.
-  useEffect(() => {
-    visibleAlerts.forEach((alert) => {
-      if (timers.current[alert.id] || alert.id === selectedAlert?.id) {
-        return;
+          const next = new Set(current);
+          next.delete(id);
+          return next;
+        });
       }
+    }
 
-      timers.current[alert.id] = setTimeout(() => {
-        setFadingAlerts((prev) => {
-          if (prev.includes(alert.id)) {
-            return prev;
-          }
+    for (const id of activeIds) {
+      if (dismissalTimersRef.current.has(id)) continue;
 
-          return [...prev, alert.id];
+      const fade = window.setTimeout(() => {
+        setFadingAlertIds((current) => {
+          const next = new Set(current);
+          next.add(id);
+          return next;
+        });
+      }, 5000);
+
+      const remove = window.setTimeout(() => {
+        dismissalTimersRef.current.delete(id);
+
+        setFadingAlertIds((current) => {
+          const next = new Set(current);
+          next.delete(id);
+          return next;
         });
 
-        removeTimers.current[alert.id] = setTimeout(() => {
-          onRemove(alert.id);
+        onRemove(id);
+      }, 5500);
 
-          setFadingAlerts((prev) => prev.filter((id) => id !== alert.id));
-
-          delete timers.current[alert.id];
-          delete removeTimers.current[alert.id];
-        }, 500);
-      }, 5000);
-    });
-  }, [visibleAlerts, onRemove, selectedAlert]);
+      dismissalTimersRef.current.set(id, { fade, remove });
+    }
+  }, [visibleAlertIds, selectedAlert?.id, onRemove]);
 
   useEffect(() => {
-    const timersMap = timers.current;
-    const removeTimersMap = removeTimers.current;
+    const timersMap = dismissalTimersRef.current;
 
     return () => {
-      Object.values(timersMap).forEach((timer) => {
-        clearTimeout(timer);
+      timersMap.forEach((timer) => {
+        window.clearTimeout(timer.fade);
+        window.clearTimeout(timer.remove);
       });
 
-      Object.values(removeTimersMap).forEach((timer) => {
-        clearTimeout(timer);
-      });
+      timersMap.clear();
     };
   }, []);
 
-  const getSeverityBadge = (severity: AlertMessage["severity"]) => {
-    switch (severity) {
-      case "critical":
-        return {
-          label: "Critical",
-          icon: ShieldAlert,
-          color: colors.danger,
-        };
+  const openAlert = useCallback((alert: AlertMessage, trigger: HTMLElement) => {
+    alertTriggerRef.current = trigger;
+    setSelectedAlert(alert);
+  }, []);
 
-      case "warning":
-        return {
-          label: "Warning",
-          icon: AlertTriangle,
-          color: colors.warning,
-        };
+  const closeAlert = useCallback(() => {
+    setSelectedAlert(null);
 
-      case "success":
-        return {
-          label: "Success",
-          icon: CheckCircle2,
-          color: colors.success,
-        };
+    requestAnimationFrame(() => {
+      if (alertTriggerRef.current?.isConnected) {
+        alertTriggerRef.current?.focus();
+      } else {
+        alertListContainerRef.current?.focus();
+      }
+    });
+  }, []);
 
-      case "info":
-      default:
-        return {
-          label: "Info",
-          icon: Info,
-          color: colors.info,
-        };
-    }
-  };
-
-  const selectedBadge = getSeverityBadge(
-    normalizeSeverity(selectedAlert?.severity ?? "info"),
+  const selectedBadge = getAlertSeverityBadge(
+    selectedAlert?.severity ?? "info",
   );
-
-  const formatTime = (timestamp: string) => {
-    return new Date(timestamp).toLocaleTimeString("en-GB");
-  };
 
   return (
     <>
@@ -697,7 +893,20 @@ function AlertsPanelBody({
                   marginBottom: space.sm,
                 }}
               >
-                <CardTitle>Live Alerts</CardTitle>
+                <div>
+                  <CardTitle>Live Alerts</CardTitle>
+                  <p
+                    style={{
+                      margin: 0,
+                      marginTop: space.xs,
+                      color: colors.textMuted,
+                      fontSize: "12px",
+                    }}
+                  >
+                    Showing {filteredAlerts.length} of {alerts.length} alerts
+                  </p>
+                </div>
+
                 <Badge
                   variant={isConnecting ? "secondary" : "outline"}
                   className="border-transparent"
@@ -757,112 +966,45 @@ function AlertsPanelBody({
                 )}
               </div>
 
-              {visibleAlerts.length === 0 ? (
+              {filteredAlerts.length === 0 ? (
                 <p style={{ color: colors.textMuted }}>
                   No {severityFilter === "all" ? "" : severityFilter + " "}
                   alerts available.
                 </p>
               ) : (
-                visibleAlerts.map((alert) => {
-                  const isFading = fadingAlerts.includes(alert.id);
-                  const displayMessage = formatAlertMessage(
-                    alert,
-                    productNames,
-                    warehouseNames,
-                  );
-                  const severityBadge = getSeverityBadge(
-                    normalizeSeverity(alert.severity),
-                  );
-                  const SeverityIcon = severityBadge.icon;
-
-                  return (
-                    <article
-                      key={alert.id}
-                      style={{
-                        opacity: isFading ? 0 : 1,
-                        transition: "opacity 0.5s ease",
-                        pointerEvents: isFading ? "none" : "auto",
-                        marginBottom: space.sm,
-                        padding: space.md,
-                        borderRadius: radius.md,
-                        borderLeft: `4px solid ${severityBadge.color}`,
-                        background: colors.bg,
-                      }}
-                    >
-                      <h3
-                        style={{
-                          margin: 0,
-                          color: colors.text,
-                          fontSize: "15px",
-                        }}
-                      >
-                        {getTitle(alert)}
-                      </h3>
-
-                      <button
-                        type="button"
-                        tabIndex={isFading ? -1 : 0}
-                        aria-haspopup="dialog"
-                        aria-label={`${getTitle(alert)}: ${displayMessage}. Press Enter to view details`}
-                        onClick={(event) =>
-                          openAlert(alert, event.currentTarget)
-                        }
-                        style={{
-                          display: "block",
-                          width: "100%",
-                          padding: 0,
-                          border: "none",
-                          background: "transparent",
-                          color: colors.text,
-                          textAlign: "left",
-                          cursor: "pointer",
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: "flex",
-                            justifyContent: "flex-end",
-                            marginBottom: space.xs,
-                          }}
-                        >
-                          <Badge
-                            className="px-3 py-1.5 text-base font-semibold"
-                            style={{
-                              color: severityBadge.color,
-                              backgroundColor: colors.surface,
-                              borderColor: severityBadge.color,
-                            }}
-                          >
-                            <SeverityIcon size={20} />
-                            {severityBadge.label}
-                          </Badge>
-                        </div>
-
-                        <p
-                          style={{
-                            margin: 0,
-                            color: colors.textMuted,
-                            fontSize: "14px",
-                            lineHeight: 1.5,
-                          }}
-                        >
-                          {displayMessage}
-                        </p>
-
-                        <span
-                          style={{
-                            display: "block",
-                            marginTop: space.xs,
-                            color: colors.textMuted,
-                            fontSize: "12px",
-                          }}
-                        >
-                          {formatTime(alert.timestamp)}
-                        </span>
-                      </button>
-                    </article>
-                  );
-                })
+                <div
+                  ref={alertListContainerRef}
+                  role="region"
+                  aria-label="Live alerts list"
+                  tabIndex={0}
+                  style={{
+                    border: `1px solid ${colors.border}`,
+                    borderRadius: radius.sm,
+                    overflow: "hidden",
+                  }}
+                >
+                  <List
+                    role="list"
+                    aria-label="Live alerts"
+                    rowComponent={AlertRow}
+                    rowCount={filteredAlerts.length}
+                    rowHeight={156}
+                    onRowsRendered={handleRowsRendered}
+                    rowKey={(index, rowProps) => rowProps.items[index].id}
+                    overscanCount={0}
+                    rowProps={{
+                      items: filteredAlerts,
+                      productNames,
+                      warehouseNames,
+                      fadingAlertIds,
+                      onOpen: openAlert,
+                    }}
+                    style={{
+                      height: Math.min(filteredAlerts.length * 156, 480),
+                      width: "100%",
+                    }}
+                  />
+                </div>
               )}
             </CardContent>
           </Card>

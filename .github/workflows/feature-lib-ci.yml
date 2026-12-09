@@ -13,11 +13,13 @@ on:
       - "ml-services/feature-lib/**"
       - ".github/workflows/feature-lib-ci.yml"
       - ".github/workflows/python-service-ci.yml"
+      - "contracts/**"
   pull_request:
     paths:
       - "ml-services/feature-lib/**"
       - ".github/workflows/feature-lib-ci.yml"
       - ".github/workflows/python-service-ci.yml"
+      - "contracts/**"
 
 permissions:
   contents: read
