@@ -230,6 +230,9 @@ export function useWebSocket({
   }, []);
 
   useEffect(() => {
+    if (!url) {
+      return;
+    }
     let isUnmounted = false;
 
     const clearReconnectTimer = () => {
@@ -368,16 +371,16 @@ export function useWebSocket({
       socket.onclose = (event: CloseEvent) => {
         if (isUnmounted) return;
 
+        socketRef.current = null;
+        setConnected(false);
+        setIsConnecting(false);
+
         if (event.code !== 1000 && event.code !== 1001) {
           console.warn("[C3 WS] Gateway WebSocket closed:", {
             code: event.code,
             reason: event.reason,
           });
         }
-
-        socketRef.current = null;
-        setConnected(false);
-        setIsConnecting(false);
 
         if (intentionalCloseRef.current || event.code === 1000) {
           return;
@@ -464,5 +467,10 @@ export function useWebSocket({
     };
   }, [url, autoReconnect, maxRetries, requireToken]);
 
-  return { connected, isConnecting, failed, retryConnection };
+  return {
+    connected: Boolean(url) && connected,
+    isConnecting: Boolean(url) && isConnecting,
+    failed: Boolean(url) && failed,
+    retryConnection
+  };
 }

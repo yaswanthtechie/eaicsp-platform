@@ -106,7 +106,7 @@ function createIncidentEvent(
   eventOverrides: Partial<IncidentEvent> = {},
 ): IncidentEvent {
   return {
-    event_id: "incident-event-001",
+    event_id: "00000000-0000-4000-8000-000000000001",
     event_type: "anomaly.incident",
     event_version: 1,
     occurred_at: "2026-12-09T08:00:00.000Z",
@@ -215,7 +215,7 @@ test.beforeEach(async ({ page }) => {
         items: [
           {
             warehouse_id: "WH-BLR-01",
-            name: "Bangalore Warehouse",
+            name: "Bengaluru DC",
             city: "Bangalore",
             state: "Karnataka",
             country: "India",
@@ -386,7 +386,7 @@ test("displays product and warehouse names from mocked inventory APIs", async ({
   await expect(
     page
       .getByRole("cell", {
-        name: "Bangalore Warehouse (WH-BLR-01)",
+        name: "Bengaluru DC (WH-BLR-01)",
       })
       .first(),
   ).toBeVisible();

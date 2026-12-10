@@ -18,7 +18,6 @@ import {
   getTokenExpiry,
   logout,
   refreshAuthSession,
-  type AuthSession,
 } from "./api/auth";
 import { Link, Routes, Route, Navigate } from "react-router-dom";
 import { useDashboardData } from "./api/dashboardGraphql";
@@ -145,16 +144,26 @@ function buildKpis(
 interface DashboardAppProps {
   authRole?: UserRole;
   onLogout?: () => void;
-  onAuthSessionRefreshed?: (session: AuthSession) => void;
-  onIncidentEvent: (event: IncidentEvent) => void;
+  alerts: AlertMessage[];
+  inventoryUpdates: InventoryItem[];
+  connected: boolean;
+  isConnecting: boolean;
+  failed: boolean;
+  onRemoveAlert: (id: string) => void;
+  onRetryConnection: () => void;
   inventoryNames: InventoryNameMaps;
 }
 
 function DashboardApp({
   authRole,
   onLogout,
-  onAuthSessionRefreshed,
-  onIncidentEvent,
+  alerts,
+  inventoryUpdates,
+  connected,
+  isConnecting,
+  failed,
+  onRemoveAlert,
+  onRetryConnection,
   inventoryNames,
 }: DashboardAppProps) {
   const {
@@ -169,14 +178,6 @@ function DashboardApp({
   const canViewSupplierScorecard = USE_MOCK_AUTH
     ? canAccessSupplierScorecard(mockRoleFromUrl())
     : canAccessSupplierScorecard(role);
-  const [alerts, setAlerts] = useState<AlertMessage[]>([]);
-  const latestEtaRef = useRef(new Map<string, number>());
-
-  const pendingAlertsRef = useRef<AlertMessage[]>([]);
-  const alertFlushTimerRef = useRef<number | null>(null);
-  const [liveInventory, setLiveInventory] = useState<InventoryItem[]>(
-    () => dashboardData?.dashboard.inventory ?? [],
-  );
   const isOnline = useOnlineStatus();
   const wasOffline = useRef(false);
   const [filters, setFilters] = useState({
@@ -188,15 +189,24 @@ function DashboardApp({
 
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [selectedKpi, setSelectedKpi] = useState("");
-  const [syncedData, setSyncedData] = useState(dashboardData);
 
-  if (dashboardData !== syncedData) {
-    setSyncedData(dashboardData);
+  const liveInventory = useMemo(() => {
+    const updated = [...(dashboardData?.dashboard.inventory ?? [])];
 
-    if (dashboardData) {
-      setLiveInventory(dashboardData.dashboard.inventory);
+    for (const item of inventoryUpdates) {
+      const index = updated.findIndex(
+        (existing) => existing.sku_id === item.sku_id,
+      );
+
+      if (index === -1) {
+        updated.push(item);
+      } else {
+        updated[index] = item;
+      }
     }
-  }
+
+    return updated;
+  }, [dashboardData?.dashboard.inventory, inventoryUpdates]);
 
   useEffect(() => {
     const updateFiltersFromUrl = () => {
@@ -225,118 +235,6 @@ function DashboardApp({
     };
   }, []);
 
-  useEffect(() => {
-    if (!import.meta.env.DEV || import.meta.env.VITE_USE_MOCK_WS !== "true") {
-      return;
-    }
-
-    let active = true;
-
-    void import("./mocks/wsServer").then((mockModule) => {
-      if (!active) return;
-
-      const {
-        startMockWebSocketServer,
-        pushMockAlert,
-        dropMockWebSocketConnections,
-      } = mockModule;
-
-      startMockWebSocketServer();
-
-      const mockWindow = window as Window & {
-        __pushAlert?: typeof pushMockAlert;
-        __dropWebSocket?: typeof dropMockWebSocketConnections;
-      };
-
-      mockWindow.__pushAlert = pushMockAlert;
-      mockWindow.__dropWebSocket = dropMockWebSocketConnections;
-    });
-
-    return () => {
-      active = false;
-
-      const mockWindow = window as Window & {
-        __pushAlert?: unknown;
-        __dropWebSocket?: unknown;
-      };
-      delete mockWindow.__pushAlert;
-      delete mockWindow.__dropWebSocket;
-    };
-  }, []);
-
-  const handleMessage = useCallback((data: WebSocketMessage | IncidentEvent) => {
-    if ("event_type" in data) {
-      onIncidentEvent(data);
-      return;
-    }
-    if (data.type === "inventory_update") {
-      setLiveInventory((prev) => {
-        const existingIndex = prev.findIndex(
-          (item) => item.sku_id === data.item.sku_id,
-        );
-
-        if (existingIndex === -1) {
-          return [...prev, data.item];
-        }
-
-        const updated = [...prev];
-        updated[existingIndex] = data.item;
-
-        return updated;
-      });
-
-      return;
-    }
-
-    if (
-      data.type === "shipment-eta-update" &&
-      data.shipmentId &&
-      data.predictedAt
-    ) {
-      const predictedAt = Date.parse(data.predictedAt);
-      const latest = latestEtaRef.current.get(data.shipmentId);
-      if (
-        !Number.isFinite(predictedAt) ||
-        (latest !== undefined && predictedAt <= latest)
-      ) {
-        return;
-      }
-      latestEtaRef.current.set(data.shipmentId, predictedAt);
-    }
-
-    pendingAlertsRef.current.push(data);
-
-    if (alertFlushTimerRef.current === null) {
-      alertFlushTimerRef.current = window.requestAnimationFrame(() => {
-        alertFlushTimerRef.current = null;
-
-        const batch = pendingAlertsRef.current;
-        pendingAlertsRef.current = [];
-
-        if (batch.length === 0) return;
-
-        startTransition(() => {
-          setAlerts((prev) => mergeAlerts(prev, batch));
-        });
-      });
-    }
-  }, [onIncidentEvent]);
-
-  useEffect(() => {
-    return () => {
-      if (alertFlushTimerRef.current !== null) {
-        window.cancelAnimationFrame(alertFlushTimerRef.current);
-      }
-
-      alertFlushTimerRef.current = null;
-      pendingAlertsRef.current = [];
-    };
-  }, []);
-
-  const removeAlert = useCallback((id: string) => {
-    setAlerts((prev) => prev.filter((alert) => alert.id !== id));
-  }, []);
-
   const refreshDashboardData = useCallback(async () => {
     try {
       await refetch();
@@ -344,19 +242,6 @@ function DashboardApp({
       // Keep the current data if refresh fails.
     }
   }, [refetch]);
-
-  const { connected, isConnecting, failed, retryConnection } = useWebSocket({
-    url:
-      import.meta.env.VITE_ALERTS_WS_URL ||
-      (import.meta.env.DEV && import.meta.env.VITE_USE_MOCK_WS === "true"
-        ? "ws://localhost:8080"
-        : ""),
-    onMessage: handleMessage,
-    autoReconnect: true,
-    maxRetries: 5,
-    requireToken: !USE_MOCK_AUTH,
-    onAuthSessionRefreshed,
-  });
 
   useEffect(() => {
     if (!isOnline) {
@@ -369,7 +254,7 @@ function DashboardApp({
       void refreshDashboardData();
 
       if (!connected && !isConnecting) {
-        retryConnection();
+        onRetryConnection();
       }
     }
   }, [
@@ -377,7 +262,7 @@ function DashboardApp({
     connected,
     isConnecting,
     refreshDashboardData,
-    retryConnection,
+    onRetryConnection,
   ]);
 
   const effectiveWarehouse =
@@ -560,17 +445,20 @@ function DashboardApp({
             Supplier Risk Scorecard
           </Link>
         )}
-
-        <Link
-          to="/incidents"
-          style={{
-            color: colors.info,
-            textDecoration: "none",
-            fontWeight: 600,
-          }}
-        >
-          Anomaly Incidents
-        </Link>
+        {canAccessSupplierScorecard(
+          USE_MOCK_AUTH ? mockRoleFromUrl() : role,
+        ) && (
+          <Link
+            to="/incidents"
+            style={{
+              color: colors.info,
+              textDecoration: "none",
+              fontWeight: 600,
+            }}
+          >
+            Anomaly Incidents
+          </Link>
+        )}
         {onLogout && (
           <Button type="button" onClick={onLogout}>
             Logout
@@ -700,7 +588,7 @@ function DashboardApp({
         lockedWarehouse={
           role === "warehouse_manager" ? effectiveWarehouse : undefined
         }
-        inventory={dashboardData?.dashboard.inventory ?? []}
+        inventory={liveInventory}
         warehouseNames={inventoryNames.warehouses}
       />
 
@@ -845,8 +733,8 @@ function DashboardApp({
               connected={connected}
               isConnecting={isConnecting}
               failed={failed}
-              onRemove={removeAlert}
-              onRetry={retryConnection}
+              onRemove={onRemoveAlert}
+              onRetry={onRetryConnection}
               productNames={inventoryNames.products}
               warehouseNames={inventoryNames.warehouses}
             />
@@ -987,6 +875,149 @@ function App() {
     setIncidents((prev) => mergeIncidents(prev, [event]));
   }, []);
 
+  const [alerts, setAlerts] = useState<AlertMessage[]>([]);
+  const [inventoryUpdates, setInventoryUpdates] = useState<InventoryItem[]>([]);
+
+  const latestEtaRef = useRef(new Map<string, number>());
+  const pendingAlertsRef = useRef<AlertMessage[]>([]);
+  const alertFlushTimerRef = useRef<number | null>(null);
+
+  const handleMessage = useCallback(
+    (data: WebSocketMessage | IncidentEvent) => {
+      if ("event_type" in data) {
+        handleIncidentEvent(data);
+        return;
+      }
+
+      if (data.type === "inventory_update") {
+        setInventoryUpdates((prev) => {
+          const existingIndex = prev.findIndex(
+            (item) => item.sku_id === data.item.sku_id,
+          );
+
+          if (existingIndex === -1) {
+            return [...prev, data.item];
+          }
+
+          const updated = [...prev];
+          updated[existingIndex] = data.item;
+
+          return updated;
+        });
+
+        return;
+      }
+
+      if (
+        data.type === "shipment-eta-update" &&
+        data.shipmentId &&
+        data.predictedAt
+      ) {
+        const predictedAt = Date.parse(data.predictedAt);
+        const latest = latestEtaRef.current.get(data.shipmentId);
+
+        if (
+          !Number.isFinite(predictedAt) ||
+          (latest !== undefined && predictedAt <= latest)
+        ) {
+          return;
+        }
+
+        latestEtaRef.current.set(data.shipmentId, predictedAt);
+      }
+
+      pendingAlertsRef.current.push(data);
+
+      if (alertFlushTimerRef.current === null) {
+        alertFlushTimerRef.current = window.requestAnimationFrame(() => {
+          alertFlushTimerRef.current = null;
+
+          const batch = pendingAlertsRef.current;
+          pendingAlertsRef.current = [];
+
+          if (batch.length === 0) return;
+
+          startTransition(() => {
+            setAlerts((prev) => mergeAlerts(prev, batch));
+          });
+        });
+      }
+    },
+    [handleIncidentEvent],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (alertFlushTimerRef.current !== null) {
+        window.cancelAnimationFrame(alertFlushTimerRef.current);
+      }
+
+      alertFlushTimerRef.current = null;
+      pendingAlertsRef.current = [];
+    };
+  }, []);
+
+  const removeAlert = useCallback((id: string) => {
+    setAlerts((prev) => prev.filter((alert) => alert.id !== id));
+  }, []);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV || import.meta.env.VITE_USE_MOCK_WS !== "true") {
+      return;
+    }
+
+    let active = true;
+
+    void import("./mocks/wsServer").then((mockModule) => {
+      if (!active) return;
+
+      const {
+        startMockWebSocketServer,
+        pushMockAlert,
+        dropMockWebSocketConnections,
+      } = mockModule;
+
+      startMockWebSocketServer();
+
+      const mockWindow = window as Window & {
+        __pushAlert?: typeof pushMockAlert;
+        __dropWebSocket?: typeof dropMockWebSocketConnections;
+      };
+
+      mockWindow.__pushAlert = pushMockAlert;
+      mockWindow.__dropWebSocket = dropMockWebSocketConnections;
+    });
+
+    return () => {
+      active = false;
+
+      const mockWindow = window as Window & {
+        __pushAlert?: unknown;
+        __dropWebSocket?: unknown;
+      };
+
+      delete mockWindow.__pushAlert;
+      delete mockWindow.__dropWebSocket;
+    };
+  }, []);
+
+  const wsUrl =
+    !USE_MOCK_AUTH && !authSession
+      ? ""
+      : import.meta.env.VITE_ALERTS_WS_URL ||
+        (import.meta.env.DEV && import.meta.env.VITE_USE_MOCK_WS === "true"
+          ? "ws://localhost:8080"
+          : "");
+
+  const { connected, isConnecting, failed, retryConnection } = useWebSocket({
+    url: wsUrl,
+    onMessage: handleMessage,
+    autoReconnect: true,
+    maxRetries: 5,
+    requireToken: !USE_MOCK_AUTH,
+    onAuthSessionRefreshed: setAuthSession,
+  });
+
   useEffect(() => {
     let cancelled = false;
     let retryTimer: number | undefined;
@@ -1016,7 +1047,7 @@ function App() {
       cancelled = true;
       window.clearTimeout(retryTimer);
     };
-  }, [authSession]);
+  }, [authSession?.role]);
   const [authError, setAuthError] = useState("");
   const lastRefreshAttemptAt = useRef(0);
   const authOperationId = useRef(0);
@@ -1115,7 +1146,13 @@ function App() {
             path="/"
             element={
               <DashboardApp
-                onIncidentEvent={handleIncidentEvent}
+                alerts={alerts}
+                inventoryUpdates={inventoryUpdates}
+                connected={connected}
+                isConnecting={isConnecting}
+                failed={failed}
+                onRemoveAlert={removeAlert}
+                onRetryConnection={retryConnection}
                 inventoryNames={inventoryNames}
               />
             }
@@ -1124,13 +1161,17 @@ function App() {
           <Route
             path="/incidents"
             element={
-              <Suspense fallback={<Skeleton />}>
-                <Incidents
-                  incidents={incidents}
-                  productNames={inventoryNames.products}
-                  warehouseNames={inventoryNames.warehouses}
-                />
-              </Suspense>
+              canAccessSupplierScorecard(mockRoleFromUrl()) ? (
+                <Suspense fallback={<Skeleton />}>
+                  <Incidents
+                    incidents={incidents}
+                    productNames={inventoryNames.products}
+                    warehouseNames={inventoryNames.warehouses}
+                  />
+                </Suspense>
+              ) : (
+                <Navigate to="/" replace />
+              )
             }
           />
           <Route
@@ -1175,9 +1216,14 @@ function App() {
               // Remount if a refreshed token carries a different role.
               key={authSession.role}
               authRole={authSession.role}
-              onAuthSessionRefreshed={setAuthSession}
               onLogout={handleLogout}
-              onIncidentEvent={handleIncidentEvent}
+              alerts={alerts}
+              inventoryUpdates={inventoryUpdates}
+              connected={connected}
+              isConnecting={isConnecting}
+              failed={failed}
+              onRemoveAlert={removeAlert}
+              onRetryConnection={retryConnection}
               inventoryNames={inventoryNames}
             />
           }
@@ -1186,13 +1232,17 @@ function App() {
         <Route
           path="/incidents"
           element={
-            <Suspense fallback={<Skeleton />}>
-              <Incidents
-                incidents={incidents}
-                productNames={inventoryNames.products}
-                warehouseNames={inventoryNames.warehouses}
-              />
-            </Suspense>
+            canAccessSupplierScorecard(authSession.role) ? (
+              <Suspense fallback={<Skeleton />}>
+                <Incidents
+                  incidents={incidents}
+                  productNames={inventoryNames.products}
+                  warehouseNames={inventoryNames.warehouses}
+                />
+              </Suspense>
+            ) : (
+              <Navigate to="/" replace />
+            )
           }
         />
         <Route
