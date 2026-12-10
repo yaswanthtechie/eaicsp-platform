@@ -209,6 +209,160 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/purchase-orders/{po_id}/amend:
+    post:
+      tags:
+      - Purchase Orders
+      summary: Amend an approved purchase order (R16-B8)
+      operationId: amend_purchase_order_endpoint_api_v1_inventory_purchase_orders__po_id__amend_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: po_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Po Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: Optional idempotency key for safe request retries.
+          title: Idempotency-Key
+        description: Optional idempotency key for safe request retries.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurchaseOrderAmendRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrderResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/purchase-orders/{po_id}/cancel:
+    post:
+      tags:
+      - Purchase Orders
+      summary: Cancel a purchase order or its unreceived balance (R16-B8)
+      operationId: cancel_purchase_order_endpoint_api_v1_inventory_purchase_orders__po_id__cancel_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: po_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Po Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: Optional idempotency key for safe request retries.
+          title: Idempotency-Key
+        description: Optional idempotency key for safe request retries.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurchaseOrderCancelRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrderResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/purchase-orders/{po_id}/versions:
+    get:
+      tags:
+      - Purchase Orders
+      summary: List all versions of a purchase order (R16-B8)
+      operationId: list_purchase_order_versions_endpoint_api_v1_inventory_purchase_orders__po_id__versions_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: po_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Po Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PurchaseOrderVersionResponse'
+                title: Response List Purchase Order Versions Endpoint Api V1 Inventory
+                  Purchase Orders  Po Id  Versions Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/purchase-orders/{po_id}/versions/{version}:
+    get:
+      tags:
+      - Purchase Orders
+      summary: Get a specific version of a purchase order (R16-B8)
+      operationId: get_purchase_order_version_endpoint_api_v1_inventory_purchase_orders__po_id__versions__version__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: po_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Po Id
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrderVersionResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/inventory/reports/inventory-value:
     get:
       tags:
@@ -2289,6 +2443,42 @@ components:
         name: Product 1
         sku_id: SKU-000001
         unit_of_measure: PCS
+    PurchaseOrderAmendRequest:
+      properties:
+        quantity:
+          anyOf:
+          - type: integer
+            exclusiveMinimum: 0.0
+          - type: 'null'
+          title: Quantity
+        expected_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Expected Date
+        reason:
+          type: string
+          maxLength: 255
+          minLength: 1
+          title: Reason
+      additionalProperties: false
+      type: object
+      required:
+      - reason
+      title: PurchaseOrderAmendRequest
+    PurchaseOrderCancelRequest:
+      properties:
+        reason:
+          type: string
+          maxLength: 255
+          minLength: 1
+          title: Reason
+      additionalProperties: false
+      type: object
+      required:
+      - reason
+      title: PurchaseOrderCancelRequest
     PurchaseOrderRequest:
       properties:
         sku_id:
@@ -2341,6 +2531,16 @@ components:
           - type: string
           - type: 'null'
           title: Hold Source
+        expected_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Expected Date
+        version:
+          type: integer
+          title: Version
+          default: 1
         created_at:
           type: string
           format: date-time
@@ -2358,6 +2558,70 @@ components:
       - approval_status
       - created_at
       title: PurchaseOrderResponse
+    PurchaseOrderVersionResponse:
+      properties:
+        po_id:
+          type: string
+          title: Po Id
+        version:
+          type: integer
+          title: Version
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        supplier_id:
+          type: string
+          title: Supplier Id
+        quantity:
+          type: integer
+          title: Quantity
+        unit_cost:
+          type: number
+          title: Unit Cost
+        expected_cost:
+          type: number
+          title: Expected Cost
+        expected_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Expected Date
+        status:
+          type: string
+          title: Status
+        approval_status:
+          type: string
+          title: Approval Status
+        changed_by:
+          type: string
+          title: Changed By
+        reason:
+          type: string
+          title: Reason
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - po_id
+      - version
+      - sku_id
+      - warehouse_id
+      - supplier_id
+      - quantity
+      - unit_cost
+      - expected_cost
+      - status
+      - approval_status
+      - changed_by
+      - reason
+      - created_at
+      title: PurchaseOrderVersionResponse
     RecommendationLineItem:
       properties:
         sku_id:
