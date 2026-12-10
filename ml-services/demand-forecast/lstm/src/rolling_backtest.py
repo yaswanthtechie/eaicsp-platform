@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import importlib.util
 import os
+from functools import lru_cache
 from pathlib import Path
 
-import holidays
 import mlflow
 import numpy as np
 import pandas as pd
 import torch
+import yaml
 from prophet import Prophet
 from torch import nn
 from torch.utils.data import DataLoader
@@ -105,9 +106,33 @@ def daily_series(frame, sku_ids, cutoff):
     )
 
 
+FESTIVAL_CALENDAR = (
+    Path(__file__).resolve().parents[3]
+    / "anomaly-detection"
+    / "config"
+    / "festival_calendar.yaml"
+)
+
+
+@lru_cache(maxsize=1)
+def festival_days() -> frozenset[pd.Timestamp]:
+    """Every day inside a festival window from #399 (read only)."""
+    entries = yaml.safe_load(FESTIVAL_CALENDAR.read_text(encoding="utf-8"))["festivals"]
+
+    days: set[pd.Timestamp] = set()
+
+    for entry in entries:
+        day = pd.Timestamp(str(entry["date"]))
+        start = day - pd.Timedelta(days=int(entry.get("before", 0)))
+        end = day + pd.Timedelta(days=int(entry.get("after", 0)))
+        days.update(pd.date_range(start, end, freq="D"))
+
+    return frozenset(days)
+
+
 def prophet_forecast(history, horizon):
     train = pd.DataFrame({"ds": history.index, "y": history.to_numpy(dtype=float)})
-    train["is_holiday"] = [int(day in holidays.US()) for day in train["ds"]]
+    train["is_holiday"] = train["ds"].dt.normalize().isin(festival_days()).astype(int)
     model = Prophet(
         weekly_seasonality=True,
         yearly_seasonality=True,
@@ -120,7 +145,7 @@ def prophet_forecast(history, horizon):
         history.index[-1] + pd.Timedelta(days=1), periods=horizon, freq="D"
     )
     future = pd.DataFrame({"ds": future_dates})
-    future["is_holiday"] = [int(day in holidays.US()) for day in future["ds"]]
+    future["is_holiday"] = future["ds"].dt.normalize().isin(festival_days()).astype(int)
     return np.maximum(model.predict(future)["yhat"].to_numpy(), 0.0)
 
 
@@ -321,8 +346,10 @@ def run_backtest():
 
         eligible_skus = []
         for sku, group in frame.groupby("sku_id"):
-            history_days = (group["date"] <= origin).sum()
-            future_days = ((group["date"] > origin) & (group["date"] <= test_end)).sum()
+            history_days = group.loc[group["date"] <= origin, "date"].nunique()
+            future_days = group.loc[
+                (group["date"] > origin) & (group["date"] <= test_end), "date"
+            ].nunique()
             if history_days >= LOOKBACK and future_days >= HORIZON:
                 eligible_skus.append(sku)
         eligible_skus = sorted(eligible_skus)
@@ -400,6 +427,7 @@ def run_backtest():
                 "horizon_days": HORIZON,
                 "step_days": STEP,
                 "minimum_train_days": MIN_TRAIN_DAYS,
+                "seed": SEED,
                 "eligible_models": "seasonal_naive,moving_average,prophet,xgboost,lstm",
                 "mape_policy": "Skip zero-actual days",
             }
