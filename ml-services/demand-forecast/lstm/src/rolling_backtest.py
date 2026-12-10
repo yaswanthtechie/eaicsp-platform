@@ -192,8 +192,9 @@ def xgb_forecast(history, horizon):
     return np.asarray(predictions)
 
 
-def lstm_forecast(csv_path, fold_data):
+def lstm_forecast(csv_path, fold_data, eligible_skus):
     data = fold_data[0]
+    eligible = {str(sku) for sku in eligible_skus}
     torch.manual_seed(SEED)
     np.random.seed(SEED)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -266,6 +267,8 @@ def lstm_forecast(csv_path, fold_data):
                 data.test_target_dates[start_index : start_index + len(prediction)]
             ):
                 sku_id = str(data.test_sku_ids[start_index + row_index])
+                if sku_id not in eligible:
+                    continue
 
                 for day_index, day in enumerate(dates):
                     key = (sku_id, pd.Timestamp(day).normalize())
@@ -273,6 +276,10 @@ def lstm_forecast(csv_path, fold_data):
                         0.0, float(prediction[row_index, day_index])
                     )
                     sku_date_counts[key] = sku_date_counts.get(key, 0) + 1
+
+    missing = eligible - {sku for sku, _ in sku_date_totals}
+    if missing:
+        raise RuntimeError(f"LSTM has no forecast for SKUs: {sorted(missing)}")
 
     forecast_by_date = {}
     for (sku_id, day), total in sku_date_totals.items():
@@ -328,13 +335,13 @@ def run_backtest():
         )
 
         lstm_prediction, _, _ = lstm_forecast(
-            DATA_PATH, (data, train_end, origin, test_end)
+            DATA_PATH, (data, train_end, origin, test_end), eligible_skus
         )
         forecast_dates = pd.date_range(
             origin + pd.Timedelta(days=1), test_end, freq="D"
         )
 
-        if len(lstm_prediction) != len(forecast_dates):
+        if not lstm_prediction.index.equals(forecast_dates):
             raise RuntimeError("LSTM forecast dates do not match fold horizon.")
 
         actual = actual.reindex(forecast_dates, fill_value=0.0)
