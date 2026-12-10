@@ -78,6 +78,8 @@ def amend_purchase_order(
     if quantity is not None and quantity <= 0:
         raise ValueError("Quantity must be greater than zero")
 
+    # Note: SQLite ignores FOR UPDATE; in Postgres this locks the PO row, while
+    # the UniqueConstraint("po_id", "version") backs both dialects against races.
     po = (
         db.query(PurchaseOrder)
         .filter(PurchaseOrder.po_id == po_id)
@@ -119,6 +121,8 @@ def amend_purchase_order(
     po.expected_date = new_expected_date
     po.version = new_version
     if needs_reapproval:
+        # Flow A uses "pending_vp_approval" as the status checked by
+        # POST /purchase-orders/{po_id}/approve (require_roles("procurement_manager")).
         po.approval_status = "pending_vp_approval"
 
     now = datetime.now(UTC)
@@ -183,6 +187,8 @@ def cancel_purchase_order(
     If goods are partially received, cancels only the unreceived quantity and
     closes the PO as 'partially_received'. Otherwise sets status to 'cancelled'.
     """
+    # Note: SQLite ignores FOR UPDATE; in Postgres this locks the PO row, while
+    # the UniqueConstraint("po_id", "version") backs both dialects against races.
     po = (
         db.query(PurchaseOrder)
         .filter(PurchaseOrder.po_id == po_id)

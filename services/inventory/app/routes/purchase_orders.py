@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 from fastapi import (
     APIRouter,
@@ -8,7 +9,7 @@ from fastapi import (
     Query,
     status,
 )
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
 
 from app.core.auth import (
@@ -262,6 +263,42 @@ def get_purchase_order_endpoint(
         ) from exc
 
 
+def _run_idempotent_po_mutation(
+    *,
+    db: Session,
+    auth: object,
+    idempotency_key: str | None,
+    scope: str,
+    request_payload: BaseModel | dict[str, Any],
+    action,
+):
+    caller = (
+        str(auth.get("user_id"))
+        if isinstance(auth, dict) and auth.get("user_id") is not None
+        else "system"
+    )
+    try:
+        return execute_idempotent(
+            db=db,
+            idempotency_key=idempotency_key,
+            scope=caller_scope(scope, auth),
+            request_payload=request_payload,
+            success_status_code=status.HTTP_200_OK,
+            action=lambda: action(caller),
+            serialize=lambda po: PurchaseOrderResponse.model_validate(po),
+        )
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
 @router.post(
     "/{po_id}/amend",
     response_model=PurchaseOrderResponse,
@@ -279,41 +316,22 @@ def amend_purchase_order_endpoint(
     db: Session = Depends(get_db),
     auth=Depends(require_permission("purchase_order:create")),
 ):
-    caller = (
-        str(auth.get("user_id"))
-        if isinstance(auth, dict) and auth.get("user_id") is not None
-        else "system"
-    )
-    try:
-        return execute_idempotent(
+    return _run_idempotent_po_mutation(
+        db=db,
+        auth=auth,
+        idempotency_key=idempotency_key,
+        scope=f"POST:/api/v1/inventory/purchase-orders/{po_id}/amend",
+        request_payload=data,
+        action=lambda caller: amend_purchase_order(
             db=db,
-            idempotency_key=idempotency_key,
-            scope=caller_scope(
-                f"POST:/api/v1/inventory/purchase-orders/{po_id}/amend", auth
-            ),
-            request_payload=data,
-            success_status_code=status.HTTP_200_OK,
-            action=lambda: amend_purchase_order(
-                db=db,
-                po_id=po_id,
-                quantity=data.quantity,
-                expected_date=data.expected_date,
-                reason=data.reason,
-                changed_by=caller,
-                commit=False,
-            ),
-            serialize=lambda po: PurchaseOrderResponse.model_validate(po),
-        )
-    except LookupError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        ) from exc
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        ) from exc
+            po_id=po_id,
+            quantity=data.quantity,
+            expected_date=data.expected_date,
+            reason=data.reason,
+            changed_by=caller,
+            commit=False,
+        ),
+    )
 
 
 @router.post(
@@ -333,39 +351,20 @@ def cancel_purchase_order_endpoint(
     db: Session = Depends(get_db),
     auth=Depends(require_permission("purchase_order:create")),
 ):
-    caller = (
-        str(auth.get("user_id"))
-        if isinstance(auth, dict) and auth.get("user_id") is not None
-        else "system"
-    )
-    try:
-        return execute_idempotent(
+    return _run_idempotent_po_mutation(
+        db=db,
+        auth=auth,
+        idempotency_key=idempotency_key,
+        scope=f"POST:/api/v1/inventory/purchase-orders/{po_id}/cancel",
+        request_payload=data,
+        action=lambda caller: cancel_purchase_order(
             db=db,
-            idempotency_key=idempotency_key,
-            scope=caller_scope(
-                f"POST:/api/v1/inventory/purchase-orders/{po_id}/cancel", auth
-            ),
-            request_payload=data,
-            success_status_code=status.HTTP_200_OK,
-            action=lambda: cancel_purchase_order(
-                db=db,
-                po_id=po_id,
-                reason=data.reason,
-                cancelled_by=caller,
-                commit=False,
-            ),
-            serialize=lambda po: PurchaseOrderResponse.model_validate(po),
-        )
-    except LookupError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        ) from exc
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        ) from exc
+            po_id=po_id,
+            reason=data.reason,
+            cancelled_by=caller,
+            commit=False,
+        ),
+    )
 
 
 @router.get(

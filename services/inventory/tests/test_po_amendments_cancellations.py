@@ -7,8 +7,11 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect
 
+from app.core.auth import verify_token
+from app.database import get_db
 from app.main import app
 from app.models.inventory import Inventory
 from app.models.outbox import Outbox
@@ -17,8 +20,6 @@ from app.routes.goods_receipts import create_goods_receipt
 from app.routes.purchase_orders import (
     amend_purchase_order_endpoint,
     cancel_purchase_order_endpoint,
-    get_purchase_order_version_endpoint,
-    list_purchase_order_versions_endpoint,
 )
 from app.schemas.goods_receipt import GoodsReceiptCreate, GoodsReceiptItemCreate
 from app.schemas.purchase_order import (
@@ -31,6 +32,7 @@ from app.services.po_amendment_service import (
     get_purchase_order_version,
     list_purchase_order_versions,
 )
+from tests.conftest import TestingSessionLocal, _as_user, override_get_db
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SERVICE_DIR = Path(__file__).resolve().parents[1]
@@ -186,7 +188,9 @@ def test_large_amendment_requires_procurement_manager_reapproval(db_session):
         quantity=100,
         unit_cost=100.0,
     )
-    # Delta = 100 * 100 = 10,000 > 5,000 threshold -> requires re-approval
+    # Delta = 100 * 100 = 10,000 > 5,000 threshold -> requires re-approval.
+    # Flow A uses "pending_vp_approval" as the status checked by
+    # POST /api/v1/inventory/purchase-orders/{po_id}/approve (procurement_manager).
     amended = amend_purchase_order(
         db=db_session,
         po_id="PO-2026-000804",
@@ -197,6 +201,25 @@ def test_large_amendment_requires_procurement_manager_reapproval(db_session):
     )
     assert amended.approval_status == "pending_vp_approval"
     assert amended.version == 2
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        app.dependency_overrides[verify_token] = _as_user("warehouse_manager")
+        with TestClient(app) as wm_client:
+            denied = wm_client.post(
+                "/api/v1/inventory/purchase-orders/PO-2026-000804/approve"
+            )
+            assert denied.status_code == 403
+
+        app.dependency_overrides[verify_token] = _as_user("procurement_manager")
+        with TestClient(app) as pm_client:
+            approved = pm_client.post(
+                "/api/v1/inventory/purchase-orders/PO-2026-000804/approve"
+            )
+            assert approved.status_code == 200
+            assert approved.json()["approval_status"] == "approved"
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_partial_and_full_cancel_with_valid_event(db_session):
@@ -261,6 +284,48 @@ def test_partial_and_full_cancel_with_valid_event(db_session):
     assert full_cancelled.status == "cancelled"
 
 
+def test_goods_receipt_after_partial_cancel_is_rejected(db_session):
+    _seed_po_and_inventory(
+        db_session, po_id="PO-2026-000809", sku_id="SKU-000859", quantity=100
+    )
+    create_goods_receipt(
+        data=GoodsReceiptCreate(
+            po_id="PO-2026-000809",
+            warehouse_id="WH-BLR-01",
+            items=[
+                GoodsReceiptItemCreate(
+                    sku_id="SKU-000859", quantity_received=40, unit_cost=100.0
+                )
+            ],
+        ),
+        idempotency_key=None,
+        db=db_session,
+        auth={"user_id": 2, "role": "warehouse_manager"},
+    )
+    cancel_purchase_order(
+        db=db_session,
+        po_id="PO-2026-000809",
+        reason="Close remaining unreceived balance",
+        cancelled_by="7",
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        create_goods_receipt(
+            data=GoodsReceiptCreate(
+                po_id="PO-2026-000809",
+                warehouse_id="WH-BLR-01",
+                items=[
+                    GoodsReceiptItemCreate(
+                        sku_id="SKU-000859", quantity_received=10, unit_cost=100.0
+                    )
+                ],
+            ),
+            idempotency_key=None,
+            db=db_session,
+            auth={"user_id": 2, "role": "warehouse_manager"},
+        )
+    assert exc_info.value.status_code == 400
+
+
 def test_amend_and_cancel_idempotency_keys(db_session):
     _seed_po_and_inventory(
         db_session, po_id="PO-2026-000807", sku_id="SKU-000857", quantity=50
@@ -317,7 +382,7 @@ def test_amend_and_cancel_idempotency_keys(db_session):
     )
 
 
-def test_po_amendment_routes_registered_before_catchall(db_session):
+def test_po_amendment_routes_registered_before_catchall():
     openapi_paths = list(app.openapi()["paths"].keys())
     catchall_idx = openapi_paths.index("/api/v1/inventory/{sku_id}/{warehouse_id}")
     for path in (
@@ -328,26 +393,46 @@ def test_po_amendment_routes_registered_before_catchall(db_session):
     ):
         assert openapi_paths.index(path) < catchall_idx
 
-    _seed_po_and_inventory(
-        db_session, po_id="PO-2026-000808", sku_id="SKU-000858", quantity=30
-    )
-    assert (
-        len(
-            list_purchase_order_versions_endpoint(po_id="PO-2026-000808", db=db_session)
+    db = TestingSessionLocal()
+    try:
+        _seed_po_and_inventory(
+            db, po_id="PO-2026-000808", sku_id="SKU-000858", quantity=30
         )
-        == 1
-    )
-    assert (
-        get_purchase_order_version_endpoint(
-            po_id="PO-2026-000808", version=1, db=db_session
-        ).quantity
-        == 30
-    )
-    with pytest.raises(HTTPException) as exc_info:
-        get_purchase_order_version_endpoint(
-            po_id="PO-2026-000808", version=99, db=db_session
-        )
-    assert exc_info.value.status_code == 404
+    finally:
+        db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[verify_token] = _as_user("procurement_manager")
+    try:
+        with TestClient(app) as pm_client:
+            amend_resp = pm_client.post(
+                "/api/v1/inventory/purchase-orders/PO-2026-000808/amend",
+                json={"quantity": 35, "reason": "Route check"},
+            )
+            assert amend_resp.status_code == 200
+            assert amend_resp.json()["version"] == 2
+
+            versions_resp = pm_client.get(
+                "/api/v1/inventory/purchase-orders/PO-2026-000808/versions"
+            )
+            assert versions_resp.status_code == 200
+            assert len(versions_resp.json()) == 2
+
+            missing_ver_resp = pm_client.get(
+                "/api/v1/inventory/purchase-orders/PO-2026-000808/versions/99"
+            )
+            assert missing_ver_resp.status_code == 404
+            assert "PO-2026-000808" in missing_ver_resp.json()["detail"]
+            assert missing_ver_resp.json()["detail"] != "Not found"
+
+            cancel_resp = pm_client.post(
+                "/api/v1/inventory/purchase-orders/PO-2026-000808/cancel",
+                json={"reason": "Route check cancel"},
+            )
+            assert cancel_resp.status_code == 200
+            assert cancel_resp.json()["status"] == "cancelled"
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_po_amended_and_cancelled_examples_validate_against_contracts():
