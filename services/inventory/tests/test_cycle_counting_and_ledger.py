@@ -4,7 +4,6 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import asyncio
 import jsonschema
 import pytest
 from alembic import command
