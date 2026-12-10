@@ -1,0 +1,133 @@
+"""Date (isoformat)"""
+scalar Date
+
+"""Date with time (isoformat)"""
+scalar DateTime
+
+type Product {
+  skuId: String!
+  name: String!
+  category: String!
+  packSize: String
+  unitOfMeasure: String
+  isActive: Boolean!
+  unitPrice: Float!
+  abcClass: String
+  supplierId: String
+  createdAt: DateTime!
+  unitCost: Float!
+}
+
+type PurchaseOrder {
+  poId: String!
+  skuId: String!
+  warehouseId: String!
+  supplierId: String!
+  quantity: Int!
+  status: String!
+  approvalStatus: String!
+  holdReason: String
+  holdSource: String
+  orderDate: Date
+  expectedDate: Date
+  receivedDate: Date
+  createdAt: DateTime!
+  unitCost: Float!
+  expectedCost: Float!
+  product: Product
+  warehouse: Warehouse
+}
+
+type Query {
+  products(limit: Int! = 50, offset: Int! = 0): [Product!]!
+  warehouses(limit: Int! = 50, offset: Int! = 0): [Warehouse!]!
+  stockLevels(warehouseId: String = null, skuIds: [String!] = null, limit: Int! = 50, offset: Int! = 0): [StockLevel!]!
+  purchaseOrders(status: String = null, supplierId: String = null, limit: Int! = 50, offset: Int! = 0): [PurchaseOrder!]!
+  reorderPlan(warehouseId: String = null, limit: Int! = 50, offset: Int! = 0): [ReorderRecommendation!]!
+  stockAgeing(bucket: String = null, warehouseId: String = null, deadStockOnly: Boolean! = false, limit: Int! = 50, offset: Int! = 0): [StockAgeing!]!
+  stockLedger(skuId: String!, warehouseId: String!, limit: Int! = 50, offset: Int! = 0): [StockLedgerEntry!]!
+}
+
+type ReorderRecommendation {
+  skuId: String!
+  productName: String!
+  warehouseId: String!
+  quantityOnHand: Int!
+  reorderPoint: Int!
+  urgencyScore: Float!
+  rollingAvgDemand: Float!
+  abcTier: String!
+  adjustedSafetyStock: Int!
+  leadTimeDays: Int!
+  leadTimeSource: String!
+  transferSuggestion: TransferSuggestion
+}
+
+type StockAgeing {
+  skuId: String!
+  productName: String!
+  warehouseId: String!
+  quantityOnHand: Int!
+  lastSaleDate: Date
+  daysSinceLastSale: Int
+  stockCoverDays: Float
+  bucket: String!
+  isDeadStock: Boolean!
+  recommendation: String
+  recommendationReason: String
+  unitCost: Float
+  stockValue: Float
+}
+
+type StockLedgerEntry {
+  id: Int!
+  skuId: String!
+  warehouseId: String!
+  change: Int!
+  quantityBefore: Int!
+  quantityAfter: Int!
+  reason: String!
+  reference: String
+  changedBy: String!
+  timestamp: DateTime!
+}
+
+type StockLevel {
+  skuId: String!
+  productName: String!
+  warehouseId: String!
+  category: String!
+  quantityOnHand: Int!
+  reservedQuantity: Int!
+  availableQuantity: Int!
+  reorderPoint: Int
+  leadTimeDays: Int!
+  safetyStock: Int!
+  warehouseType: String!
+  parentWarehouseId: String
+  version: Int!
+  product: Product
+  warehouse: Warehouse
+}
+
+type TransferSuggestion {
+  skuId: String!
+  sourceWarehouse: String!
+  destinationWarehouse: String!
+  transferQuantity: Int!
+  sourceExcessQuantity: Int!
+  destinationShortageQuantity: Int!
+  recommendation: String!
+  daysSavedVsReorder: Int!
+}
+
+type Warehouse {
+  warehouseId: String!
+  name: String!
+  city: String!
+  state: String!
+  country: String!
+  pincode: String
+  warehouseType: String!
+  parentWarehouseId: String
+}

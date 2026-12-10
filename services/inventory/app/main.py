@@ -3,11 +3,14 @@ import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from strawberry.fastapi import GraphQLRouter
 
 # Imported for its side effect: registers every model on Base.metadata.
 import app.models as _models  # noqa: F401
 from app.core.config import settings
 from app.database import engine
+from app.graphql.context import get_graphql_context
+from app.graphql.schema import schema as graphql_schema
 from app.routes.cycle_counting import (
     router as cycle_counting_router,
 )
@@ -139,6 +142,16 @@ app.include_router(
 app.include_router(
     cycle_counting_router,
     prefix="/api/v1/inventory",
+)
+
+graphql_router = GraphQLRouter(
+    graphql_schema,
+    context_getter=get_graphql_context,
+)
+app.include_router(
+    graphql_router,
+    prefix="/api/v1/inventory/graphql",
+    tags=["GraphQL"],
 )
 
 app.include_router(

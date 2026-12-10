@@ -141,6 +141,10 @@ class Settings(BaseSettings):
     STOCK_ADJUSTMENT_APPROVAL_UNITS_THRESHOLD: int = Field(default=10, ge=0)
     STOCK_ADJUSTMENT_APPROVAL_PERCENT_THRESHOLD: float = Field(default=10.0, ge=0.0)
 
+    # GraphQL API Limits (R16-B9)
+    GRAPHQL_MAX_DEPTH: int = Field(default=6, gt=0)
+    GRAPHQL_MAX_COMPLEXITY: int = Field(default=100, gt=0)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore",
