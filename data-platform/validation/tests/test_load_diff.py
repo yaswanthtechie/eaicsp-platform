@@ -80,11 +80,8 @@ def test_missing_previous_load_handled(differ: LoadDiffer, sample_csv: Path, tmp
 
     # previous_path points to a non-existent file
     missing = tmp_path / "does_not_exist.csv"
-    report_missing = differ.compare_files(current_path=sample_csv, previous_path=missing)
-    assert report_missing.is_first_load is True
-    assert report_missing.previous_path == str(missing)
-    assert report_missing.status == "PASS"
-
+    with pytest.raises(FileNotFoundError):
+        differ.compare_files(current_path=sample_csv, previous_path=missing)
 
 # --- Config & Helper Branch Coverage ---
 

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pandas as pd
+import yaml
 
 # --- PATH RESOLUTION ---
 # Must run BEFORE any `from data_validator...` import.
@@ -139,6 +140,10 @@ def run_diff_command(args: argparse.Namespace) -> int:
         logger.error("Current input file does not exist or is not a file: %s", current_path)
         return EXIT_TOOL_ERROR
 
+    if args.previous is not None and not args.previous.is_file():
+        logger.error("Previous input file was given but does not exist: %s", args.previous)
+        return EXIT_TOOL_ERROR
+
     try:
         config = LoadDiffConfig.from_yaml(config_path)
         differ = LoadDiffer(config=config, spec_path=args.spec)
@@ -154,7 +159,8 @@ def run_diff_command(args: argparse.Namespace) -> int:
             args.output_md.write_text(report.to_markdown(), encoding=ENCODING)
             logger.info("Diff Markdown report generated at: %s", args.output_md)
 
-    except (pd.errors.EmptyDataError, pd.errors.ParserError, ValueError, OSError) as e:
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, yaml.YAMLError, ValueError, TypeError, KeyError,
+            OSError,) as e:
         logger.exception("Load diff execution failed: %s", e)
         return EXIT_TOOL_ERROR
 

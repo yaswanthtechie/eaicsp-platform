@@ -99,7 +99,7 @@ class FileDiffReport(BaseModel):
         return "\n".join(lines)
 
 
-def _extract_column_types(spec_path: str | Path | None, df: pd.DataFrame) -> tuple[list[str], list[str]]:
+def _extract_column_types(spec_path: str | Path | None, df: pd.DataFrame, file_key: str | None = None) -> tuple[list[str], list[str]]:
     """
     Determine numeric and text/code columns from spec.yaml (read-only).
     Falls back to DataFrame dtypes if spec_path is not provided or uses an alternate schema layout.
@@ -111,7 +111,12 @@ def _extract_column_types(spec_path: str | Path | None, df: pd.DataFrame) -> tup
         with open(spec_path, "r", encoding="utf-8") as f:
             spec = yaml.safe_load(f) or {}
 
-        columns_spec = spec.get("columns", {})
+        # Real client spec layout: files: <file_key>: columns: {...}
+        files_spec = spec.get("files")
+        if isinstance(files_spec, dict) and file_key in files_spec:
+            columns_spec = (files_spec[file_key] or {}).get("columns", {})
+        else:
+            columns_spec = spec.get("columns", {})
         if isinstance(columns_spec, dict):
             for col_name, col_meta in columns_spec.items():
                 if col_name not in df.columns:
@@ -139,7 +144,7 @@ def _extract_column_types(spec_path: str | Path | None, df: pd.DataFrame) -> tup
     # Fallback to pandas dtypes if spec yielded nothing
     if not numeric_cols and not text_cols:
         for col in df.columns:
-            if pd.api.types.is_numeric_dtype(df[col]):
+            if pd.api.types.is_numeric_dtype(df[col]) and not pd.api.types.is_bool_dtype(df[col]):
                 numeric_cols.append(col)
             else:
                 text_cols.append(col)
@@ -174,14 +179,16 @@ class LoadDiffer:
         curr_p = Path(current_path)
         curr_df = pd.read_csv(curr_p)
 
-        if previous_path is None or not Path(previous_path).exists():
+        if previous_path is None:
             return self._first_load_report(curr_p, curr_df, previous_path)
+        if not Path(previous_path).is_file():
+            raise FileNotFoundError(f"Previous load not found: {previous_path}")
 
         prev_p = Path(previous_path)
         prev_df = pd.read_csv(prev_p)
 
         checks: list[CheckResult] = []
-        numeric_cols, text_cols = _extract_column_types(self.spec_path, curr_df)
+        numeric_cols, text_cols = _extract_column_types(self.spec_path, curr_df, file_key=curr_p.stem)
 
         # 1. Row count change %
         prev_rows, curr_rows = len(prev_df), len(curr_df)
@@ -226,6 +233,8 @@ class LoadDiffer:
         # 3. Numeric columns: mean shift, p95 shift, out-of-range margin
         for col in numeric_cols:
             if col not in prev_df.columns:
+                continue
+            if pd.api.types.is_bool_dtype(prev_df[col]) or pd.api.types.is_bool_dtype(curr_df[col]):
                 continue
             prev_s = pd.to_numeric(prev_df[col], errors="coerce").dropna()
             curr_s = pd.to_numeric(curr_df[col], errors="coerce").dropna()
@@ -277,6 +286,8 @@ class LoadDiffer:
             margin = (self.config.numeric.out_of_range_margin_pct / 100.0) * (
                 span if span > 0 else abs(prev_max)
             )
+            if margin == 0:
+                margin = 1e-9  # constant 0 column: allow float noise, still flag real changes
             lower_bound = prev_min - margin
             upper_bound = prev_max + margin
             outliers = curr_s[(curr_s < lower_bound) | (curr_s > upper_bound)]
