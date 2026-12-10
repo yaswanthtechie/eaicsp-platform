@@ -1,0 +1,52 @@
+name: Supplier Risk ML CI
+
+# Uses shared reusable workflow: .github/workflows/python-service-ci.yml
+# Safe initial onboarding: Ruff, Mypy, Bandit, pip-audit, and coverage floor
+# are report-only/baseline until the owner adds pyproject.toml and
+# requirements-dev.txt. No Dockerfile exists for docker-trivy.
+
+on:
+  push:
+    branches:
+      - develop
+    paths:
+      - "ml-services/supplier-risk/**"
+      - "contracts/events/**"
+      - "data-platform/seed/**"
+      - ".github/workflows/supplier-risk-ci.yml"
+      - ".github/workflows/python-service-ci.yml"
+  pull_request:
+    paths:
+      - "ml-services/supplier-risk/**"
+      - "contracts/events/**"
+      - "data-platform/seed/**"
+      - ".github/workflows/supplier-risk-ci.yml"
+      - ".github/workflows/python-service-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    uses: ./.github/workflows/python-service-ci.yml
+    with:
+      service_path: ml-services/supplier-risk
+      image_name: supplier-risk
+      python_version: "3.12"
+      source_dir: src
+      coverage_floor: 0
+      timeout_minutes: 25
+      cache_dependency_path: ml-services/supplier-risk/requirements.txt
+      ruff_continue_on_error: true
+      mypy_continue_on_error: true
+      mypy_args: "src --ignore-missing-imports"
+      compileall_quiet: true
+      bandit_continue_on_error: true
+      pip_audit_continue_on_error: true
+      pytest_args: '-m "not slow and not integration"'
+      coverage_summary_ignore_errors: true
+      run_docker_trivy: false

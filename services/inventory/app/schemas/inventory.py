@@ -1,3 +1,4 @@
+from datetime import date, datetime
 from typing import Literal, Optional
 
 from pydantic import (
@@ -5,6 +6,8 @@ from pydantic import (
     ConfigDict,
     Field,
 )
+
+from app.core.config import settings
 
 
 class InventoryCreate(BaseModel):
@@ -143,6 +146,8 @@ class ReorderPlanEntry(BaseModel):
     rolling_avg_demand: float
     abc_tier: str
     adjusted_safety_stock: int
+    lead_time_days: int
+    lead_time_source: Literal["supplier_sku", "supplier_default"]
 
     transfer_suggestion: Optional[TransferSuggestion] = None
 
@@ -257,3 +262,61 @@ class SafetyStockResponse(BaseModel):
     method: str
     is_fallback: bool
     fallback_reason: Optional[str] = None
+
+
+class ReservationCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sku_id: str = Field(min_length=1)
+    warehouse_id: str = Field(min_length=1)
+    quantity: int = Field(gt=0)
+    ttl_seconds: Optional[int] = Field(
+        default=None, gt=0, le=settings.RESERVATION_MAX_TTL_SECONDS
+    )
+
+
+class ReservationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    reservation_id: str
+    sku_id: str
+    warehouse_id: str
+    quantity: int
+    status: str
+    expires_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class StockAgeingItem(BaseModel):
+    sku_id: str
+    product_name: str
+    warehouse_id: str
+    quantity_on_hand: int
+    unit_cost: Optional[float] = None
+    stock_value: Optional[float] = None
+    last_sale_date: Optional[date] = None
+    days_since_last_sale: Optional[int] = None
+    stock_cover_days: Optional[float] = None
+    bucket: str
+    is_dead_stock: bool
+    recommendation: Optional[Literal["transfer", "stop_reordering", "review"]] = None
+    recommendation_reason: Optional[str] = None
+
+
+class StockAgeingBucketTotal(BaseModel):
+    bucket: str
+    item_count: int
+    total_units: int
+    total_value: float
+    missing_cost_count: int
+
+
+class StockAgeingReportResponse(BaseModel):
+    items: list[StockAgeingItem]
+    total: int
+    limit: int
+    offset: int
+    bucket_totals: list[StockAgeingBucketTotal]
+    missing_cost_count: int
+    dead_stock_count: int

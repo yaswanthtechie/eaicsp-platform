@@ -760,7 +760,8 @@ def test_adaptive_models_have_independent_state():
 
 def test_all_anomaly_endpoints_exist():
 
-    routes = {route.path for route in app.routes}
+    # An included router (the history API, R16-K5) is one entry without a path.
+    routes = {route.path for route in app.routes if hasattr(route, "path")}
 
     assert "/detect" in routes
     assert "/detect-window" in routes

@@ -554,3 +554,124 @@ def test_openapi_contract_matches_app():
         (REPO_ROOT / "contracts/openapi/inventory.yaml").read_text(encoding="utf-8")
     )
     assert spec == json.loads(json.dumps(app.openapi()))
+
+
+def test_inventory_stock_low_example_contract():
+    """
+    Validates that contracts/events/examples/inventory.stock.low.v1.json
+    conforms to contracts/events/inventory.stock.low.v1.json (Draft 2020-12).
+    """
+    schema_path = REPO_ROOT / "contracts" / "events" / "inventory.stock.low.v1.json"
+    example_path = (
+        REPO_ROOT / "contracts" / "events" / "examples" / "inventory.stock.low.v1.json"
+    )
+    assert schema_path.exists(), f"Missing contract schema file at {schema_path}"
+    assert example_path.exists(), f"Missing contract example file at {example_path}"
+
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    data = json.loads(example_path.read_text(encoding="utf-8"))
+
+    _validate(schema, data)
+
+    assert data["event_type"] == "inventory.stock.low"
+    assert data["event_version"] == 1
+    assert data["producer"] == "inventory-service"
+    assert data["payload"]["sku_id"] == "SKU-000123"
+    assert data["payload"]["warehouse_id"] == "WH-BLR-01"
+    assert data["payload"]["quantity_on_hand"] < data["payload"]["reorder_point"]
+
+
+def test_inventory_stock_low_rejects_invalid_and_non_canonical_payloads():
+    """
+    Ensures non-canonical IDs, negative quantities, missing required fields, and
+    undocumented extra fields are rejected by inventory.stock.low.v1.json.
+    """
+    schema = json.loads(
+        (REPO_ROOT / "contracts/events/inventory.stock.low.v1.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    example = json.loads(
+        (REPO_ROOT / "contracts/events/examples/inventory.stock.low.v1.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    bad_sku = json.loads(json.dumps(example))
+    bad_sku["payload"]["sku_id"] = "SKU-1"  # noncanonical-ok
+    with pytest.raises(jsonschema.ValidationError):
+        _validate(schema, bad_sku)
+
+    bad_wh = json.loads(json.dumps(example))
+    bad_wh["payload"]["warehouse_id"] = "WH-1"  # noncanonical-ok
+    with pytest.raises(jsonschema.ValidationError):
+        _validate(schema, bad_wh)
+
+    bad_qty = json.loads(json.dumps(example))
+    bad_qty["payload"]["quantity_on_hand"] = -1
+    with pytest.raises(jsonschema.ValidationError):
+        _validate(schema, bad_qty)
+
+    missing_rop = json.loads(json.dumps(example))
+    del missing_rop["payload"]["reorder_point"]
+    with pytest.raises(jsonschema.ValidationError):
+        _validate(schema, missing_rop)
+
+    extra_field = json.loads(json.dumps(example))
+    extra_field["payload"]["urgency_days"] = 3
+    with pytest.raises(jsonschema.ValidationError):
+        _validate(schema, extra_field)
+
+
+def test_produced_inventory_stock_low_event_validates_against_contract(db_session):
+    """
+    End-to-end producer check: the real outbox event emitted by check_and_record_low_stock()
+    must validate against contracts/events/inventory.stock.low.v1.json.
+    """
+    from app.models.inventory import Inventory
+    from app.models.outbox import Outbox
+    from app.services.inventory_service import check_and_record_low_stock
+    from tests.conftest import seed_sales_history
+
+    schema = json.loads(
+        (REPO_ROOT / "contracts/events/inventory.stock.low.v1.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    sku_id = "SKU-000201"
+    warehouse_id = "WH-BLR-01"
+    seed_sales_history(sku_id, warehouse_id, daily_quantity=5, days=30)
+
+    item = Inventory(
+        sku_id=sku_id,
+        warehouse_id=warehouse_id,
+        product_name="Contract Low Stock Widget",
+        category="Hardware",
+        quantity_on_hand=20,
+        lead_time_days=5,
+        safety_stock=10,
+        warehouse_type="local",
+    )
+    db_session.add(item)
+    db_session.flush()
+
+    check_and_record_low_stock(db=db_session, item=item, previous_quantity=50)
+    db_session.commit()
+
+    entry = (
+        db_session.query(Outbox)
+        .filter(
+            Outbox.event_type == "inventory.stock.low",
+            Outbox.aggregate_id == f"{sku_id}:{warehouse_id}",
+        )
+        .first()
+    )
+    assert entry is not None
+
+    envelope = json.loads(entry.payload)
+    _validate(schema, envelope)
+    assert envelope["payload"]["sku_id"] == sku_id
+    assert envelope["payload"]["warehouse_id"] == warehouse_id
+    assert envelope["payload"]["quantity_on_hand"] == 20
+    assert envelope["payload"]["reorder_point"] > 20

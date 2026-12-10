@@ -7,7 +7,7 @@ interface OfflineBannerProps {
   onRetry?: () => void;
 }
 
-function OfflineBanner({ savedAt, isOnline, hasServerError = false,onRetry }: OfflineBannerProps) {
+function OfflineBanner({ savedAt, isOnline, hasServerError = false, onRetry }: OfflineBannerProps) {
   if (isOnline && !hasServerError) {
     return null;
   }
@@ -38,7 +38,7 @@ function OfflineBanner({ savedAt, isOnline, hasServerError = false,onRetry }: Of
       <span>
         {isOnline
           ? `Couldn't reach the server — showing data from ${time}`
-          : `Offline — showing data from ${time}`}
+          : `Offline, data from ${time}`}
       </span>
 
       {isOnline && hasServerError && onRetry && (

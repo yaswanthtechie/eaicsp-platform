@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "check:production-mocks": "node scripts/check-no-mock-hooks.mjs",
     "lint": "eslint .",
     "test": "vitest run",
     "test:run": "vitest run",
@@ -15,7 +16,8 @@
     "test:e2e:auth": "playwright test -c playwright.auth.config.ts",
     "test:e2e:alerts": "playwright test -c playwright.c3.config.ts",
     "test:all": "npm run test && npm run test:e2e",
-    "typecheck:e2e": "tsc -p tsconfig.e2e.json"
+    "typecheck:e2e": "tsc -p tsconfig.e2e.json",
+    "e2e": "playwright test -c playwright.mocked.config.ts"
   },
   "dependencies": {
     "@apollo/client": "^4.3.1",

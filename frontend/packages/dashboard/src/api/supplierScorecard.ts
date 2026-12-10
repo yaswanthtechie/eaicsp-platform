@@ -26,10 +26,33 @@ export interface ClientRiskFeatures {
   on_time_delivery_missing: boolean;
 }
 
+export interface SupplierRiskFactor {
+  factor: string;
+  category: string;
+  weight: number;
+  description: string;
+}
+
+export interface SupplierEvidenceSignal {
+  keyword: string;
+  weight: number;
+}
+
+export interface SupplierEvidenceArticle {
+  headline: string;
+  date: string | null;
+  sentiment: "positive" | "neutral" | "negative";
+  score: number;
+  signals: SupplierEvidenceSignal[];
+}
+
 export interface SupplierRiskResponse {
   supplier_id: string;
   score: number | null;
   tier: "Low" | "Medium" | "High" | "Critical" | null;
+  top_factors: SupplierRiskFactor[];
+  top_evidence_articles: SupplierEvidenceArticle[];
+  computed_at: string;
   top_reasons?: string[];
   client_risk_features: ClientRiskFeatures | null;
 }
@@ -40,6 +63,17 @@ export interface SupplierScorecardRow {
   on_time_delivery_percent: number | null;
   risk: SupplierRiskResponse | null;
   risk_error: string | null;
+}
+
+/** A non-2xx response. Keeps the status so callers can tell 5xx from 401/403. */
+export class HttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`Request failed (${status}).`);
+    this.name = "HttpError";
+    this.status = status;
+  }
 }
 
 const API_TIMEOUT_MS = 30000;
@@ -95,7 +129,7 @@ async function fetchJson<T>(
     }
 
     if (!response.ok) {
-      throw new Error(`Request failed (${response.status}).`);
+      throw new HttpError(response.status);
     }
 
     return (await response.json()) as T;

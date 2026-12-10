@@ -1,5 +1,6 @@
 import logging
 from datetime import UTC, datetime
+from typing import cast
 
 import jwt
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
@@ -37,6 +38,10 @@ from app.schemas.auth import (
     TokenResponse,
     VerifyResponse,
 )
+from app.services.audit_service import (
+    LOGOUT,
+    create_audit_log,
+)
 from app.services.auth_service import (
     complete_mfa_login,
     login_user,
@@ -47,7 +52,6 @@ from app.services.auth_service import (
     rotate_refresh_token,
 )
 from app.services.rate_limit_service import (
-    LOGIN_BRUTE_FORCE,
     MFA_ABUSE,
     RATE_LIMIT_EXCEEDED,
     SSO_ABUSE,
@@ -91,19 +95,14 @@ def login(
 ):
 
     client_ip = get_client_ip(request)
-
-    check_rate_limit(
-        db=db,
-        ip_address=client_ip,
-        endpoint="/api/v1/auth/login",
-        abuse_event_type=LOGIN_BRUTE_FORCE,
-    )
+    user_agent = request.headers.get("user-agent")
 
     return login_user(
         db=db,
         username=form_data.username,
         password=form_data.password,
         client_ip=client_ip,
+        user_agent=user_agent,
     )
 
 
@@ -113,8 +112,22 @@ def login(
 
 
 @router.post("/refresh", response_model=AccessTokenResponse)
-def refresh_token(body: RefreshRequest, db: Session = Depends(get_db)):
-    return rotate_refresh_token(db=db, raw_token=body.refresh_token)
+def refresh_token(
+    body: RefreshRequest,
+    db: Session = Depends(get_db),
+    request: Request = cast(Request, None),
+):
+    request_obj: Request | None = request
+    client_ip = get_client_ip(request_obj) if request_obj is not None else None
+    user_agent = (
+        request_obj.headers.get("user-agent") if request_obj is not None else None
+    )
+    return rotate_refresh_token(
+        db=db,
+        raw_token=body.refresh_token,
+        client_ip=client_ip,
+        user_agent=user_agent,
+    )
 
 
 # ============================================================
@@ -145,12 +158,15 @@ def my_permissions(user=Depends(get_current_user)):
 # ============================================================
 @router.post("/logout")
 def logout(
+    request: Request,
     body: LogoutRequest,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
     access_token: str = Depends(oauth2_scheme),
 ):
     token_hash = hash_token(body.refresh_token)
+    client_ip = get_client_ip(request)
+    user_agent = request.headers.get("user-agent")
 
     refresh = db.query(RefreshToken).filter(RefreshToken.token == token_hash).first()
 
@@ -171,7 +187,7 @@ def logout(
             detail="Refresh token already revoked",
         )
 
-        # --------------------------------------------------------
+    # --------------------------------------------------------
     # Revoke the access token in shared Redis FIRST.
     #
     # If Redis cannot store the revocation, stop with 503 and
@@ -189,6 +205,18 @@ def logout(
         )
 
     token_cache.delete(access_token)
+    create_audit_log(
+        db=db,
+        event_type=LOGOUT,
+        user_id=current_user.id,
+        email=current_user.email,
+        actor=current_user.email,
+        target=current_user.email,
+        ip_address=client_ip,
+        user_agent=user_agent,
+        details="User logged out; refresh and access tokens revoked",
+        outcome="SUCCESS",
+    )
 
     logout_family(db=db, refresh=refresh)
 

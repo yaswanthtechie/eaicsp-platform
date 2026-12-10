@@ -4,7 +4,6 @@
   "event_version": 1,
   "occurred_at": "2026-10-15T10:30:00Z",
   "producer": "inventory-service",
-  "trace_id": "trace-4a6b8c0d-1e3f-4a6b-8c0d-1e3f5a7b9c1d",
   "payload": {
     "po_id": "PO-2026-000123",
     "po_number": "PO-2026-000123",

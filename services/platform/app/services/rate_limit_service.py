@@ -6,7 +6,8 @@ import redis
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.core.config import KNOWN_CALLER_SERVICES
+from app.core import config as app_config
+from app.core.config import KNOWN_CALLER_SERVICES, LOGIN_RATE_LIMIT_PER_MINUTE
 from app.core.redis_client import get_redis
 from app.models.abuse_event import AbuseEvent
 from app.services.audit_service import create_audit_log
@@ -27,7 +28,7 @@ SSO_ABUSE = "SSO_ABUSE"
 # ============================================================
 
 RATE_LIMITS = {
-    "/api/v1/auth/login": (20, 60),
+    "/api/v1/auth/login": (LOGIN_RATE_LIMIT_PER_MINUTE, 60),
     "/api/v1/auth/mfa/verify": (5, 300),
     "/api/v1/auth/verify": (100, 60),
     "/api/v1/auth/sso/login": (20, 60),
@@ -150,10 +151,13 @@ def check_rate_limit(
     # Endpoint configuration
     # --------------------------------------------------------
 
-    max_requests, window_seconds = RATE_LIMITS.get(
-        endpoint,
-        (100, 60),
-    )
+    if endpoint == "/api/v1/auth/login":
+        max_requests, window_seconds = (app_config.LOGIN_RATE_LIMIT_PER_MINUTE, 60)
+    else:
+        max_requests, window_seconds = RATE_LIMITS.get(
+            endpoint,
+            (100, 60),
+        )
 
     # --------------------------------------------------------
     # Normalize caller service
@@ -259,7 +263,10 @@ def check_rate_limit(
                     db=db,
                     event_type=RATE_LIMIT_EXCEEDED,
                     ip_address=ip_address,
+                    actor=ip_address,
+                    target=endpoint,
                     details=details,
+                    outcome="FAILURE",
                 )
 
                 # --------------------------------------------

@@ -5,6 +5,7 @@ from fastapi import (
     APIRouter,
     Depends,
     File,
+    Header,
     HTTPException,
     Query,
     UploadFile,
@@ -32,8 +33,11 @@ from app.schemas.inventory import (
     MultiEchelonResponse,
     ReorderCheckResponse,
     ReorderPlanEntry,
+    ReservationCreateRequest,
+    ReservationResponse,
     SafetyStockResponse,
     SimulationResponse,
+    StockAgeingReportResponse,
     TransferRecommendationResponse,
     WhatIfRequest,
     WhatIfResponse,
@@ -54,6 +58,10 @@ from app.services.cache_service import (
     invalidate_inventory_cache,
     set_cached_all_inventory,
     set_cached_inventory,
+)
+from app.services.idempotency_service import (
+    caller_scope,
+    execute_idempotent,
 )
 from app.services.inventory_service import (
     bulk_update_inventory,
@@ -86,11 +94,27 @@ from app.services.reorder_service import (
     calculate_reorder_point,
     calculate_urgency_score,
 )
+from app.services.reservation_service import (
+    InsufficientAvailableStockError,
+    ReservationExpiredError,
+    ReservationNotFoundError,
+    ReservationStateError,
+    confirm_reservation,
+    ensure_available_stock,
+    release_reservation,
+    reserve_stock,
+)
 from app.services.safety_stock_service import (
     calculate_service_level_safety_stock,
 )
 from app.services.simulation_service import (
     simulate_demand_growth,
+)
+from app.services.stock_ageing_service import (
+    get_stock_ageing_report,
+)
+from app.services.stock_ledger_service import (
+    apply_stock_change,
 )
 from app.services.supplier_performance_service import (
     calculate_all_suppliers_performance,
@@ -250,6 +274,8 @@ def reorder_plan(
                     "rolling_avg_demand": avg_demand,
                     "abc_tier": calculation["abc_tier"],
                     "adjusted_safety_stock": calculation["adjusted_safety_stock"],
+                    "lead_time_days": calculation["lead_time_days"],
+                    "lead_time_source": calculation["lead_time_source"],
                     "transfer_suggestion": transfer,
                 }
             )
@@ -335,6 +361,116 @@ def publish_transfer_recommendations_route(
         raise HTTPException(
             status_code=400,
             detail=f"Invalid transfer data: {exc}",
+        ) from exc
+
+
+# =========================================================
+# STOCK AGEING & DEAD STOCK REPORT (R16-B6)
+# Permission: inventory:read
+# =========================================================
+
+
+@router.get(
+    "/stock-ageing",
+    response_model=StockAgeingReportResponse,
+    dependencies=[Depends(require_permission("inventory:read"))],
+    summary="Get stock ageing and dead-stock report (R16-B6)",
+    description=(
+        "Returns per-SKU, per-warehouse ageing metrics (days since last sale, "
+        "stock cover days, stock value), ageing bucket totals, dead-stock flags, "
+        "and actionable recommendations (transfer, stop_reordering, or review)."
+    ),
+    responses={
+        200: {
+            "description": "Paginated stock ageing report with bucket totals",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "items": [
+                            {
+                                "sku_id": "SKU-000123",
+                                "product_name": "Industrial Valve",
+                                "warehouse_id": "WH-BLR-01",
+                                "quantity_on_hand": 40,
+                                "unit_cost": 120.0,
+                                "stock_value": 4800.0,
+                                "last_sale_date": "2026-07-01",
+                                "days_since_last_sale": 160,
+                                "stock_cover_days": None,
+                                "bucket": "91-180",
+                                "is_dead_stock": True,
+                                "recommendation": "transfer",
+                                "recommendation_reason": (
+                                    "Warehouse WH-BOM-01 has active demand (3.0/day); "
+                                    "transfer stock from WH-BLR-01."
+                                ),
+                            }
+                        ],
+                        "total": 1,
+                        "limit": 50,
+                        "offset": 0,
+                        "bucket_totals": [
+                            {
+                                "bucket": "0-30",
+                                "item_count": 0,
+                                "total_units": 0,
+                                "total_value": 0.0,
+                                "missing_cost_count": 0,
+                            },
+                            {
+                                "bucket": "31-90",
+                                "item_count": 0,
+                                "total_units": 0,
+                                "total_value": 0.0,
+                                "missing_cost_count": 0,
+                            },
+                            {
+                                "bucket": "91-180",
+                                "item_count": 1,
+                                "total_units": 40,
+                                "total_value": 4800.0,
+                                "missing_cost_count": 0,
+                            },
+                            {
+                                "bucket": "180+",
+                                "item_count": 0,
+                                "total_units": 0,
+                                "total_value": 0.0,
+                                "missing_cost_count": 0,
+                            },
+                        ],
+                        "missing_cost_count": 0,
+                        "dead_stock_count": 1,
+                    }
+                }
+            },
+        },
+        400: {"description": "Invalid filter parameter"},
+        401: {"description": "Missing or invalid token"},
+        403: {"description": "Insufficient permissions"},
+    },
+)
+def stock_ageing_route(
+    warehouse_id: str | None = Query(default=None),
+    bucket: str | None = Query(default=None),
+    dead_stock_only: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    try:
+        return get_stock_ageing_report(
+            db=db,
+            warehouse_id=warehouse_id,
+            bucket=bucket,
+            dead_stock_only=dead_stock_only,
+            limit=limit,
+            offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
         ) from exc
 
 
@@ -746,11 +882,13 @@ def decrement_inventory_route(
                 detail="Inventory not found",
             )
 
-        if item.quantity_on_hand < quantity:
+        try:
+            ensure_available_stock(db=db, inventory=item, quantity=quantity)
+        except InsufficientAvailableStockError as exc:
             raise HTTPException(
                 status_code=409,
-                detail="Insufficient stock",
-            )
+                detail=str(exc),
+            ) from exc
 
         # Consume FIFO cost layers before changing
         # the inventory quantity.
@@ -783,7 +921,12 @@ def decrement_inventory_route(
             )
 
         old_quantity = int(item.quantity_on_hand)
-        item.quantity_on_hand = int(item.quantity_on_hand) - quantity
+        apply_stock_change(
+            db=db,
+            inventory=item,
+            delta=-quantity,
+            reason="decrement",
+        )
 
         # Every stock change is a new version. Optimistic locking (a PUT
         # based on a pre-sale read must get 409) and the cache's version
@@ -1006,6 +1149,158 @@ def get_safety_stock_route(
     except (ValueError, OverflowError) as exc:
         raise HTTPException(
             status_code=400,
+            detail=str(exc),
+        ) from exc
+
+
+# =========================================================
+# STOCK RESERVATIONS (R16-B3)
+# Permission: inventory:write
+# =========================================================
+
+
+@router.post(
+    "/reservations",
+    response_model=ReservationResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a stock reservation (R16-B3)",
+    description=(
+        "Reserves available inventory for a SKU and warehouse. Supports optional "
+        "Idempotency-Key header for safe retries."
+    ),
+    responses={
+        201: {"description": "Stock reservation created"},
+        400: {"description": "Invalid reservation request"},
+        401: {"description": "Missing or invalid token"},
+        403: {"description": "Insufficient permissions"},
+        404: {"description": "Inventory not found"},
+        409: {
+            "description": "Insufficient available stock or Idempotency-Key conflict with different request body"
+        },
+    },
+)
+def create_reservation_route(
+    data: ReservationCreateRequest,
+    idempotency_key: str | None = Header(
+        default=None,
+        alias="Idempotency-Key",
+        description="Optional idempotency key for safe request retries.",
+    ),
+    db: Session = Depends(get_db),
+    auth=Depends(require_permission("inventory:write")),
+):
+    try:
+        return execute_idempotent(
+            db=db,
+            idempotency_key=idempotency_key,
+            scope=caller_scope("POST:/api/v1/inventory/reservations", auth),
+            request_payload=data,
+            success_status_code=status.HTTP_201_CREATED,
+            action=lambda: reserve_stock(
+                db=db,
+                sku_id=data.sku_id,
+                warehouse_id=data.warehouse_id,
+                quantity=data.quantity,
+                ttl_seconds=data.ttl_seconds,
+                commit=False,
+            ),
+            serialize=lambda res: ReservationResponse.model_validate(res),
+        )
+    except ReservationNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except InsufficientAvailableStockError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post(
+    "/reservations/{reservation_id}/release",
+    response_model=ReservationResponse,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_permission("inventory:write"))],
+    summary="Release an active stock reservation (R16-B3)",
+    responses={
+        200: {"description": "Stock reservation released"},
+        400: {"description": "Invalid reservation ID"},
+        401: {"description": "Missing or invalid token"},
+        403: {"description": "Insufficient permissions"},
+        404: {"description": "Reservation or inventory not found"},
+        409: {"description": "Reservation is not active and cannot be released"},
+    },
+)
+def release_reservation_route(
+    reservation_id: str,
+    db: Session = Depends(get_db),
+):
+    try:
+        return release_reservation(db=db, reservation_id=reservation_id)
+    except ReservationNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ReservationStateError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post(
+    "/reservations/{reservation_id}/confirm",
+    response_model=ReservationResponse,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_permission("inventory:write"))],
+    summary="Confirm an active stock reservation (R16-B3)",
+    responses={
+        200: {"description": "Stock reservation confirmed and inventory deducted"},
+        400: {"description": "Invalid reservation ID"},
+        401: {"description": "Missing or invalid token"},
+        403: {"description": "Insufficient permissions"},
+        404: {"description": "Reservation or inventory not found"},
+        409: {
+            "description": "Reservation expired, invalid state, or insufficient stock"
+        },
+    },
+)
+def confirm_reservation_route(
+    reservation_id: str,
+    db: Session = Depends(get_db),
+):
+    try:
+        return confirm_reservation(db=db, reservation_id=reservation_id)
+    except ReservationNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except (
+        ReservationExpiredError,
+        ReservationStateError,
+        InsufficientAvailableStockError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
 

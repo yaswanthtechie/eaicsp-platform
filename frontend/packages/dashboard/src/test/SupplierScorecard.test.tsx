@@ -13,6 +13,8 @@ import {
   type SupplierScorecardRow,
 } from "../api/supplierScorecard";
 import SupplierScorecard from "../pages/SupplierScorecard";
+import { saveSupplierScorecardSnapshot } from "../utils/supplierScorecardSnapshot";
+
 vi.mock("../api/supplierScorecard", () => ({
   fetchSupplierScorecard: vi.fn(),
 }));
@@ -26,6 +28,9 @@ const mockSuppliers: SupplierScorecardRow[] = [
       supplier_id: "SUP-00007",
       score: 85,
       tier: "Critical",
+      top_factors: [],
+      top_evidence_articles: [],
+      computed_at: "2026-10-15T10:30:00Z",
       top_reasons: [],
       client_risk_features: null,
     },
@@ -39,6 +44,9 @@ const mockSuppliers: SupplierScorecardRow[] = [
       supplier_id: "SUP-00023",
       score: 65,
       tier: "Critical",
+      top_factors: [],
+      top_evidence_articles: [],
+      computed_at: "2026-10-15T10:30:00Z",
       top_reasons: [
         "Designated on EU-CONSOLIDATED (critical compliance risk)",
       ],
@@ -54,6 +62,9 @@ const mockSuppliers: SupplierScorecardRow[] = [
       supplier_id: "SUP-00045",
       score: 95,
       tier: "Critical",
+      top_factors: [],
+      top_evidence_articles: [],
+      computed_at: "2026-10-15T10:30:00Z",
       top_reasons: [],
       client_risk_features: null,
     },
@@ -220,6 +231,65 @@ describe("C8 Supplier Risk Scorecard", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows saved supplier data and offline banner when API request fails", async () => {
+    saveSupplierScorecardSnapshot(mockSuppliers);
+
+    vi.mocked(fetchSupplierScorecard).mockRejectedValue(
+      new TypeError("Failed to fetch"),
+    );
+
+    render(
+      <MemoryRouter>
+        <SupplierScorecard />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("ALPHA SANCTIONS CORP")).toBeInTheDocument();
+    expect(screen.getByText("SUP-00007")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Couldn't reach the server.* showing data from/i),
+    ).toBeInTheDocument();
+  });
+
+  it("does not show saved data when API returns 401", async () => {
+    saveSupplierScorecardSnapshot(mockSuppliers);
+
+    vi.mocked(fetchSupplierScorecard).mockRejectedValue(
+      Object.assign(new Error("Unauthorized"), { status: 401 }),
+    );
+
+    render(
+      <MemoryRouter>
+        <SupplierScorecard />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unauthorized");
+
+    expect(screen.queryByText("ALPHA SANCTIONS CORP")).not.toBeInTheDocument();
+    expect(screen.queryByText(/showing data from/i)).not.toBeInTheDocument();
+  });
+
+  it("shows saved data when API returns 503", async () => {
+    saveSupplierScorecardSnapshot(mockSuppliers);
+
+    vi.mocked(fetchSupplierScorecard).mockRejectedValue(
+      Object.assign(new Error("Service unavailable"), { status: 503 }),
+    );
+
+    render(
+      <MemoryRouter>
+        <SupplierScorecard />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("ALPHA SANCTIONS CORP")).toBeInTheDocument();
+
+    expect(
+      screen.getByText(/Couldn't reach the server.*showing data from/i),
+    ).toBeInTheDocument();
+  });
+
   function row(
     supplierId: string,
     name: string,
@@ -238,6 +308,9 @@ describe("C8 Supplier Risk Scorecard", () => {
               supplier_id: supplierId,
               score,
               tier,
+              top_factors: [],
+              top_evidence_articles: [],
+              computed_at: "2026-10-15T10:30:00Z",
               top_reasons: [],
               client_risk_features: null,
             }
