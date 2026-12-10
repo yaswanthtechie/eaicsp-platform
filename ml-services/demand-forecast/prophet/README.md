@@ -20,51 +20,51 @@ The project progressively evolves through five milestones.
 Complete System Architecture
 
                      DATA
-                       â”‚
-                       â–¼
+                       │
+                       ▼
                 Data Validation
-                       â”‚
-                       â–¼
+                       │
+                       ▼
                Feature Engineering
-                       â”‚
-          â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-          â–¼                         â–¼
+                       │
+          ┌────────────┴────────────┐
+          ▼                         ▼
       Prophet                    XGBoost
-          â”‚                         â”‚
-          â”‚                  Lag Features
-          â”‚                  Rolling Features
-          â”‚                         â”‚
-          â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
-                       â–¼
+          │                         │
+          │                  Lag Features
+          │                  Rolling Features
+          │                         │
+          └────────────┬────────────┘
+                       ▼
                     Ensemble
-                       â”‚
-                       â–¼
+                       │
+                       ▼
              Prediction Intervals
-                       â”‚
-                       â–¼
+                       │
+                       ▼
           Hierarchical Forecasting
-                       â”‚
-                       â–¼
-           SKU â†’ Category â†’ Region
-                       â”‚
-                       â–¼
+                       │
+                       ▼
+           SKU → Category → Region
+                       │
+                       ▼
                 Reconciliation
-                       â”‚
-          â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-          â–¼                         â–¼
+                       │
+          ┌────────────┴────────────┐
+          ▼                         ▼
        MLflow                    BentoML
       Tracking                    API
-                       â”‚
-                       â–¼
+                       │
+                       ▼
               Accuracy Monitoring
-                       â”‚
-                       â–¼
+                       │
+                       ▼
               Scenario Forecasting
-                       â”‚
-                       â–¼
+                       │
+                       ▼
            Automated Retraining
-                       â”‚
-                       â–¼
+                       │
+                       ▼
               Guardrail Promotion
 Technology Stack
 Technology	Purpose
@@ -100,47 +100,47 @@ The dataset frequency is monthly.
 Frequency: MS
 Project Structure
 prophet/
-â”‚
-â”œâ”€â”€ src/
-â”‚   â”œâ”€â”€ __init__.py
-â”‚   â”œâ”€â”€ accuracy_monitor.py
-â”‚   â”œâ”€â”€ automated_retraining.py
-â”‚   â”œâ”€â”€ bentoml_service.py
-â”‚   â”œâ”€â”€ data.py
-â”‚   â”œâ”€â”€ demo_accuracy_monitor.py
-â”‚   â”œâ”€â”€ demo_hierarchy.py
-â”‚   â”œâ”€â”€ ensemble.py
-â”‚   â”œâ”€â”€ evaluate.py
-â”‚   â”œâ”€â”€ external_regressors.py
-â”‚   â”œâ”€â”€ feature_importance.py
-â”‚   â”œâ”€â”€ hierarchy.py
-â”‚   â”œâ”€â”€ inference.py
-â”‚   â”œâ”€â”€ main.py
-â”‚   â”œâ”€â”€ mlflow_utils.py
-â”‚   â”œâ”€â”€ predict.py
-â”‚   â”œâ”€â”€ scenario_forecasting.py
-â”‚   â”œâ”€â”€ seasonal_naive.py
-â”‚   â”œâ”€â”€ sku_forecast.py
-â”‚   â”œâ”€â”€ train_prophet.py
-â”‚   â””â”€â”€ train_xgboost.py
-â”‚
-â”œâ”€â”€ models/
-â”‚   â””â”€â”€ promoted/
-â”‚       â”œâ”€â”€ prophet_model.json
-â”‚       â”œâ”€â”€ xgb_model.pkl
-â”‚       â”œâ”€â”€ ensemble_weights.json
-â”‚       â””â”€â”€ model_metadata.json
-â”‚
-â”œâ”€â”€ output/
-â”‚   â”œâ”€â”€ forecast.png
-â”‚   â””â”€â”€ prophet_model.json
-â”‚
-â”œâ”€â”€ tests/
-â”‚
-â”œâ”€â”€ mlruns/
-â”œâ”€â”€ mlflow.db
-â”œâ”€â”€ README.md
-â””â”€â”€ requirements.txt
+│
+├── src/
+│   ├── __init__.py
+│   ├── accuracy_monitor.py
+│   ├── automated_retraining.py
+│   ├── bentoml_service.py
+│   ├── data.py
+│   ├── demo_accuracy_monitor.py
+│   ├── demo_hierarchy.py
+│   ├── ensemble.py
+│   ├── evaluate.py
+│   ├── external_regressors.py
+│   ├── feature_importance.py
+│   ├── hierarchy.py
+│   ├── inference.py
+│   ├── main.py
+│   ├── mlflow_utils.py
+│   ├── predict.py
+│   ├── scenario_forecasting.py
+│   ├── seasonal_naive.py
+│   ├── sku_forecast.py
+│   ├── train_prophet.py
+│   └── train_xgboost.py
+│
+├── models/
+│   └── promoted/
+│       ├── prophet_model.json
+│       ├── xgb_model.pkl
+│       ├── ensemble_weights.json
+│       └── model_metadata.json
+│
+├── output/
+│   ├── forecast.png
+│   └── prophet_model.json
+│
+├── tests/
+│
+├── mlruns/
+├── mlflow.db
+├── README.md
+└── requirements.txt
 
 
 
@@ -184,44 +184,44 @@ weights rather than directly using the latest grid-search winner.
 
 
 
-Milestone 1 â€“ Production Forecasting Pipeline
+Milestone 1 – Production Forecasting Pipeline
 Objective
 
 Build a complete production-shaped forecasting pipeline instead of a simple:
 
 Dataset
-   â†“
+   ↓
 Model
-   â†“
+   ↓
 Prediction
 
 The system should support validation, multiple models, ensemble forecasting, uncertainty estimation, hierarchy reconciliation, model promotion, API serving, and experiment tracking.
 
 Milestone 1 Flow
 Raw Retail Data
-        â†“
+        ↓
 Data Validation
-        â†“
+        ↓
 Feature Engineering
-        â†“
+        ↓
 Prophet Training
         +
 XGBoost Training
-        â†“
+        ↓
 Model Evaluation
-        â†“
+        ↓
 Ensemble Forecasting
-        â†“
+        ↓
 Prediction Intervals
-        â†“
-SKU â†’ Category â†’ Region
-        â†“
+        ↓
+SKU → Category → Region
+        ↓
 Bottom-Up Reconciliation
-        â†“
+        ↓
 Promoted Models
-        â†“
+        ↓
 BentoML API
-        â†“
+        ↓
 MLflow Tracking
 1. Data Validation
 
@@ -291,9 +291,9 @@ Previous Sales
 Rolling Average
       +
 Season Information
-      â†“
+      ↓
 XGBoost
-      â†“
+      ↓
 Forecast
 4. Ensemble Forecasting
 
@@ -304,11 +304,11 @@ Formula:
 Final Forecast
 
 =
-(Prophet Prediction Ã— Prophet Weight)
+(Prophet Prediction × Prophet Weight)
 
 +
 
-(XGBoost Prediction Ã— XGBoost Weight)
+(XGBoost Prediction × XGBoost Weight)
 
 Example:
 
@@ -322,7 +322,7 @@ XGBoost Weight = 0.7
 
 Final forecast:
 
-(100 Ã— 0.3) + (120 Ã— 0.7)
+(100 × 0.3) + (120 × 0.7)
 
 The ensemble reduces dependence on a single model.
 
@@ -404,9 +404,9 @@ This is more useful than providing only a single prediction.
 The hierarchy is:
 
 SKU
- â†“
+ ↓
 Category
- â†“
+ ↓
 Region
 
 Example:
@@ -439,15 +439,15 @@ Region Forecast
 Flow:
 
 SKU Forecast
-    â†“
+    ↓
 Bottom-Up Aggregation
-    â†“
+    ↓
 Category Forecast
-    â†“
+    ↓
 Bottom-Up Aggregation
-    â†“
+    ↓
 Region Forecast
-    â†“
+    ↓
 Reconciliation Verification
 
 Implementation:
@@ -476,7 +476,7 @@ Promoted Prophet
 Promoted XGBoost
        +
 Promoted Ensemble Weights
-       â†“
+       ↓
 Production Forecast
 11. BentoML API
 
@@ -497,19 +497,19 @@ Example request:
 Flow:
 
 Client Request
-       â†“
+       ↓
 BentoML
-       â†“
+       ↓
 predict.py
-       â†“
+       ↓
 Load Promoted Models
-       â†“
+       ↓
 Prophet + XGBoost
-       â†“
+       ↓
 Ensemble
-       â†“
+       ↓
 Prediction Interval
-       â†“
+       ↓
 API Response
 
 Example response:
@@ -542,23 +542,23 @@ Milestone 1 Conclusion
 Milestone 1 implements the complete production forecasting architecture.
 
 Retail Data
-    â†“
+    ↓
 Data Validation
-    â†“
+    ↓
 Prophet
     +
 XGBoost Feature Engineering
-    â†“
+    ↓
 Prophet + XGBoost Ensemble
-    â†“
+    ↓
 Prediction Intervals
-    â†“
-SKU â†’ Category â†’ Region Reconciliation
-    â†“
+    ↓
+SKU → Category → Region Reconciliation
+    ↓
 Promoted Model Bundle
-    â†“
+    ↓
 BentoML API
-    â†“
+    ↓
 MLflow Tracking
 
 Status:
@@ -567,7 +567,7 @@ Milestone 1: COMPLETED
 
 
 
-Milestone 2 â€“ External Regressors
+Milestone 2 – External Regressors
 Objective
 
 Improve forecasting by incorporating external factors.
@@ -581,13 +581,13 @@ Milestone 2 Flow
 Historical Sales
        +
 External Factors
-       â†“
+       ↓
 Feature Engineering
-       â†“
+       ↓
 Prophet + Regressors
        +
 XGBoost + Regressors
-       â†“
+       ↓
 Ensemble Forecast
 1. Holiday Feature
 is_holiday
@@ -596,8 +596,8 @@ Represents whether a date is associated with a holiday period.
 
 Example:
 
-Normal Month â†’ 0
-Holiday Month â†’ 1
+Normal Month → 0
+Holiday Month → 1
 2. Promotion Feature
 promotion
 
@@ -687,16 +687,16 @@ Milestone 2 Conclusion
 
 External regressors were technically integrated successfully.
 
-Holiday Feature        âœ“
-Promotion Feature      âœ“
-Weather Index          âœ“
-Prophet Integration    âœ“
-XGBoost Integration    âœ“
-Accuracy Comparison    âœ“
+Holiday Feature        ✓
+Promotion Feature      ✓
+Weather Index          ✓
+Prophet Integration    ✓
+XGBoost Integration    ✓
+Accuracy Comparison    ✓
 
 The current dataset did not show accuracy improvement.
 
-Milestone 2 â€“ External Regressors:
+Milestone 2 – External Regressors:
 External regressors (is_holiday, promotion, and weather_index)
 were implemented and evaluated. They did not improve forecasting
 accuracy on the current dataset, so the promoted R5 production
@@ -708,7 +708,7 @@ Prophet models.
 
 
 
-Milestone 3 â€“ Forecast Accuracy Monitoring
+Milestone 3 – Forecast Accuracy Monitoring
 Objective
 
 Monitor forecast quality after predictions are generated.
@@ -719,19 +719,19 @@ Track predicted values against actual values
 as actual sales arrive.
 Milestone 3 Flow
 Forecast Generated
-       â†“
+       ↓
 Predicted Values Stored
-       â†“
+       ↓
 Actual Sales Arrive
-       â†“
+       ↓
 Predicted vs Actual Comparison
-       â†“
+       ↓
 Error Calculation
-       â†“
+       ↓
 Rolling MAPE
-       â†“
+       ↓
 Threshold Check
-       â†“
+       ↓
 Alert Generation
 Monitoring Metrics
 
@@ -774,13 +774,13 @@ Current Monitoring Status
 
 Implemented:
 
-âœ“ Predicted vs Actual comparison
-âœ“ MAPE calculation
-âœ“ RMSE calculation
-âœ“ Rolling MAPE
-âœ“ Accuracy degradation detection
-âœ“ Alert generation
-âœ“ Demo execution
+✓ Predicted vs Actual comparison
+✓ MAPE calculation
+✓ RMSE calculation
+✓ Rolling MAPE
+✓ Accuracy degradation detection
+✓ Alert generation
+✓ Demo execution
 
 Implementation files:
 
@@ -791,19 +791,19 @@ Milestone 3 Conclusion
 The monitoring module simulates the production lifecycle where actual values arrive after predictions.
 
 Forecast
-   â†“
+   ↓
 Actual Data Arrival
-   â†“
+   ↓
 Error Measurement
-   â†“
+   ↓
 Rolling Accuracy Monitoring
-   â†“
+   ↓
 Alert
 
 Status:
 
 Milestone 3: COMPLETED
-Milestone 4 â€“ Scenario Forecasting
+Milestone 4 – Scenario Forecasting
 Objective
 
 Allow users to simulate future business conditions and observe how forecasts change.
@@ -858,18 +858,18 @@ The model then predicts again.
 
 Scenario Forecasting Flow
 Future Dates
-      â”‚
-      â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-      â–¼               â–¼
+      │
+      ├───────────────┐
+      ▼               ▼
 Baseline Conditions   Scenario Conditions
-      â”‚               â”‚
-      â–¼               â–¼
+      │               │
+      ▼               ▼
 Baseline Forecast     Scenario Forecast
-      â”‚               â”‚
-      â””â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”˜
-              â–¼
+      │               │
+      └───────┬───────┘
+              ▼
        Compare Forecasts
-              â–¼
+              ▼
       Difference Analysis
 Example Output
 ========== BASELINE VS PROMOTION SCENARIO ==========
@@ -945,9 +945,9 @@ Example:
 So:
 
 Actual Value
-     â‰ 
+     ≠
 Baseline Forecast
-     â‰ 
+     ≠
 Scenario Forecast
 Milestone 4 Implementation
 
@@ -958,13 +958,13 @@ src/scenario_forecasting.py
 The module:
 
 Creates baseline future conditions
-          â†“
+          ↓
 Creates modified scenario conditions
-          â†“
+          ↓
 Runs forecasting for both
-          â†“
+          ↓
 Compares results
-          â†“
+          ↓
 Calculates forecast difference
 Milestone 4 Conclusion
 
@@ -984,7 +984,7 @@ Scenario promotion sizes are illustrative and should not be interpreted as preci
 Status:
 
 Milestone 4: COMPLETED
-Milestone 5 â€“ Automated Retraining with Guardrails
+Milestone 5 – Automated Retraining with Guardrails
 Objective
 
 Automatically retrain forecasting models using new historical data.
@@ -996,20 +996,20 @@ A newly trained model should only replace the production model if it performs be
 The system follows:
 
 Retrain
-   â†“
+   ↓
 Validate
-   â†“
+   ↓
 Compare With Current Production Model
-   â†“
+   ↓
 Promote Only If Better
 Why Guardrails Are Required
 
 Without guardrails:
 
 New Data
-   â†“
+   ↓
 Retrain
-   â†“
+   ↓
 Automatically Replace Production Model
 
 This is risky.
@@ -1019,18 +1019,18 @@ The new model may perform worse.
 With guardrails:
 
 New Data
-   â†“
+   ↓
 Retrain Candidate
-   â†“
+   ↓
 Evaluate on Held-Out Validation Data
-   â†“
+   ↓
 Compare With Production Model
-   â†“
+   ↓
 Better?
-   â”‚
- â”Œâ”€â”´â”€â”€â”€â”€â”€â”€â”
+   │
+ ┌─┴──────┐
 Yes       No
- â”‚         â”‚
+ │         │
 Promote   Reject
 Sliding Window Retraining
 
@@ -1083,7 +1083,7 @@ the only change required  the serving code already supplies the columns.
 Next retraining cycle:
 
        Window moves forward
-              â†“
+              ↓
 
 |--------------------------|------------|
        Training              Validation
@@ -1115,27 +1115,27 @@ The simulation performs yearly retraining cycles across historical data.
 
 R5 Retraining Flow
 Historical Data
-       â†“
+       ↓
 Select Latest Sliding Window
-       â†“
+       ↓
 120 Month Training Window
        +
 12 Month Validation Window
-       â†“
+       ↓
 Train Prophet
        +
 Train XGBoost
-       â†“
+       ↓
 Generate Validation Predictions
-       â†“
+       ↓
 Ensemble Weight Grid Search
-       â†“
+       ↓
 Select Best Candidate
-       â†“
+       ↓
 Compare With Production Baseline
-       â†“
+       ↓
 Promote / Reject
-       â†“
+       ↓
 Log Everything in MLflow
 Ensemble Weight Auto-Tuning
 
@@ -1187,17 +1187,17 @@ Grid Search Flow
 Prophet Prediction
         +
 XGBoost Prediction
-        â”‚
-        â–¼
+        │
+        ▼
   11 Weight Combinations
-        â”‚
-        â–¼
+        │
+        ▼
 Validation Evaluation
-        â”‚
-        â–¼
+        │
+        ▼
 MAPE + RMSE Comparison
-        â”‚
-        â–¼
+        │
+        ▼
 Best Weight Selected
 MLflow Logging
 
@@ -1307,19 +1307,19 @@ is_better_model(
 Decision logic:
 
 If no production model exists
-        â†“
+        ↓
 Promote first candidate
 
 Otherwise:
 
 New MAPE < Old MAPE
-        â†“
+        ↓
 Promote
 
 If MAPE is tied:
 
 New RMSE < Old RMSE
-        â†“
+        ↓
 Promote
 
 Otherwise:
@@ -1327,20 +1327,20 @@ Otherwise:
 Reject
 Promotion Logic
 Candidate Model
-       â”‚
-       â–¼
+       │
+       ▼
 Validation MAPE / RMSE
-       â”‚
-       â–¼
+       │
+       ▼
 Current Production MAPE / RMSE
-       â”‚
-       â–¼
+       │
+       ▼
 Is Candidate Better?
-       â”‚
-   â”Œâ”€â”€â”€â”´â”€â”€â”€â”€â”
-   â”‚        â”‚
+       │
+   ┌───┴────┐
+   │        │
   YES       NO
-   â”‚        â”‚
+   │        │
 Promote    Reject
 Promoted Model Storage
 
@@ -1414,17 +1414,17 @@ Why This Is Important
 Bad automated retraining:
 
 Retrain Every Year
-       â†“
+       ↓
 Always Replace Model
 
 Current implementation:
 
 Retrain Every Year
-       â†“
+       ↓
 Evaluate on Validation Data
-       â†“
+       ↓
 Compare With Incumbent
-       â†“
+       ↓
 Only Promote If Better
 
 This is the main guardrail implemented in Milestone 5.
@@ -1433,45 +1433,45 @@ Milestone 5 Components
 
 Implemented:
 
-âœ“ Sliding-window retraining
-âœ“ 120-month training window
-âœ“ 12-month held-out validation window
-âœ“ Yearly retraining simulation
-âœ“ Prophet retraining
-âœ“ XGBoost retraining
-âœ“ Training-only residual calculation
-âœ“ Ensemble weight grid search
-âœ“ 11 weight combinations
-âœ“ Validation-based winner selection
-âœ“ Incumbent model comparison
-âœ“ Auto-promotion
-âœ“ Model rejection
-âœ“ Promoted model storage
-âœ“ MLflow parent runs
-âœ“ MLflow nested grid-search runs
-âœ“ Promotion status logging
-âœ“ Grid search artifact logging
-âœ“ Multiple retraining cycles demonstrated
+✓ Sliding-window retraining
+✓ 120-month training window
+✓ 12-month held-out validation window
+✓ Yearly retraining simulation
+✓ Prophet retraining
+✓ XGBoost retraining
+✓ Training-only residual calculation
+✓ Ensemble weight grid search
+✓ 11 weight combinations
+✓ Validation-based winner selection
+✓ Incumbent model comparison
+✓ Auto-promotion
+✓ Model rejection
+✓ Promoted model storage
+✓ MLflow parent runs
+✓ MLflow nested grid-search runs
+✓ Promotion status logging
+✓ Grid search artifact logging
+✓ Multiple retraining cycles demonstrated
 Milestone 5 Conclusion
 
 The automated retraining system successfully implements production guardrails.
 
 New Historical Data
-       â†“
+       ↓
 Sliding Window
-       â†“
+       ↓
 Candidate Model Training
-       â†“
+       ↓
 Held-Out Validation
-       â†“
+       ↓
 Grid Search
-       â†“
+       ↓
 Best Candidate
-       â†“
+       ↓
 Compare With Incumbent
-       â”‚
-   â”Œâ”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”
-   â–¼          â–¼
+       │
+   ┌───┴──────┐
+   ▼          ▼
 PROMOTE      REJECT
 
 Most importantly:
@@ -1492,57 +1492,57 @@ Milestone 4	Scenario Forecasting	Completed
 Milestone 5	Automated Retraining with Guardrails	Completed
 Complete Final Pipeline
                          RETAIL DATA
-                             â”‚
-                             â–¼
+                             │
+                             ▼
                       DATA VALIDATION
-                             â”‚
-                             â–¼
+                             │
+                             ▼
                      FEATURE ENGINEERING
-                             â”‚
-                â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-                â–¼                         â–¼
+                             │
+                ┌────────────┴────────────┐
+                ▼                         ▼
              PROPHET                   XGBOOST
-                â”‚                         â”‚
-                â”‚                         â”‚
-                â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
-                             â–¼
+                │                         │
+                │                         │
+                └────────────┬────────────┘
+                             ▼
                          ENSEMBLE
-                             â”‚
-                             â–¼
+                             │
+                             ▼
                   PREDICTION INTERVALS
-                             â”‚
-                             â–¼
+                             │
+                             ▼
                  HIERARCHICAL FORECASTING
-                             â”‚
-                             â–¼
-                   SKU â†’ CATEGORY â†’ REGION
-                             â”‚
-                             â–¼
+                             │
+                             ▼
+                   SKU → CATEGORY → REGION
+                             │
+                             ▼
                       RECONCILIATION
-                             â”‚
-                             â–¼
+                             │
+                             ▼
                       MODEL PROMOTION
-                             â”‚
-                             â–¼
+                             │
+                             ▼
                         BENTOML API
-                             â”‚
-                             â–¼
+                             │
+                             ▼
                      MLFLOW TRACKING
-                             â”‚
-                             â–¼
+                             │
+                             ▼
                   FORECAST ACCURACY MONITORING
-                             â”‚
-                             â–¼
+                             │
+                             ▼
                      SCENARIO FORECASTING
-                             â”‚
-                             â–¼
+                             │
+                             ▼
                     AUTOMATED RETRAINING
-                             â”‚
-                             â–¼
+                             │
+                             ▼
                   VALIDATION-BASED GUARDRAILS
-                             â”‚
-                  â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-                  â–¼                     â–¼
+                             │
+                  ┌──────────┴──────────┐
+                  ▼                     ▼
                PROMOTE                REJECT
 Running the Main Pipeline
 python -m src.main
@@ -1570,39 +1570,39 @@ The project evolved from a basic forecasting model into a production-oriented de
 Initial architecture:
 
 Dataset
-   â†“
+   ↓
 Model
-   â†“
+   ↓
 Prediction
 
 Final architecture:
 
 Dataset
-   â†“
+   ↓
 Validation
-   â†“
+   ↓
 Feature Engineering
-   â†“
+   ↓
 Prophet + XGBoost
-   â†“
+   ↓
 Ensemble Optimization
-   â†“
+   ↓
 Prediction Intervals
-   â†“
+   ↓
 Hierarchical Reconciliation
-   â†“
+   ↓
 Promoted Model Storage
-   â†“
+   ↓
 API Serving
-   â†“
+   ↓
 MLflow Tracking
-   â†“
+   ↓
 Accuracy Monitoring
-   â†“
+   ↓
 Scenario Forecasting
-   â†“
+   ↓
 Automated Retraining
-   â†“
+   ↓
 Validation Guardrails
 
 ## Round 9-11, Multi horizon forecasting (Track A, Milestone 1)
@@ -1661,7 +1661,7 @@ Do the Round 6-8 external regressors (`is_holiday`, `promotion`, `weather_index`
 
 * **Rolling-origin backtest:** 5 cutoffs from June 2011 to June 2015, each forecasting the next 12 months using a model trained only on data before the cutoff. This gives **60 scored months** across the study.
 * **Experiments:** all regressors (baseline); each regressor removed individually; and no regressors at all (plain Prophet).
-* **Noise band:** the baseline was re-run using 5 different random draws of `weather_index`. Baseline MAPE varied by approximately **0.05 percentage points** due to the random feature alone. Therefore, an ablation effect must exceed the full **Â±0.05pp noise band** to be considered measurable in this study.
+* **Noise band:** the baseline was re-run using 5 different random draws of `weather_index`. Baseline MAPE varied by approximately **0.05 percentage points** due to the random feature alone. Therefore, an ablation effect must exceed the full **±0.05pp noise band** to be considered measurable in this study.
 * **Unrounded metrics:** MAPE and RMSE were kept unrounded during calculations so small differences were not lost or changed by rounding.
 * **MLflow:** every experiment is logged under the `demand_forecast_regressor_ablation` experiment.
 * **Artifacts:** results are saved to `models/regressor_ablation/ablation_results.csv` and `models/regressor_ablation/noise_band.csv`.
@@ -1672,7 +1672,7 @@ Mean metrics across the 5 rolling-origin cutoffs:
 
 | Configuration                     |      MAPE | Change vs baseline | Verdict          |
 | --------------------------------- | --------: | -----------------: | ---------------- |
-| Baseline, all regressors          |     4.51% |                  â€” | Reference        |
+| Baseline, all regressors          |     4.51% |                  — | Reference        |
 | Remove `is_holiday`               |     4.52% |            +0.01pp | Within noise     |
 | Remove `promotion`                |     4.46% |            -0.04pp | Within noise     |
 | Remove `weather_index`            |     4.55% |            +0.04pp | Within noise     |
@@ -1682,7 +1682,7 @@ Mean metrics across the 5 rolling-origin cutoffs:
 
 **None of the three regressors has a measurable effect on accuracy in this study.**
 
-Removing any individual regressor, or removing all three regressors, changed MAPE by less than the Â±0.05pp noise band. Therefore, this experiment does **not provide sufficient evidence that any of the three external regressors adds independent predictive value** over plain Prophet on this dataset.
+Removing any individual regressor, or removing all three regressors, changed MAPE by less than the ±0.05pp noise band. Therefore, this experiment does **not provide sufficient evidence that any of the three external regressors adds independent predictive value** over plain Prophet on this dataset.
 
 The result is consistent with the current construction of the regressors:
 
@@ -1708,11 +1708,11 @@ The result is consistent with the current construction of the regressors:
 ### Verification
 
 * `python -m src.regressor_ablation` completed successfully.
-* `python -m pytest -q` â†’ **83 passed**.
+* `python -m pytest -q` → **83 passed**.
 
 
 
-Milestone 1 â€” Prediction Interval Calibration
+Milestone 1 — Prediction Interval Calibration
 
 Objective
 
@@ -1751,37 +1751,37 @@ The evaluation process is:
 Historical Data
 
 
-  â†“
+  ↓
 
 Rolling-Origin Backtesting
 
 
-  â†“
+  ↓
 
 Calibration Windows
 
-  â†“
+  ↓
 
 
 Held-Out Evaluation Windows
 
 
-  â†“
+  ↓
 
 
 Measure Interval Coverage
 
-  â†“
+  ↓
 
 
 Conformal Calibration
 
-  â†“
+  ↓
 
 
 Measure Coverage Again
 
-  â†“
+  ↓
 
 
 Compare Before vs After
@@ -1885,7 +1885,7 @@ tests/test_conformal_calibration.py
 
 The conformal calibration and interval evaluation logic is integrated into the multi-horizon forecasting evaluation pipeline.
 
-Milestone 2 â€” Intermittent Demand Forecasting
+Milestone 2 — Intermittent Demand Forecasting
 
 Objective
 
@@ -1897,28 +1897,28 @@ Demand Classification
 
 Two metrics are used:
 
-ADI â€” Average Demand Interval
+ADI — Average Demand Interval
 
 ADI measures how frequently non-zero demand occurs.
 
 ADI = Number of observations / Number of non-zero observations
 
-CVÂ² â€” Squared Coefficient of Variation
+CV² — Squared Coefficient of Variation
 
-CVÂ² measures the variability of non-zero demand.
+CV² measures the variability of non-zero demand.
 
-CVÂ² = (standard deviation / mean)Â²
+CV² = (standard deviation / mean)²
 
 The classification thresholds are:
 
 ADI threshold = 1.32
 
-CVÂ² threshold = 0.49
+CV² threshold = 0.49
 
-The demand types are classified using ADI and CVÂ²:
+The demand types are classified using ADI and CV²:
 
 
-            CVÂ²
+            CV²
 
              |
       Erratic|   Lumpy
@@ -1992,7 +1992,7 @@ Lumpy demand
 
 Example Result
 
-sku_id   classification   ADI   CVÂ²       Croston MASE   Naive MASE   Selected   Selected Test MASE
+sku_id   classification   ADI   CV²       Croston MASE   Naive MASE   Selected   Selected Test MASE
 
 SKU002   intermittent     3.0   0.055556   0.758170       1.470588     Croston    0.867556
 
@@ -2036,7 +2036,7 @@ The intermittent-demand pipeline supports:
 
 ADI calculation
 
-CVÂ² calculation
+CV² calculation
 
 Demand classification
 
@@ -2050,7 +2050,7 @@ Croston vs naive evaluation
 
 Automatic model routing
 
-Milestone 3 â€” Cold-Start Forecasting
+Milestone 3 — Cold-Start Forecasting
 
 Objective
 
@@ -2093,37 +2093,37 @@ For each existing SKU:
 Full SKU History
 
 ```
-   â†“
+   ↓
 ```
 
 Hide Last 3 Periods
 
 
-   â†“
+   ↓
 
 
 Pretend SKU Is New
 
 
-   â†“
+   ↓
 
 
 Find Similar Existing SKUs
 
 
-   â†“
+   ↓
 
 
 Use only peer history before the hidden window
 
 
-   â†“
+   ↓
 
 
 Forecast Hidden Periods
 
 
-   â†“
+   ↓
 
 
 Compare With Actual Hidden Demand
@@ -2241,7 +2241,7 @@ python -m src.intermittent_demand
 
 python -m src.cold_start
 
-## Round 14: Business Backtest â€” Does a Better Forecast Save Money?
+## Round 14: Business Backtest — Does a Better Forecast Save Money?
 
 ### The question
 
