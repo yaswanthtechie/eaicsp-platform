@@ -330,3 +330,4 @@ Do not claim that the ensemble saves money unless the simulation results support
 -  Holding-cost assumptions are documented.
 -  Tests cover reorder logic, lead time, inventory depletion, and metric calculations.
 -  A plain-English summary explains the business impact and identifies where forecasting improvements do not help.
+
