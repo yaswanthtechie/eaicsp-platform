@@ -204,6 +204,8 @@ export function useWebSocket({
   }, [onError]);
 
   const retryConnection = useCallback(() => {
+    if (!url) return;
+
     retryCountRef.current = 0;
     lastAuthRefreshAtRef.current = null;
     setFailed(false);
@@ -227,7 +229,7 @@ export function useWebSocket({
 
     intentionalCloseRef.current = false;
     connectRef.current?.();
-  }, []);
+  }, [url]);
 
   useEffect(() => {
     if (!url) {

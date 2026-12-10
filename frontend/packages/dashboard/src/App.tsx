@@ -101,6 +101,8 @@ function canAccessSupplierScorecard(role: unknown): boolean {
   return role === "ceo" || role === "warehouse_manager";
 }
 
+const canAccessIncidents = canAccessSupplierScorecard;
+
 function mockRoleFromUrl(): string {
   return (
     new URLSearchParams(window.location.search).get("role") ?? mockUser.role
@@ -445,7 +447,7 @@ function DashboardApp({
             Supplier Risk Scorecard
           </Link>
         )}
-        {canAccessSupplierScorecard(
+        {canAccessIncidents(
           USE_MOCK_AUTH ? mockRoleFromUrl() : role,
         ) && (
           <Link
@@ -882,6 +884,28 @@ function App() {
   const pendingAlertsRef = useRef<AlertMessage[]>([]);
   const alertFlushTimerRef = useRef<number | null>(null);
 
+  const resetLiveData = useCallback(() => {
+    if (alertFlushTimerRef.current !== null) {
+      window.cancelAnimationFrame(alertFlushTimerRef.current);
+      alertFlushTimerRef.current = null;
+    }
+    pendingAlertsRef.current = [];
+    latestEtaRef.current.clear();
+    setAlerts([]);
+    setInventoryUpdates([]);
+    setIncidents([]);
+  }, []);
+
+  const sessionRole = authSession?.role;
+  const previousRoleRef = useRef(sessionRole);
+
+  useEffect(() => {
+    if (previousRoleRef.current !== sessionRole) {
+      previousRoleRef.current = sessionRole;
+      resetLiveData();
+    }
+  }, [sessionRole, resetLiveData]);
+
   const handleMessage = useCallback(
     (data: WebSocketMessage | IncidentEvent) => {
       if ("event_type" in data) {
@@ -1126,6 +1150,7 @@ function App() {
     await clearUserData();
     clearAuthSession();
     setAuthSession(null);
+    resetLiveData();
     setAuthError("");
 
     if (sessionToLogout) {
@@ -1161,7 +1186,7 @@ function App() {
           <Route
             path="/incidents"
             element={
-              canAccessSupplierScorecard(mockRoleFromUrl()) ? (
+              canAccessIncidents(mockRoleFromUrl()) ? (
                 <Suspense fallback={<Skeleton />}>
                   <Incidents
                     incidents={incidents}
@@ -1232,7 +1257,7 @@ function App() {
         <Route
           path="/incidents"
           element={
-            canAccessSupplierScorecard(authSession.role) ? (
+            canAccessIncidents(authSession.role) ? (
               <Suspense fallback={<Skeleton />}>
                 <Incidents
                   incidents={incidents}
