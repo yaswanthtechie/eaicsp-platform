@@ -413,3 +413,167 @@ def test_main_env_resolution(
     # Verify the validator engine was initialized using the injected path
     mock_validator.assert_called_once()
     assert mock_validator.call_args[0][0] == str(resolved_path)
+
+
+# --- Tests for `diff` Subcommand ---
+
+@pytest.fixture
+def mock_diff_args() -> list[str]:
+    return [
+        "diff",
+        "--current", "current.csv",
+        "--previous", "previous.csv",
+        "--config", "load_diff.yaml",
+    ]
+
+
+@pytest.fixture
+def mock_diff_report() -> MagicMock:
+    report = MagicMock()
+    report.status = "PASS"
+    report.counts = {"fail": 0, "warn": 0, "info": 0}
+    report.to_json.return_value = '{"status": "PASS"}'
+    report.to_markdown.return_value = "# Load Diff Report\n\n- **Status:** `PASS`"
+    return report
+
+
+def test_parse_args_diff_defaults():
+    """Verifies default arguments for the `diff` subcommand."""
+    args = validate_cli.parse_args(["diff", "--current", "curr.csv"])
+    assert args.command == "diff"
+    assert args.current == Path("curr.csv")
+    assert args.previous is None
+    assert args.spec is None
+    assert args.config.name == "load_diff.yaml"
+    assert args.output_json is None
+    assert args.output_md is None
+    assert args.log_to_file is False
+
+
+def test_parse_args_diff_all_flags():
+    """Verifies all optional flags for the `diff` subcommand."""
+    args = validate_cli.parse_args([
+        "diff",
+        "--current", "curr.csv",
+        "--previous", "prev.csv",
+        "--spec", "spec.yaml",
+        "--config", "custom_diff.yaml",
+        "--output-json", "out.json",
+        "--output-md", "out.md",
+        "--log-to-file",
+        "--env", "prod",
+    ])
+    assert args.command == "diff"
+    assert args.current == Path("curr.csv")
+    assert args.previous == Path("prev.csv")
+    assert args.spec == Path("spec.yaml")
+    assert args.config == Path("custom_diff.yaml")
+    assert args.output_json == Path("out.json")
+    assert args.output_md == Path("out.md")
+    assert args.log_to_file is True
+    assert args.env == "prod"
+
+
+def test_parse_args_reads_sys_argv_when_none(monkeypatch):
+    """Covers the `args is None` fallback to `sys.argv[1:]`."""
+    monkeypatch.setattr("sys.argv", ["validate_cli.py", "diff", "--current", "curr.csv"])
+    args = validate_cli.parse_args(None)
+    assert args.command == "diff"
+    assert args.current == Path("curr.csv")
+
+
+@patch("pathlib.Path.is_file", return_value=False)
+def test_main_diff_config_not_file(mock_is_file, mock_diff_args):
+    """Returns EXIT_TOOL_ERROR if the resolved diff config file does not exist."""
+    assert validate_cli.main(mock_diff_args) == validate_cli.EXIT_TOOL_ERROR
+
+
+@patch("pathlib.Path.is_file", side_effect=[True, False])
+def test_main_diff_current_not_file(mock_is_file, mock_diff_args):
+    """Returns EXIT_TOOL_ERROR if the current CSV file does not exist."""
+    assert validate_cli.main(mock_diff_args) == validate_cli.EXIT_TOOL_ERROR
+
+
+@patch("pathlib.Path.is_file", return_value=True)
+@patch("data_validator.validate_cli.LoadDiffConfig.from_yaml")
+@patch("data_validator.validate_cli.LoadDiffer")
+def test_main_diff_pass_without_outputs(
+        mock_differ_cls, mock_from_yaml, mock_is_file, mock_diff_args, mock_diff_report, capsys
+):
+    """Covers PASS path when neither --output-json nor --output-md is provided."""
+    mock_differ = MagicMock()
+    mock_differ.compare_files.return_value = mock_diff_report
+    mock_differ_cls.return_value = mock_differ
+
+    assert validate_cli.main(mock_diff_args) == validate_cli.EXIT_SUCCESS
+    mock_from_yaml.assert_called_once()
+    mock_differ.compare_files.assert_called_once_with(
+        current_path=Path("current.csv"),
+        previous_path=Path("previous.csv"),
+    )
+    captured = capsys.readouterr()
+    assert "# Load Diff Report" in captured.out
+
+
+@patch("data_validator.validate_cli.resolve_env_path")
+@patch("data_validator.validate_cli.LoadDiffConfig.from_yaml")
+@patch("data_validator.validate_cli.LoadDiffer")
+def test_main_diff_pass_writes_json_and_md(
+        mock_differ_cls, mock_from_yaml, mock_resolve, mock_diff_report, tmp_path
+):
+    """Covers writing both JSON and Markdown reports using isolated temp paths."""
+    cfg_file = tmp_path / "load_diff.yaml"
+    cfg_file.write_text("load_diff: {}", encoding="utf-8")
+    curr_file = tmp_path / "current.csv"
+    curr_file.write_text("a,b\n1,2\n", encoding="utf-8")
+    out_json = tmp_path / "reports" / "diff.json"
+    out_md = tmp_path / "reports" / "diff.md"
+
+    mock_resolve.return_value = cfg_file
+    mock_differ = MagicMock()
+    mock_differ.compare_files.return_value = mock_diff_report
+    mock_differ_cls.return_value = mock_differ
+
+    args = [
+        "diff",
+        "--current", str(curr_file),
+        "--config", str(cfg_file),
+        "--output-json", str(out_json),
+        "--output-md", str(out_md),
+    ]
+    assert validate_cli.main(args) == validate_cli.EXIT_SUCCESS
+    assert out_json.read_text(encoding="utf-8") == '{"status": "PASS"}'
+    assert out_md.read_text(encoding="utf-8") == "# Load Diff Report\n\n- **Status:** `PASS`"
+
+
+@patch("pathlib.Path.is_file", return_value=True)
+@patch("data_validator.validate_cli.LoadDiffConfig.from_yaml")
+@patch("data_validator.validate_cli.LoadDiffer")
+def test_main_diff_fail_returns_validation_failed(
+        mock_differ_cls, mock_from_yaml, mock_is_file, mock_diff_args, mock_diff_report
+):
+    """Returns EXIT_VALIDATION_FAILED when report.status is FAIL."""
+    mock_diff_report.status = "FAIL"
+    mock_diff_report.counts = {"fail": 2, "warn": 1, "info": 0}
+    mock_differ = MagicMock()
+    mock_differ.compare_files.return_value = mock_diff_report
+    mock_differ_cls.return_value = mock_differ
+
+    assert validate_cli.main(mock_diff_args) == validate_cli.EXIT_VALIDATION_FAILED
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ValueError("Invalid config"),
+        OSError("Read failure"),
+        pd.errors.EmptyDataError("Empty CSV"),
+        pd.errors.ParserError("Malformed CSV"),
+    ],
+)
+@patch("pathlib.Path.is_file", return_value=True)
+@patch("data_validator.validate_cli.LoadDiffConfig.from_yaml")
+def test_main_diff_execution_errors(mock_from_yaml, mock_is_file, mock_diff_args, exc):
+    """Returns EXIT_TOOL_ERROR for expected parsing, value, and I/O errors."""
+    mock_from_yaml.side_effect = exc
+    assert validate_cli.main(mock_diff_args) == validate_cli.EXIT_TOOL_ERROR
