@@ -18,7 +18,7 @@ Strictly adheres to:
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import logging
 import re
@@ -28,6 +28,13 @@ import redis.asyncio as aioredis
 
 from app.core.config import settings
 from app.schemas.analytics import (
+    ClientKpiResponse,
+    ClientKpis,
+    ClientLoadStatus,
+    StockCoverItem,
+    StockCoverKpi,
+    SupplierOnTimeKpi,
+    UnitsSoldKpi,
     FillRateKpi,
     FiltersApplied,
     KpiDashboardResponse,
@@ -632,3 +639,232 @@ class AnalyticsKpiService:
 
 # Singleton service instance
 analytics_kpi_service = AnalyticsKpiService()
+
+
+# ---------------------------------------------------------------------------
+# Client data KPIs (#370), per contracts/openapi/analytics-client-kpis.yaml
+# ---------------------------------------------------------------------------
+
+CANONICAL_SKU_RE = re.compile(r"^SKU-\d{6}$")
+STOCK_COVER_THRESHOLD_DAYS = 7
+UNTRUSTED_PENDING_REASON = "Quality checks have not finished for this load."
+
+
+class ClientLoadReportUnavailableError(Exception):
+    """Postgres client_ingest_reports could not be read; the route returns 503."""
+
+
+def _previous_month(month_start: date) -> date:
+    return (month_start.replace(day=1) - timedelta(days=1)).replace(day=1)
+
+
+def _as_date(value: Any) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
+
+class ClientKpiService:
+    """KPIs from Vivek's client ClickHouse tables (#362) plus the latest load status (#363)."""
+
+    def __init__(
+        self,
+        clickhouse_client_factory: Callable[[], Any] | None = None,
+        postgres_connect: Callable[[], Any] | None = None,
+    ):
+        self._clickhouse_client_factory = clickhouse_client_factory
+        self._postgres_connect = postgres_connect
+
+    def get_clickhouse_client(self) -> Any:
+        if self._clickhouse_client_factory is not None:
+            return self._clickhouse_client_factory()
+        return AnalyticsKpiService().get_clickhouse_client()
+
+    def get_postgres_connection(self) -> Any:
+        if self._postgres_connect is not None:
+            return self._postgres_connect()
+        if not settings.CLIENT_INGEST_DATABASE_URL:
+            raise ClientLoadReportUnavailableError("CLIENT_INGEST_DATABASE_URL is not set")
+
+        import psycopg
+
+        return psycopg.connect(
+            settings.CLIENT_INGEST_DATABASE_URL,
+            connect_timeout=5,
+            options="-c statement_timeout=10000",
+        )
+
+    # --- Postgres: latest load ------------------------------------------
+
+    def _latest_load_sync(self) -> ClientLoadStatus | None:
+        conn = self.get_postgres_connection()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT run_id::text, created_at, trusted, untrusted_reason
+                    FROM client_ingest_reports
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT 1
+                    """
+                )
+                row = cur.fetchone()
+        finally:
+            conn.close()
+
+        if row is None:
+            return None
+        run_id, created_at, trusted, reason = row
+        is_trusted = trusted is True
+        if is_trusted:
+            reason = None
+        elif not reason:
+            reason = UNTRUSTED_PENDING_REASON
+        loaded_at = created_at.isoformat() if isinstance(created_at, datetime) else str(created_at)
+        return ClientLoadStatus(
+            run_id=str(run_id),
+            load_date=_as_date(created_at).isoformat(),
+            loaded_at=loaded_at,
+            trusted=is_trusted,
+            reason=reason,
+        )
+
+    def _latest_load(self) -> ClientLoadStatus | None:
+        try:
+            return self._latest_load_sync()
+        except ClientLoadReportUnavailableError:
+            raise
+        except Exception as exc:
+            # The table not existing yet means no load has ever run.
+            if getattr(exc, "sqlstate", None) == "42P01":
+                return None
+            raise ClientLoadReportUnavailableError(type(exc).__name__) from exc
+
+    # --- ClickHouse: KPI values -----------------------------------------
+
+    @staticmethod
+    def _rows(result: Any) -> list[Any]:
+        return result.result_rows if hasattr(result, "result_rows") else (result or [])
+
+    def _stock_cover(self, client: Any) -> StockCoverKpi:
+        anchor = self._rows(client.query("SELECT count(), max(snapshot_date) FROM client_stock_cover"))
+        if not anchor or not anchor[0][0]:
+            return StockCoverKpi()
+        snapshot = _as_date(anchor[0][1])
+        rows = self._rows(client.query(
+            """
+            SELECT sku_id, warehouse_id, stock_cover_days
+            FROM client_stock_cover FINAL
+            WHERE snapshot_date = %(snapshot_date)s
+              AND stock_cover_days IS NOT NULL
+              AND stock_cover_days < %(threshold)s
+            ORDER BY stock_cover_days, sku_id, warehouse_id
+            """,
+            parameters={"snapshot_date": snapshot.isoformat(), "threshold": STOCK_COVER_THRESHOLD_DAYS},
+        ))
+        items: list[StockCoverItem] = []
+        skipped = 0
+        for sku_id, warehouse_id, days in rows:
+            if not (CANONICAL_SKU_RE.match(str(sku_id)) and CANONICAL_WAREHOUSE_RE.match(str(warehouse_id))):
+                skipped += 1
+                continue
+            items.append(StockCoverItem(
+                sku_id=str(sku_id), warehouse_id=str(warehouse_id), days=round(max(0.0, float(days)), 2)
+            ))
+        if skipped:
+            logger.warning("client_stock_cover: skipped %d rows with non-canonical IDs", skipped)
+        return StockCoverKpi(
+            snapshot_date=snapshot.isoformat(),
+            count_under_threshold=len(items),
+            items=items,
+        )
+
+    def _supplier_on_time(self, client: Any) -> SupplierOnTimeKpi:
+        rows = self._rows(client.query(
+            """
+            SELECT metric_month, sum(on_time_pos), sum(received_pos)
+            FROM client_supplier_on_time FINAL
+            GROUP BY metric_month
+            ORDER BY metric_month DESC
+            LIMIT 2
+            """
+        ))
+        if not rows:
+            return SupplierOnTimeKpi()
+
+        def pct(on_time: Any, received: Any) -> float | None:
+            received = int(received or 0)
+            if received <= 0:
+                return None
+            return round(min(100.0, int(on_time or 0) * 100.0 / received), 2)
+
+        this_month = _as_date(rows[0][0]).replace(day=1)
+        last_month = _previous_month(this_month)
+        last_pct = None
+        if len(rows) > 1 and _as_date(rows[1][0]).replace(day=1) == last_month:
+            last_pct = pct(rows[1][1], rows[1][2])
+        return SupplierOnTimeKpi(
+            this_month=this_month.isoformat(),
+            this_month_pct=pct(rows[0][1], rows[0][2]),
+            last_month=last_month.isoformat(),
+            last_month_pct=last_pct,
+        )
+
+    def _units_sold(self, client: Any) -> UnitsSoldKpi:
+        anchor = self._rows(client.query("SELECT count(), max(sale_date) FROM client_daily_sales"))
+        if not anchor or not anchor[0][0]:
+            return UnitsSoldKpi()
+        end = _as_date(anchor[0][1])
+        last_start = end - timedelta(days=6)
+        prev_start = end - timedelta(days=13)
+        rows = self._rows(client.query(
+            """
+            SELECT
+                sumIf(units_sold, sale_date >= %(last_start)s),
+                sumIf(units_sold, sale_date < %(last_start)s)
+            FROM client_daily_sales FINAL
+            WHERE sale_date >= %(prev_start)s AND sale_date <= %(end)s
+            """,
+            parameters={
+                "last_start": last_start.isoformat(),
+                "prev_start": prev_start.isoformat(),
+                "end": end.isoformat(),
+            },
+        ))
+        last_7, prev_7 = rows[0] if rows else (0, 0)
+        return UnitsSoldKpi(
+            period_end=end.isoformat(),
+            last_7_days=max(0, int(last_7 or 0)),
+            previous_7_days=max(0, int(prev_7 or 0)),
+        )
+
+    def _kpis_sync(self) -> ClientKpis:
+        client = self.get_clickhouse_client()
+        try:
+            return ClientKpis(
+                stock_cover=self._stock_cover(client),
+                supplier_on_time=self._supplier_on_time(client),
+                units_sold=self._units_sold(client),
+            )
+        finally:
+            client.close()
+
+    async def get_client_kpis(self) -> dict[str, Any]:
+        load = await asyncio.to_thread(self._latest_load)
+        kpis = ClientKpis()
+        if load is not None:
+            try:
+                kpis = await asyncio.to_thread(self._kpis_sync)
+            except Exception as exc:
+                logger.error("ClickHouse client KPI query failed: %s", type(exc).__name__)
+                raise KpiUnavailableError() from exc
+        return ClientKpiResponse(
+            generated_at=datetime.now(timezone.utc).isoformat(),
+            load=load,
+            kpis=kpis,
+        ).model_dump()
+
+
+client_kpi_service = ClientKpiService()
