@@ -130,12 +130,12 @@ describe("mergeIncidents", () => {
     expect(result[0].state).toBe("resolved");
   });
 
-  it("sorts incidents by latest last_seen date", () => {
-    const olderEvent = createIncidentEvent({
+  it("preserves insertion order without sorting incidents", () => {
+    const firstEvent = createIncidentEvent({
       last_seen: "2026-12-07",
     });
 
-    const newerEvent = createIncidentEvent(
+    const secondEvent = createIncidentEvent(
       {
         incident_id: "INC-b2c3d4e5f6a1",
         last_seen: "2026-12-09",
@@ -146,9 +146,11 @@ describe("mergeIncidents", () => {
       },
     );
 
-    const result = mergeIncidents([], [olderEvent, newerEvent]);
+    const result = mergeIncidents([], [firstEvent, secondEvent]);
 
-    expect(result[0].incident_id).toBe("INC-b2c3d4e5f6a1");
-    expect(result[1].incident_id).toBe("INC-a1b2c3d4e5f6");
+    expect(result).toHaveLength(2);
+    expect(result[0].incident_id).toBe("INC-a1b2c3d4e5f6");
+    expect(result[1].incident_id).toBe("INC-b2c3d4e5f6a1");
+
   });
 });

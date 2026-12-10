@@ -69,6 +69,15 @@ function isAnalyticsEvent(value: unknown): value is AnalyticsEventEnvelope {
   );
 }
 
+function isValidUuid(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value,
+    )
+  );
+}
+
 function isValidDateOnly(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return false;
@@ -95,7 +104,7 @@ function isIncidentEvent(value: unknown): value is IncidentEvent {
     value.event_type === "anomaly.incident" &&
     value.event_version === 1 &&
     value.producer === "anomaly-detection-service" &&
-    typeof value.event_id === "string" &&
+    isValidUuid(value.event_id) &&
     typeof value.occurred_at === "string" &&
     Number.isFinite(Date.parse(value.occurred_at)) &&
     typeof payload.incident_id === "string" &&
@@ -125,6 +134,29 @@ function getDedupKey(event: AnalyticsEventEnvelope): string {
     typeof episodeId === "string"
     ? `iot.anomaly.detected:${episodeId}`
     : event.event_id;
+}
+
+function isDuplicateEvent(
+  event: AnalyticsEventEnvelope,
+  seenEventIds: Set<string>,
+): boolean {
+  const dedupKey = getDedupKey(event);
+
+  if (seenEventIds.has(dedupKey)) {
+    return true;
+  }
+
+  seenEventIds.add(dedupKey);
+
+  if (seenEventIds.size > 100) {
+    const oldestId = seenEventIds.values().next().value;
+
+    if (oldestId !== undefined) {
+      seenEventIds.delete(oldestId);
+    }
+  }
+
+  return false;
 }
 
 // Real token expiries are minutes apart. A second 4401 within this window
@@ -309,35 +341,14 @@ export function useWebSocket({
             return;
           }
 
-          const dedupKey = getDedupKey(data);
+          if (isDuplicateEvent(data, seenEventIdsRef.current)) return;
 
-          if (seenEventIdsRef.current.has(dedupKey)) return;
-
-          seenEventIdsRef.current.add(dedupKey);
-
-          if (seenEventIdsRef.current.size > 100) {
-            const oldestId = seenEventIdsRef.current.values().next().value;
-            if (oldestId !== undefined) {
-              seenEventIdsRef.current.delete(oldestId);
-            }
-          }
           onMessageRef.current(data);
           return;
         }
 
         // Preserve existing C4 deduplication for ordinary analytics events.
-        const dedupKey = getDedupKey(data);
-
-        if (seenEventIdsRef.current.has(dedupKey)) return;
-
-        seenEventIdsRef.current.add(dedupKey);
-
-        if (seenEventIdsRef.current.size > 100) {
-          const oldestId = seenEventIdsRef.current.values().next().value;
-          if (oldestId !== undefined) {
-            seenEventIdsRef.current.delete(oldestId);
-          }
-        }
+        if (isDuplicateEvent(data, seenEventIdsRef.current)) return;
 
         const alert: AlertMessage | null = mapAnalyticsEventToAlert(data);
 

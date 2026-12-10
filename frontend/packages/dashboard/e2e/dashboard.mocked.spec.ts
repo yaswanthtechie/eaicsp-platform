@@ -777,7 +777,7 @@ test("creates an incident and updates the same row through WebSocket", async ({
       last_seen: "2026-12-10",
     },
     {
-      event_id: "incident-event-002",
+      event_id: "00000000-0000-4000-8000-000000000101",
       occurred_at: "2026-12-09T08:10:00.000Z",
     },
   );

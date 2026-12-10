@@ -2,27 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import type { Incident } from "../types/incident";
+import { formatProductLabel, formatWarehouseLabel } from "../api/inventory";
 import { colors, radius, space } from "../tokens";
 
 interface IncidentsProps {
   incidents: Incident[];
+  productNames: Record<string, string>;
+  warehouseNames: Record<string, string>;
 }
 
 type StateFilter = "all" | "open" | "updated" | "resolved";
 type SeverityFilter = "all" | "high" | "medium" | "low";
-
-const warehouseNames: Record<string, string> = {
-  "WH-BLR-01": "Bengaluru DC",
-  "WH-BOM-01": "Mumbai DC",
-  "WH-CCU-01": "Kolkata DC",
-  "WH-DEL-01": "Delhi NCR DC",
-  "WH-HYD-01": "Hyderabad DC",
-  "WH-MAA-01": "Chennai DC",
-};
-
-function getWarehouseName(id: string): string {
-  return warehouseNames[id] ?? id;
-}
 
 function getStateLabel(state: string): string {
   switch (state) {
@@ -87,7 +77,11 @@ function getSeverityColor(severity: string): string {
   }
 }
 
-export default function Incidents({ incidents }: IncidentsProps) {
+export default function Incidents({
+  incidents,
+  productNames,
+  warehouseNames,
+}: IncidentsProps) {
   const [stateFilter, setStateFilter] = useState<StateFilter>("all");
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -177,9 +171,13 @@ export default function Incidents({ incidents }: IncidentsProps) {
     const matchesSearch =
       !query ||
       incident.incident_id.toLowerCase().includes(query) ||
-      incident.sku_id.toLowerCase().includes(query) ||
+      formatProductLabel(incident.sku_id, productNames)
+        .toLowerCase()
+        .includes(query) ||
       incident.warehouse_id.toLowerCase().includes(query) ||
-      getWarehouseName(incident.warehouse_id).toLowerCase().includes(query);
+      formatWarehouseLabel(incident.warehouse_id, warehouseNames)
+        .toLowerCase()
+        .includes(query);
 
     return matchesState && matchesSeverity && matchesSearch;
   });
@@ -505,9 +503,11 @@ export default function Incidents({ incidents }: IncidentsProps) {
                   </button>
                 </td>
 
-                <td style={bodyCellStyle}>{incident.sku_id}</td>
                 <td style={bodyCellStyle}>
-                  {getWarehouseName(incident.warehouse_id)}
+                  {formatProductLabel(incident.sku_id, productNames)}
+                </td>
+                <td style={bodyCellStyle}>
+                  {formatWarehouseLabel(incident.warehouse_id, warehouseNames)}
                   <span
                     style={{
                       display: "block",
@@ -627,8 +627,17 @@ export default function Incidents({ incidents }: IncidentsProps) {
             <dl>
               {[
                 ["Incident ID", selectedIncident.incident_id],
-                ["SKU", selectedIncident.sku_id],
-                ["Warehouse", getWarehouseName(selectedIncident.warehouse_id)],
+                [
+                  "SKU",
+                  formatProductLabel(selectedIncident.sku_id, productNames),
+                ],
+                [
+                  "Warehouse",
+                  formatWarehouseLabel(
+                    selectedIncident.warehouse_id,
+                    warehouseNames,
+                  ),
+                ],
                 ["Warehouse ID", selectedIncident.warehouse_id],
                 ["Type", getTypeLabel(selectedIncident.type)],
                 ["State", getStateLabel(selectedIncident.state)],

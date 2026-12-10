@@ -174,7 +174,7 @@ export const analyticsEvents: Omit<AnalyticsEventEnvelope, "event_id" | "occurre
 
 export const mockIncidentEvents: IncidentEvent[] = [
   {
-    event_id: "mock-incident-event-001",
+    event_id: "00000000-0000-4000-8000-000000000001",
     event_type: "anomaly.incident",
     event_version: 1,
     producer: "anomaly-detection-service",
@@ -192,7 +192,7 @@ export const mockIncidentEvents: IncidentEvent[] = [
     },
   },
   {
-    event_id: "mock-incident-event-002",
+    event_id: "00000000-0000-4000-8000-000000000002",
     event_type: "anomaly.incident",
     event_version: 1,
     producer: "anomaly-detection-service",
@@ -210,7 +210,7 @@ export const mockIncidentEvents: IncidentEvent[] = [
     },
   },
   {
-    event_id: "mock-incident-event-003",
+    event_id: "00000000-0000-4000-8000-000000000003",
     event_type: "anomaly.incident",
     event_version: 1,
     producer: "anomaly-detection-service",
@@ -228,7 +228,7 @@ export const mockIncidentEvents: IncidentEvent[] = [
     },
   },
   {
-    event_id: "mock-incident-event-004",
+    event_id: "00000000-0000-4000-8000-000000000004",
     event_type: "anomaly.incident",
     event_version: 1,
     producer: "anomaly-detection-service",
@@ -246,7 +246,7 @@ export const mockIncidentEvents: IncidentEvent[] = [
     },
   },
   {
-    event_id: "mock-incident-event-005",
+    event_id: "00000000-0000-4000-8000-000000000005",
     event_type: "anomaly.incident",
     event_version: 1,
     producer: "anomaly-detection-service",
@@ -264,7 +264,7 @@ export const mockIncidentEvents: IncidentEvent[] = [
     },
   },
   {
-    event_id: "mock-incident-event-007",
+    event_id: "00000000-0000-4000-8000-000000000006",
     event_type: "anomaly.incident",
     event_version: 1,
     producer: "anomaly-detection-service",
@@ -326,9 +326,6 @@ export function startMockWebSocketServer() {
 
     let alertTimer: ReturnType<typeof setTimeout> | undefined;
     let inventoryTimer: ReturnType<typeof setTimeout> | undefined;
-    const incidentUpdateTimer: ReturnType<typeof setTimeout> = setTimeout(() => {
-      socket.send(JSON.stringify(mockIncidentEvents));
-    }, 15000);
 
     if (manualMode) {
       socket.on("close", () => {
@@ -404,9 +401,6 @@ export function startMockWebSocketServer() {
     socket.on("close", () => {
       if(alertTimer) clearTimeout(alertTimer);
       if(inventoryTimer) clearTimeout(inventoryTimer);
-      if (incidentUpdateTimer) clearTimeout(incidentUpdateTimer);
-
-
       console.log("Mock WebSocket disconnected.");
     });
   });

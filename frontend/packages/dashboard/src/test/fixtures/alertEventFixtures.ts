@@ -296,18 +296,19 @@ export const alertEventFixtures = {
   },
 
   inventoryStockLow: {
-    "event_id": "c7e9f1a3-b5d7-4c9e-8f1a-3b5d7f9a1c3e",
-    "event_type": "inventory.stock.low",
-    "event_version": 1,
-    "occurred_at": "2026-11-28T09:15:00Z",
-    "producer": "inventory-service",
-    "payload": {
-      "sku_id": "SKU-000123",
-      "warehouse_id": "WH-BLR-01",
-      "quantity_on_hand": 18,
-      "reorder_point": 45,
-      "safety_stock": 15,
-      "avg_daily_demand": 6.0
+    event_id: "c7e9f1a3-b5d7-4c9e-8f1a-3b5d7f9a1c3e",
+    event_type: "inventory.stock.low",
+    event_version: 1,
+    occurred_at: "2026-11-28T09:15:00Z",
+    producer: "inventory-service",
+    trace_id: "trace-c7e9f1a3-b5d7-4c9e-8f1a-3b5d7f9a1c3e",
+    payload: {
+      sku_id: "SKU-000123",
+      warehouse_id: "WH-BLR-01",
+      quantity_on_hand: 18,
+      reorder_point: 45,
+      safety_stock: 15,
+      avg_daily_demand: 6.0,
     },
   },
 

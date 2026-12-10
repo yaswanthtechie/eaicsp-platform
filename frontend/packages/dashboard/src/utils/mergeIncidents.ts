@@ -36,13 +36,5 @@ export function mergeIncidents(
     incidentsById.set(incoming.incident_id, incoming);
   }
 
-  return Array.from(incidentsById.values()).sort((a, b) => {
-    const lastSeenComparison = b.last_seen.localeCompare(a.last_seen);
-
-    if (lastSeenComparison !== 0) {
-      return lastSeenComparison;
-    }
-
-    return b.occurred_at.localeCompare(a.occurred_at);
-  });
+  return Array.from(incidentsById.values());
 }

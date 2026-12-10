@@ -24,7 +24,11 @@ const createIncident = (
 function renderIncidents(incidents: Incident[]) {
   return render(
     <MemoryRouter>
-      <Incidents incidents={incidents} />
+      <Incidents
+        incidents={incidents}
+        productNames={{}}
+        warehouseNames={{}}
+      />
     </MemoryRouter>,
   );
 }

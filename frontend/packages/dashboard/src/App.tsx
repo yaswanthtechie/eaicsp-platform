@@ -20,7 +20,7 @@ import {
   refreshAuthSession,
   type AuthSession,
 } from "./api/auth";
-import { Link, Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { Link, Routes, Route, Navigate } from "react-router-dom";
 import { useDashboardData } from "./api/dashboardGraphql";
 import Login from "./components/Login";
 import { Button } from "@/components/ui/button";
@@ -147,7 +147,7 @@ interface DashboardAppProps {
   onLogout?: () => void;
   onAuthSessionRefreshed?: (session: AuthSession) => void;
   onIncidentEvent: (event: IncidentEvent) => void;
-  incidents: Incident[];
+  inventoryNames: InventoryNameMaps;
 }
 
 function DashboardApp({
@@ -155,9 +155,8 @@ function DashboardApp({
   onLogout,
   onAuthSessionRefreshed,
   onIncidentEvent,
-  incidents,
+  inventoryNames,
 }: DashboardAppProps) {
-  const location = useLocation();
   const {
     data: dashboardData,
     loading: dashboardLoading,
@@ -171,10 +170,6 @@ function DashboardApp({
     ? canAccessSupplierScorecard(mockRoleFromUrl())
     : canAccessSupplierScorecard(role);
   const [alerts, setAlerts] = useState<AlertMessage[]>([]);
-  const [inventoryNames, setInventoryNames] = useState<InventoryNameMaps>({
-    products: {},
-    warehouses: {},
-  });
   const latestEtaRef = useRef(new Map<string, number>());
 
   const pendingAlertsRef = useRef<AlertMessage[]>([]);
@@ -227,35 +222,6 @@ function DashboardApp({
 
     return () => {
       window.removeEventListener("popstate", updateFiltersFromUrl);
-    };
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    let retryTimer: number | undefined;
-
-    const loadNames = (attempt: number) => {
-      void fetchInventoryNames().then((names) => {
-        if (cancelled) {
-          return;
-        }
-        setInventoryNames(names);
-
-        const nothingFound =
-          Object.keys(names.products).length === 0 ||
-          Object.keys(names.warehouses).length === 0;
-
-        // One retry after 30 s, in case Inventory was restarting.
-        if (nothingFound && attempt === 0) {
-          retryTimer = window.setTimeout(() => loadNames(1), 30_000);
-        }
-      });
-    };
-    loadNames(0);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(retryTimer);
     };
   }, []);
 
@@ -613,14 +579,6 @@ function DashboardApp({
       </div>
     </div>
   );
-
-  if (location.pathname === "/incidents") {
-    return (
-      <Suspense fallback={<Skeleton />}>
-        <Incidents incidents={incidents} />
-      </Suspense>
-    );
-  }
 
   if (!dashboardData && offlineSnapshot) {
     return (
@@ -1021,9 +979,44 @@ function App() {
   const [authSession, setAuthSession] = useState(getAuthSession);
   const [incidents, setIncidents] = useState<Incident[]>([]);
 
+  const [inventoryNames, setInventoryNames] = useState<InventoryNameMaps>({
+    products: {},
+    warehouses: {},
+  });
   const handleIncidentEvent = useCallback((event: IncidentEvent) => {
     setIncidents((prev) => mergeIncidents(prev, [event]));
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    let retryTimer: number | undefined;
+
+    const loadNames = (attempt: number) => {
+      void fetchInventoryNames().then((names) => {
+        if (cancelled) {
+          return;
+        }
+
+        setInventoryNames(names);
+
+        const nothingFound =
+          Object.keys(names.products).length === 0 ||
+          Object.keys(names.warehouses).length === 0;
+
+        // Retry once after 30 seconds if Inventory is unavailable.
+        if (nothingFound && attempt === 0) {
+          retryTimer = window.setTimeout(() => loadNames(1), 30_000);
+        }
+      });
+    };
+
+    loadNames(0);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(retryTimer);
+    };
+  }, [authSession]);
   const [authError, setAuthError] = useState("");
   const lastRefreshAttemptAt = useRef(0);
   const authOperationId = useRef(0);
@@ -1119,12 +1112,25 @@ function App() {
         <PWAUpdatePrompt />
         <Routes>
           <Route
-            path="/*"
+            path="/"
             element={
               <DashboardApp
                 onIncidentEvent={handleIncidentEvent}
-                incidents={incidents}
+                inventoryNames={inventoryNames}
               />
+            }
+          />
+
+          <Route
+            path="/incidents"
+            element={
+              <Suspense fallback={<Skeleton />}>
+                <Incidents
+                  incidents={incidents}
+                  productNames={inventoryNames.products}
+                  warehouseNames={inventoryNames.warehouses}
+                />
+              </Suspense>
             }
           />
           <Route
@@ -1139,6 +1145,8 @@ function App() {
               )
             }
           />
+
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </>
     );
@@ -1161,7 +1169,7 @@ function App() {
       <PWAUpdatePrompt />
       <Routes>
         <Route
-          path="/*"
+          path="/"
           element={
             <DashboardApp
               // Remount if a refreshed token carries a different role.
@@ -1170,8 +1178,21 @@ function App() {
               onAuthSessionRefreshed={setAuthSession}
               onLogout={handleLogout}
               onIncidentEvent={handleIncidentEvent}
-              incidents={incidents}
+              inventoryNames={inventoryNames}
             />
+          }
+        />
+
+        <Route
+          path="/incidents"
+          element={
+            <Suspense fallback={<Skeleton />}>
+              <Incidents
+                incidents={incidents}
+                productNames={inventoryNames.products}
+                warehouseNames={inventoryNames.warehouses}
+              />
+            </Suspense>
           }
         />
         <Route
