@@ -243,6 +243,10 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
     LIVE_KPIS_CACHE_TTL_SECONDS: int = 300
 
+    # Round 15 M9 (#370) - Postgres holding client_ingest_reports (#363).
+    # No default: unset means the client KPI endpoint returns 503.
+    CLIENT_INGEST_DATABASE_URL: str | None = None
+
     def model_post_init(self, __context: object = None, /) -> None:
         """
         Synchronize individual downstream URLs with the route mapping table.

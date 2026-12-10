@@ -1,4 +1,5 @@
-"""GET /api/v1/analytics/kpis, per contracts/openapi/analytics-kpis.yaml."""
+"""GET /api/v1/analytics/kpis (contracts/openapi/analytics-kpis.yaml) and
+GET /api/v1/analytics/client-kpis (contracts/openapi/analytics-client-kpis.yaml)."""
 
 from datetime import date, datetime
 import re
@@ -7,8 +8,13 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
-from app.schemas.analytics import KpiDashboardResponse
-from app.services.analytics import KpiUnavailableError, analytics_kpi_service
+from app.schemas.analytics import ClientKpiResponse, KpiDashboardResponse
+from app.services.analytics import (
+    ClientLoadReportUnavailableError,
+    KpiUnavailableError,
+    analytics_kpi_service,
+    client_kpi_service,
+)
 from app.services.auth import auth_precheck_service
 
 router = APIRouter(prefix="/api/v1/analytics", tags=["Analytics"])
@@ -105,6 +111,33 @@ async def get_analytics_kpis(
             end_date=end_date,
             window_days=days,
             force_refresh=force_refresh,
+        )
+    except KpiUnavailableError:
+        return _error(
+            503,
+            "SERVICE_UNAVAILABLE",
+            "Downstream analytical store (ClickHouse) is temporarily unavailable.",
+        )
+
+
+@router.get(
+    "/client-kpis",
+    response_model=ClientKpiResponse,
+    summary="Get Client Data KPIs",
+    description="KPIs from the latest client data load and whether that load can be trusted.",
+)
+async def get_client_kpis(request: Request) -> Any:
+    auth_error = await auth_precheck_service.verify_request(request, "/api/v1/analytics")
+    if auth_error is not None:
+        return auth_error
+
+    try:
+        return await client_kpi_service.get_client_kpis()
+    except ClientLoadReportUnavailableError:
+        return _error(
+            503,
+            "SERVICE_UNAVAILABLE",
+            "Client load report store (Postgres) is temporarily unavailable.",
         )
     except KpiUnavailableError:
         return _error(

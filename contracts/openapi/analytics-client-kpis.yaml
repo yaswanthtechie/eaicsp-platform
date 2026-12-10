@@ -1,0 +1,283 @@
+openapi: 3.1.0
+
+info:
+  title: Client Data KPIs API
+  version: 1.0.0
+  description: >
+    Dashboard KPIs built from the client data load (#362) plus whether the latest
+    load can be trusted (#363). This is separate from `/api/v1/analytics/kpis`,
+    which is unchanged.
+
+    Data sources:
+    - `load` comes from the latest row (by created_at, then id) of the Postgres
+      table `client_ingest_reports`. All rows of one run share the same
+      `trusted` and `untrusted_reason`. A run whose quality step has not
+      written `trusted` yet is reported as not trusted.
+    - `stock_cover` reads ClickHouse `client_stock_cover` at its latest
+      snapshot_date: SKU-warehouse pairs with stock_cover_days below 7.
+      Pairs with no sales (stock_cover_days null) are not counted.
+    - `supplier_on_time` reads ClickHouse `client_supplier_on_time`: the latest
+      metric_month in the table and the month before it,
+      sum(on_time_pos) / sum(received_pos) * 100 across suppliers.
+    - `units_sold` reads ClickHouse `client_daily_sales`: the 7 days ending at
+      the latest sale_date in the table, and the 7 days before that.
+
+    Each KPI is anchored to the latest date in its own table, so a load of
+    historical files still shows values. The anchor dates are returned.
+
+    No load yet: `load` is null, the KPIs are empty, status 200.
+
+    Issue reference: #370 [R15-M9]. Frontend consumer: #365.
+
+servers:
+  - url: /
+    description: API Gateway BFF Root
+
+paths:
+  /api/v1/analytics/client-kpis:
+    get:
+      operationId: getClientKpis
+      summary: KPIs from the latest client data load
+      tags:
+        - Analytics
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: KPIs and load status. Also returned when no load has run yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientKpiResponse"
+              examples:
+                trusted:
+                  summary: Latest load passed its quality checks
+                  value:
+                    contract_version: v1
+                    generated_at: "2026-11-24T09:15:02.118000+00:00"
+                    load:
+                      run_id: "6f1c2a9e-4b7d-4c1e-9a53-2f0d8e7b1c44"
+                      load_date: "2026-11-24"
+                      loaded_at: "2026-11-24T08:02:41"
+                      trusted: true
+                      reason: null
+                    kpis:
+                      stock_cover:
+                        threshold_days: 7
+                        snapshot_date: "2026-11-23"
+                        count_under_threshold: 2
+                        items:
+                          - sku_id: SKU-000123
+                            warehouse_id: WH-BLR-01
+                            days: 2.5
+                          - sku_id: SKU-000456
+                            warehouse_id: WH-DEL-01
+                            days: 6.1
+                      supplier_on_time:
+                        this_month: "2026-11-01"
+                        this_month_pct: 91.3
+                        last_month: "2026-10-01"
+                        last_month_pct: 88.75
+                      units_sold:
+                        period_end: "2026-11-23"
+                        last_7_days: 4210
+                        previous_7_days: 3988
+                not_trusted:
+                  summary: Latest load failed a quality check
+                  value:
+                    contract_version: v1
+                    generated_at: "2026-11-24T09:15:02.118000+00:00"
+                    load:
+                      run_id: "6f1c2a9e-4b7d-4c1e-9a53-2f0d8e7b1c44"
+                      load_date: "2026-11-24"
+                      loaded_at: "2026-11-24T08:02:41"
+                      trusted: false
+                      reason: "Referential check failed: 42 sales rows reference unknown products"
+                    kpis:
+                      stock_cover:
+                        threshold_days: 7
+                        snapshot_date: "2026-11-23"
+                        count_under_threshold: 0
+                        items: []
+                      supplier_on_time:
+                        this_month: "2026-11-01"
+                        this_month_pct: 91.3
+                        last_month: null
+                        last_month_pct: null
+                      units_sold:
+                        period_end: "2026-11-23"
+                        last_7_days: 4210
+                        previous_7_days: 0
+                no_load_yet:
+                  summary: No client load has run yet
+                  value:
+                    contract_version: v1
+                    generated_at: "2026-11-24T09:15:02.118000+00:00"
+                    load: null
+                    kpis:
+                      stock_cover:
+                        threshold_days: 7
+                        snapshot_date: null
+                        count_under_threshold: 0
+                        items: []
+                      supplier_on_time:
+                        this_month: null
+                        this_month_pct: null
+                        last_month: null
+                        last_month_pct: null
+                      units_sold:
+                        period_end: null
+                        last_7_days: null
+                        previous_7_days: null
+        "401":
+          description: Missing or invalid token (same auth as the other analytics routes).
+        "503":
+          description: ClickHouse or the load report store (Postgres) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error_code: SERVICE_UNAVAILABLE
+                message: "Downstream analytical store (ClickHouse) is temporarily unavailable."
+                details: null
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    ClientKpiResponse:
+      type: object
+      additionalProperties: false
+      required: [contract_version, generated_at, load, kpis]
+      properties:
+        contract_version:
+          type: string
+          const: v1
+        generated_at:
+          type: string
+          format: date-time
+        load:
+          oneOf:
+            - $ref: "#/components/schemas/LoadStatus"
+            - type: "null"
+        kpis:
+          $ref: "#/components/schemas/ClientKpis"
+
+    LoadStatus:
+      type: object
+      additionalProperties: false
+      required: [run_id, load_date, loaded_at, trusted, reason]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        load_date:
+          type: string
+          format: date
+        loaded_at:
+          type: string
+          description: created_at of the report row (UTC, no offset, as stored).
+        trusted:
+          type: boolean
+        reason:
+          type: ["string", "null"]
+          description: Why the load is not trusted. Null when trusted.
+
+    ClientKpis:
+      type: object
+      additionalProperties: false
+      required: [stock_cover, supplier_on_time, units_sold]
+      properties:
+        stock_cover:
+          $ref: "#/components/schemas/StockCoverKpi"
+        supplier_on_time:
+          $ref: "#/components/schemas/SupplierOnTimeKpi"
+        units_sold:
+          $ref: "#/components/schemas/UnitsSoldKpi"
+
+    StockCoverKpi:
+      type: object
+      additionalProperties: false
+      required: [threshold_days, snapshot_date, count_under_threshold, items]
+      properties:
+        threshold_days:
+          type: integer
+          const: 7
+        snapshot_date:
+          type: ["string", "null"]
+          format: date
+        count_under_threshold:
+          type: integer
+          minimum: 0
+        items:
+          type: array
+          description: Sorted by days ascending, then sku_id, warehouse_id.
+          items:
+            $ref: "#/components/schemas/StockCoverItem"
+
+    StockCoverItem:
+      type: object
+      additionalProperties: false
+      required: [sku_id, warehouse_id, days]
+      properties:
+        sku_id:
+          type: string
+          pattern: "^SKU-\\d{6}$"
+        warehouse_id:
+          type: string
+          pattern: "^WH-[A-Z]{3}-\\d{2}$"
+        days:
+          type: number
+          minimum: 0
+
+    SupplierOnTimeKpi:
+      type: object
+      additionalProperties: false
+      required: [this_month, this_month_pct, last_month, last_month_pct]
+      properties:
+        this_month:
+          type: ["string", "null"]
+          format: date
+          description: First day of the latest metric_month.
+        this_month_pct:
+          type: ["number", "null"]
+          minimum: 0
+          maximum: 100
+        last_month:
+          type: ["string", "null"]
+          format: date
+        last_month_pct:
+          type: ["number", "null"]
+          minimum: 0
+          maximum: 100
+
+    UnitsSoldKpi:
+      type: object
+      additionalProperties: false
+      required: [period_end, last_7_days, previous_7_days]
+      properties:
+        period_end:
+          type: ["string", "null"]
+          format: date
+        last_7_days:
+          type: ["integer", "null"]
+          minimum: 0
+        previous_7_days:
+          type: ["integer", "null"]
+          minimum: 0
+
+    ErrorResponse:
+      type: object
+      required: [error_code, message]
+      properties:
+        error_code:
+          type: string
+        message:
+          type: string
+        details:
+          type: ["object", "null"]
