@@ -39,6 +39,25 @@ describe("useWebSocket", () => {
     },
   };
 
+  const incidentEvent = {
+    event_id: "00000000-0000-4000-8000-000000000001",
+    event_type: "anomaly.incident",
+    event_version: 1,
+    occurred_at: "2026-12-10T10:00:00Z",
+    producer: "anomaly-detection-service",
+    payload: {
+      incident_id: "INC-a1b2c3d4e5f6",
+      sku_id: "SKU-000123",
+      warehouse_id: "WH-BLR-01",
+      type: "spike",
+      state: "open",
+      severity: "high",
+      first_seen: "2026-12-10",
+      last_seen: "2026-12-10",
+      anomaly_count: 1,
+    },
+  };
+
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
@@ -391,6 +410,47 @@ describe("useWebSocket", () => {
 
     act(() => {
       sockets[0].onmessage?.({ data: JSON.stringify(missingProducer) });
+    });
+
+    expect(onMessage).not.toHaveBeenCalled();
+  });
+
+  it("accepts an incident event with a valid UUID v4", () => {
+    const onMessage = vi.fn();
+
+    renderHook(() =>
+      useWebSocket({ url: "ws://localhost:8080", onMessage }),
+    );
+
+    act(() => {
+      sockets[0].onmessage?.({
+        data: JSON.stringify(incidentEvent),
+      });
+    });
+
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(onMessage).toHaveBeenCalledWith(incidentEvent);
+  });
+
+  it.each([
+    ["non-UUID", "mock-incident-event-001"],
+    ["invalid UUID version", "00000000-0000-1000-8000-000000000001"],
+    ["invalid UUID variant", "00000000-0000-4000-7000-000000000001"],
+  ])("rejects an incident event with a %s event ID", (_, eventId) => {
+    const onMessage = vi.fn();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    renderHook(() =>
+      useWebSocket({ url: "ws://localhost:8080", onMessage }),
+    );
+
+    act(() => {
+      sockets[0].onmessage?.({
+        data: JSON.stringify({
+          ...incidentEvent,
+          event_id: eventId,
+        }),
+      });
     });
 
     expect(onMessage).not.toHaveBeenCalled();

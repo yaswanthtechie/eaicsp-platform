@@ -1,5 +1,6 @@
 import { Server } from "mock-socket";
 import type { AnalyticsEventEnvelope, InventoryItem, InventoryUpdate } from "../types/forecast";
+import type { IncidentEvent } from "../types/incident";
 
 
 export const analyticsEvents: Omit<AnalyticsEventEnvelope, "event_id" | "occurred_at">[] = [
@@ -171,12 +172,131 @@ export const analyticsEvents: Omit<AnalyticsEventEnvelope, "event_id" | "occurre
   },
 ];
 
+export const mockIncidentEvents: IncidentEvent[] = [
+  {
+    event_id: "00000000-0000-4000-8000-000000000001",
+    event_type: "anomaly.incident",
+    event_version: 1,
+    producer: "anomaly-detection-service",
+    occurred_at: "2026-12-09T08:00:00.000Z",
+    payload: {
+      incident_id: "INC-a1b2c3d4e5f6",
+      sku_id: "SKU-000123",
+      warehouse_id: "WH-BLR-01",
+      type: "spike",
+      state: "open",
+      severity: "high",
+      first_seen: "2026-12-05",
+      last_seen: "2026-12-09",
+      anomaly_count: 5,
+    },
+  },
+  {
+    event_id: "00000000-0000-4000-8000-000000000002",
+    event_type: "anomaly.incident",
+    event_version: 1,
+    producer: "anomaly-detection-service",
+    occurred_at: "2026-12-09T08:01:00.000Z",
+    payload: {
+      incident_id: "INC-b2c3d4e5f6a1",
+      sku_id: "SKU-000456",
+      warehouse_id: "WH-BOM-01",
+      type: "drop",
+      state: "updated",
+      severity: "medium",
+      first_seen: "2026-12-06",
+      last_seen: "2026-12-09",
+      anomaly_count: 3,
+    },
+  },
+  {
+    event_id: "00000000-0000-4000-8000-000000000003",
+    event_type: "anomaly.incident",
+    event_version: 1,
+    producer: "anomaly-detection-service",
+    occurred_at: "2026-12-09T08:02:00.000Z",
+    payload: {
+      incident_id: "INC-c3d4e5f6a1b2",
+      sku_id: "SKU-000789",
+      warehouse_id: "WH-CCU-01",
+      type: "spike",
+      state: "resolved",
+      severity: "low",
+      first_seen: "2026-12-03",
+      last_seen: "2026-12-07",
+      anomaly_count: 4,
+    },
+  },
+  {
+    event_id: "00000000-0000-4000-8000-000000000004",
+    event_type: "anomaly.incident",
+    event_version: 1,
+    producer: "anomaly-detection-service",
+    occurred_at: "2026-12-09T08:03:00.000Z",
+    payload: {
+      incident_id: "INC-d4e5f6a1b2c3",
+      sku_id: "SKU-000321",
+      warehouse_id: "WH-DEL-01",
+      type: "drop",
+      state: "open",
+      severity: "low",
+      first_seen: "2026-12-08",
+      last_seen: "2026-12-09",
+      anomaly_count: 2,
+    },
+  },
+  {
+    event_id: "00000000-0000-4000-8000-000000000005",
+    event_type: "anomaly.incident",
+    event_version: 1,
+    producer: "anomaly-detection-service",
+    occurred_at: "2026-12-09T08:04:00.000Z",
+    payload: {
+      incident_id: "INC-e5f6a1b2c3d4",
+      sku_id: "SKU-000654",
+      warehouse_id: "WH-HYD-01",
+      type: "spike",
+      state: "updated",
+      severity: "high",
+      first_seen: "2026-12-04",
+      last_seen: "2026-12-09",
+      anomaly_count: 7,
+    },
+  },
+  {
+    event_id: "00000000-0000-4000-8000-000000000006",
+    event_type: "anomaly.incident",
+    event_version: 1,
+    producer: "anomaly-detection-service",
+    occurred_at: "2026-12-09T08:05:00.000Z",
+    payload: {
+      incident_id: "INC-f6a1b2c3d4e5",
+      sku_id: "SKU-000987",
+      warehouse_id: "WH-MAA-01",
+      type: "drop",
+      state: "open",
+      severity: "medium",
+      first_seen: "2026-12-07",
+      last_seen: "2026-12-09",
+      anomaly_count: 3,
+    },
+  },
+];
+
 let serverStarted = false;
 let mockServer: Server | null = null;
 
 const manualMode = import.meta.env.VITE_E2E_MANUAL_WS === "true";
 
 export function pushMockAlert(event: AnalyticsEventEnvelope) {
+  const message = JSON.stringify(event);
+
+  mockServer?.clients().forEach((socket) => {
+    socket.send(message);
+  });
+}
+
+export function pushMockIncident(event: IncidentEvent) {
   const message = JSON.stringify(event);
 
   mockServer?.clients().forEach((socket) => {
@@ -214,6 +334,10 @@ export function startMockWebSocketServer() {
 
       return;
     }
+
+    mockIncidentEvents.forEach((event) => {
+      socket.send(JSON.stringify(event));
+    });
 
     let firstAlert = true;
 
@@ -277,7 +401,6 @@ export function startMockWebSocketServer() {
     socket.on("close", () => {
       if(alertTimer) clearTimeout(alertTimer);
       if(inventoryTimer) clearTimeout(inventoryTimer);
-
       console.log("Mock WebSocket disconnected.");
     });
   });

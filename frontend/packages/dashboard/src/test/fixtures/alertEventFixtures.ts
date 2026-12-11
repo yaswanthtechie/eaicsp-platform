@@ -276,7 +276,25 @@ export const alertEventFixtures = {
     },
   },
 
-  // No contract example exists yet; this fixture follows the producer code until the event contract lands.
+  anomalyIncident: {
+    event_id: "b8d2f6a1-5c34-4e9a-8f17-3a6c9e0d2b45",
+    event_type: "anomaly.incident",
+    event_version: 1,
+    occurred_at: "2026-11-18T03:20:44.512903+00:00",
+    producer: "anomaly-detection-service",
+    payload: {
+      incident_id: "INC-3fa91c07d2b4",
+      sku_id: "SKU-000123",
+      warehouse_id: "WH-BLR-01",
+      type: "drop",
+      state: "updated",
+      severity: "high",
+      first_seen: "2026-11-14",
+      last_seen: "2026-11-17",
+      anomaly_count: 4,
+    },
+  },
+
   inventoryStockLow: {
     event_id: "c7e9f1a3-b5d7-4c9e-8f1a-3b5d7f9a1c3e",
     event_type: "inventory.stock.low",

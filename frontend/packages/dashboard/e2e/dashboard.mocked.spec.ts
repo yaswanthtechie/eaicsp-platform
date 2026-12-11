@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { alertEventFixtures } from "../src/test/fixtures/alertEventFixtures";
 import type { AnalyticsEventEnvelope } from "../src/types/forecast";
+import type { IncidentEvent } from "../src/types/incident";
 import { supplierScorecardResponse } from "../src/mocks/supplierScorecardResponses";
 
 const dashboardFixture = {
@@ -82,6 +83,48 @@ async function pushAlert(page: Page, event: AnalyticsEventEnvelope) {
 
     mockWindow.__pushAlert(alert);
   }, event);
+}
+
+async function pushIncident(page: Page, event: IncidentEvent) {
+  await page.evaluate((incident) => {
+    const mockWindow = window as Window & {
+      __pushAlert?: (event: AnalyticsEventEnvelope) => void;
+    };
+
+    if (!mockWindow.__pushAlert) {
+      throw new Error("Mock WebSocket push hook is unavailable");
+    }
+
+    mockWindow.__pushAlert(
+      incident as unknown as AnalyticsEventEnvelope,
+    );
+  }, event);
+}
+
+function createIncidentEvent(
+  payloadOverrides: Partial<IncidentEvent["payload"]> = {},
+  eventOverrides: Partial<IncidentEvent> = {},
+): IncidentEvent {
+  return {
+    event_id: "00000000-0000-4000-8000-000000000001",
+    event_type: "anomaly.incident",
+    event_version: 1,
+    occurred_at: "2026-12-09T08:00:00.000Z",
+    producer: "anomaly-detection-service",
+    ...eventOverrides,
+    payload: {
+      incident_id: "INC-a1b2c3d4e5f6",
+      sku_id: "SKU-000123",
+      warehouse_id: "WH-BLR-01",
+      type: "spike",
+      state: "open",
+      severity: "high",
+      first_seen: "2026-12-05",
+      last_seen: "2026-12-09",
+      anomaly_count: 5,
+      ...payloadOverrides,
+    },
+  };
 }
 
 async function dropWebSocket(page: Page) {
@@ -172,7 +215,7 @@ test.beforeEach(async ({ page }) => {
         items: [
           {
             warehouse_id: "WH-BLR-01",
-            name: "Bangalore Warehouse",
+            name: "Bengaluru DC",
             city: "Bangalore",
             state: "Karnataka",
             country: "India",
@@ -343,7 +386,7 @@ test("displays product and warehouse names from mocked inventory APIs", async ({
   await expect(
     page
       .getByRole("cell", {
-        name: "Bangalore Warehouse (WH-BLR-01)",
+        name: "Bengaluru DC (WH-BLR-01)",
       })
       .first(),
   ).toBeVisible();
@@ -699,4 +742,49 @@ test("handles 10,000 alerts and a 50 messages/sec stream for 30 seconds", async 
   ).toBeVisible();
 
   expect(await alertRows.count()).toBeLessThan(10);
+});
+
+test("creates an incident and updates the same row through WebSocket", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await waitForMockWebSocket(page);
+
+  await expect(page.getByText("Live updates paused")).toBeHidden();
+
+  await page.getByRole("link", { name: "Anomaly Incidents" }).click();
+
+  await expect(page).toHaveURL(/\/incidents$/);
+
+  const firstEvent = createIncidentEvent();
+
+  await pushIncident(page, firstEvent);
+
+  const incidentRow = page
+    .getByRole("row")
+    .filter({ hasText: firstEvent.payload.incident_id });
+
+  await expect(incidentRow).toHaveCount(1);
+  await expect(incidentRow).toContainText("SKU-000123");
+  await expect(incidentRow).toContainText("Bengaluru DC");
+  await expect(incidentRow).toContainText("Open");
+  await expect(incidentRow).toContainText("5");
+
+  const updateEvent = createIncidentEvent(
+    {
+      state: "updated",
+      anomaly_count: 6,
+      last_seen: "2026-12-10",
+    },
+    {
+      event_id: "00000000-0000-4000-8000-000000000101",
+      occurred_at: "2026-12-09T08:10:00.000Z",
+    },
+  );
+
+  await pushIncident(page, updateEvent);
+
+  await expect(incidentRow).toHaveCount(1);
+  await expect(incidentRow).toContainText("Updated");
+  await expect(incidentRow).toContainText("6");
 });

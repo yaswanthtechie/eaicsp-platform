@@ -8,9 +8,10 @@ import type {
 } from "../types/forecast";
 import { mapAnalyticsEventToAlert } from "../utils/alertMapper";
 import { getAuthSession, refreshAuthSession, type AuthSession } from "../api/auth";
+import type { IncidentEvent } from "../types/incident";
 interface UseWebSocketOptions {
   url: string;
-  onMessage: (data: WebSocketMessage) => void;
+  onMessage: (data: WebSocketMessage | IncidentEvent) => void;
   onError?: (error: Event) => void;
   onAuthSessionRefreshed?: (session: AuthSession) => void;
   /** false = no automatic reconnect after a drop. A 4401 still refreshes the JWT and reconnects once. */
@@ -68,6 +69,64 @@ function isAnalyticsEvent(value: unknown): value is AnalyticsEventEnvelope {
   );
 }
 
+function isValidUuid(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value,
+    )
+  );
+}
+
+function isValidDateOnly(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+
+  try {
+    return (
+      new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value
+    );
+  } catch {
+    return false;
+  }
+}
+
+
+function isIncidentEvent(value: unknown): value is IncidentEvent {
+  if (!isRecord(value) || !isRecord(value.payload)) {
+    return false;
+  }
+
+  const payload = value.payload;
+
+  return (
+    value.event_type === "anomaly.incident" &&
+    value.event_version === 1 &&
+    value.producer === "anomaly-detection-service" &&
+    isValidUuid(value.event_id) &&
+    typeof value.occurred_at === "string" &&
+    Number.isFinite(Date.parse(value.occurred_at)) &&
+    typeof payload.incident_id === "string" &&
+    /^INC-[0-9a-f]{12}$/.test(payload.incident_id) &&
+    typeof payload.sku_id === "string" &&
+    /^SKU-\d{6}$/.test(payload.sku_id) &&
+    typeof payload.warehouse_id === "string" &&
+    /^WH-[A-Z]{3}-\d{2}$/.test(payload.warehouse_id) &&
+    (payload.type === "spike" || payload.type === "drop") &&
+    typeof payload.state === "string" &&
+    payload.state.length > 0 &&
+    (payload.severity === "high" ||
+      payload.severity === "medium" ||
+      payload.severity === "low") &&
+    isValidDateOnly(payload.first_seen) &&
+    isValidDateOnly(payload.last_seen) &&
+    payload.last_seen >= payload.first_seen &&
+    Number.isInteger(payload.anomaly_count) &&
+    (payload.anomaly_count as number) >= 1
+  );
+}
+
 function getDedupKey(event: AnalyticsEventEnvelope): string {
   const episodeId = event.payload.episode_id;
 
@@ -75,6 +134,29 @@ function getDedupKey(event: AnalyticsEventEnvelope): string {
     typeof episodeId === "string"
     ? `iot.anomaly.detected:${episodeId}`
     : event.event_id;
+}
+
+function isDuplicateEvent(
+  event: AnalyticsEventEnvelope,
+  seenEventIds: Set<string>,
+): boolean {
+  const dedupKey = getDedupKey(event);
+
+  if (seenEventIds.has(dedupKey)) {
+    return true;
+  }
+
+  seenEventIds.add(dedupKey);
+
+  if (seenEventIds.size > 100) {
+    const oldestId = seenEventIds.values().next().value;
+
+    if (oldestId !== undefined) {
+      seenEventIds.delete(oldestId);
+    }
+  }
+
+  return false;
 }
 
 // Real token expiries are minutes apart. A second 4401 within this window
@@ -122,6 +204,8 @@ export function useWebSocket({
   }, [onError]);
 
   const retryConnection = useCallback(() => {
+    if (!url) return;
+
     retryCountRef.current = 0;
     lastAuthRefreshAtRef.current = null;
     setFailed(false);
@@ -145,9 +229,12 @@ export function useWebSocket({
 
     intentionalCloseRef.current = false;
     connectRef.current?.();
-  }, []);
+  }, [url]);
 
   useEffect(() => {
+    if (!url) {
+      return;
+    }
     let isUnmounted = false;
 
     const clearReconnectTimer = () => {
@@ -252,18 +339,21 @@ export function useWebSocket({
           return;
         }
 
-        const dedupKey = getDedupKey(data);
-
-        if (seenEventIdsRef.current.has(dedupKey)) return;
-
-        seenEventIdsRef.current.add(dedupKey);
-
-        if (seenEventIdsRef.current.size > 100) {
-          const oldestId = seenEventIdsRef.current.values().next().value;
-          if (oldestId !== undefined) {
-            seenEventIdsRef.current.delete(oldestId);
+        // Handle C5 incident events separately from ordinary alerts.
+        if (data.event_type === "anomaly.incident") {
+          if (!isIncidentEvent(data)) {
+            console.error("Ignoring malformed anomaly incident event.");
+            return;
           }
+
+          if (isDuplicateEvent(data, seenEventIdsRef.current)) return;
+
+          onMessageRef.current(data);
+          return;
         }
+
+        // Preserve existing C4 deduplication for ordinary analytics events.
+        if (isDuplicateEvent(data, seenEventIdsRef.current)) return;
 
         const alert: AlertMessage | null = mapAnalyticsEventToAlert(data);
 
@@ -283,16 +373,16 @@ export function useWebSocket({
       socket.onclose = (event: CloseEvent) => {
         if (isUnmounted) return;
 
+        socketRef.current = null;
+        setConnected(false);
+        setIsConnecting(false);
+
         if (event.code !== 1000 && event.code !== 1001) {
           console.warn("[C3 WS] Gateway WebSocket closed:", {
             code: event.code,
             reason: event.reason,
           });
         }
-
-        socketRef.current = null;
-        setConnected(false);
-        setIsConnecting(false);
 
         if (intentionalCloseRef.current || event.code === 1000) {
           return;
@@ -379,5 +469,10 @@ export function useWebSocket({
     };
   }, [url, autoReconnect, maxRetries, requireToken]);
 
-  return { connected, isConnecting, failed, retryConnection };
+  return {
+    connected: Boolean(url) && connected,
+    isConnecting: Boolean(url) && isConnecting,
+    failed: Boolean(url) && failed,
+    retryConnection
+  };
 }
