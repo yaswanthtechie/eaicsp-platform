@@ -1,0 +1,81 @@
+{
+  "method": "inverse_class_specific_wape",
+  "weight_source_fold": 1,
+  "training_cutoff": "2026-06-10",
+  "class_thresholds": {
+    "volume_median": 68.0320545971704,
+    "cv_median": 0.19894621988711572
+  },
+  "model_wapes": {
+    "low_stable": {
+      "prophet": 20.288116536041972,
+      "xgboost": 22.13946517402604,
+      "lstm": 23.14099672983384
+    },
+    "low_variable": {
+      "prophet": 14.663762840831968,
+      "xgboost": 14.955401405626622,
+      "lstm": 17.057487609920756
+    },
+    "high_stable": {
+      "prophet": 11.337099185972345,
+      "xgboost": 11.504801465694758,
+      "lstm": 11.292782200801007
+    },
+    "high_variable": {
+      "prophet": 13.626231241676395,
+      "xgboost": 13.908923264646432,
+      "lstm": 15.28041048461162
+    }
+  },
+  "class_weights": {
+    "low_stable": {
+      "prophet": 0.35802572485672507,
+      "xgboost": 0.328086860802575,
+      "lstm": 0.31388741434069994
+    },
+    "low_variable": {
+      "prophet": 0.35209201388608125,
+      "xgboost": 0.3452260256842023,
+      "lstm": 0.3026819604297164
+    },
+    "high_stable": {
+      "prophet": 0.33452114623821705,
+      "xgboost": 0.3296449248617089,
+      "lstm": 0.335833928900074
+    },
+    "high_variable": {
+      "prophet": 0.3482596737312669,
+      "xgboost": 0.3411814671862487,
+      "lstm": 0.31055885908248443
+    }
+  },
+  "best_single_by_class": {
+    "low_stable": [
+      "prophet",
+      "xgboost",
+      "lstm"
+    ],
+    "low_variable": [
+      "prophet",
+      "xgboost",
+      "lstm"
+    ],
+    "high_stable": [
+      "lstm",
+      "prophet",
+      "xgboost"
+    ],
+    "high_variable": [
+      "prophet",
+      "xgboost",
+      "lstm"
+    ]
+  },
+  "weight_sum_by_class": {
+    "low_stable": 1.0,
+    "low_variable": 1.0,
+    "high_stable": 1.0,
+    "high_variable": 1.0
+  }
+}

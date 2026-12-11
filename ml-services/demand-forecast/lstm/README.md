@@ -1148,3 +1148,131 @@ The scripts regenerate training, walk-forward, stacked ensemble, and ONNX benchm
 | Automated tests | 52 passed, 8 warnings |
 
 The results above describe the experiments and runs recorded here. They should not be interpreted as proof that every deployment or production acceptance criterion has been met.
+
+---
+
+## R16-U2: Class-Weighted Ensemble and Prediction Intervals
+
+**Issue:** [R16-U2 - Ensemble forecast with prediction intervals](https://github.com/yaswanthtechie/eaicsp-platform/issues/441)
+
+### Objective
+
+Combine Prophet, XGBoost, and the global LSTM using product-class-specific weights derived from backtest WAPE. Generate calibrated 80% and 95% prediction intervals using conformal calibration.
+
+### Implementation approach
+
+- Product classification uses sales volume and demand variability to identify:
+  - `low_stable`
+  - `low_variable`
+  - `high_stable`
+  - `high_variable`
+- Calculate model-specific WAPE for each product class.
+- Derive inverse-WAPE ensemble weights separately for each class.
+- Normalize weights so each class's weights sum to 1.
+- If a model forecast is missing, exclude it and renormalize the available weights.
+- Generate fixed-origin 28-day forecasts for each SKU.
+- Use Fold 1 for class-specific model weights and best-single model selection.
+- Use Fold 2 for conformal interval calibration.
+- Keep Fold 3 as the final evaluation period.
+
+### Backtesting methodology
+
+Three chronological folds use the same evaluation periods as U1.
+
+| Fold | Training end | Forecast origin | Evaluation period |
+|---|---|---|---|
+| 1 | 2026-06-10 | 2026-07-08 | 2026-07-09 to 2026-08-05 |
+| 2 | 2026-07-08 | 2026-08-05 | 2026-08-06 to 2026-09-02 |
+| 3 | 2026-08-05 | 2026-09-02 | 2026-09-03 to 2026-09-30 |
+
+Each SKU is forecast from its available historical window at the forecast origin. Future actual demand is not fed back into that SKU's 28-day forecast.
+
+### Fold 1: Class-specific WAPE
+
+| Product class | Prophet WAPE | XGBoost WAPE | LSTM WAPE |
+|---|---:|---:|---:|
+| low_stable | 20.2881% | 22.1395% | 23.1410% |
+| low_variable | 14.6638% | 14.9554% | 17.0575% |
+| high_stable | 11.3371% | 11.5048% | 11.2928% |
+| high_variable | 13.6262% | 13.9089% | 15.2804% |
+
+### Fold 1: Class-specific ensemble weights
+
+| Product class | Prophet | XGBoost | LSTM |
+|---|---:|---:|---:|
+| low_stable | 0.3580 | 0.3281 | 0.3139 |
+| low_variable | 0.3521 | 0.3452 | 0.3027 |
+| high_stable | 0.3345 | 0.3296 | 0.3358 |
+| high_variable | 0.3483 | 0.3412 | 0.3106 |
+
+Weights are derived from inverse class-specific WAPE and normalized per class.
+
+### Fold 2: Conformal calibration
+
+| Product class | Samples | 80% radius | 95% radius |
+|---|---:|---:|---:|
+| low_stable | 28 | 15.0107 | 17.4639 |
+| low_variable | 112 | 9.1386 | 17.4543 |
+| high_stable | 140 | 19.7622 | 34.5776 |
+| high_variable | 56 | 18.5356 | 34.8893 |
+
+The calibrated radii are applied to ensemble point forecasts to produce lower and upper prediction bounds.
+
+### Fold 3: Final evaluation
+
+| Scope | Model | WAPE | 80% coverage | 95% coverage | Observations |
+|---|---|---:|---:|---:|---:|
+| Overall | Ensemble | **11.2623%** | 84.34% | 96.43% | 364 |
+| Overall | Best single | 12.4421% | — | — | 364 |
+| Overall | Seasonal naive | 15.4393% | — | — | 364 |
+| low_stable | Ensemble | 14.1364% | 94.64% | 96.43% | 56 |
+| low_stable | Best single | 16.0459% | — | — | 56 |
+| low_stable | Seasonal naive | 15.7654% | — | — | 56 |
+| low_variable | Ensemble | 11.3966% | 80.36% | 96.43% | 112 |
+| low_variable | Best single | 12.4389% | — | — | 112 |
+| low_variable | Seasonal naive | 14.7441% | — | — | 112 |
+| high_stable | Ensemble | 10.1807% | 85.00% | 97.14% | 140 |
+| high_stable | Best single | 11.2502% | — | — | 140 |
+| high_stable | Seasonal naive | 13.9524% | — | — | 140 |
+| high_variable | Ensemble | 13.7308% | 80.36% | 94.64% | 56 |
+| high_variable | Best single | 15.1258% | — | — | 56 |
+| high_variable | Seasonal naive | 21.6876% | — | — | 56 |
+
+**Result:** The ensemble achieved lower overall WAPE than both the Fold-1-selected best-single comparator and seasonal naive. The reported interval coverage was 84.34% for the nominal 80% interval and 96.43% for the nominal 95% interval.
+
+### Prophet configuration adjustment
+
+The U2 Prophet forecast configuration uses:
+
+- Weekly seasonality enabled.
+- Yearly seasonality disabled.
+- Daily seasonality disabled.
+
+Yearly seasonality was disabled after the earlier evaluation showed an excessive Prophet trend for a low-stable SKU. The subsequent Fold 3 evaluation showed a substantial improvement in that class.
+
+### Generated artifacts
+
+The following files are generated separately for U2 under `output/`:
+
+- `r16_u2_per_sku_backtest.csv` — per-SKU and per-model backtest predictions.
+- `r16_u2_backtest_summary.csv` — aggregate and class-level evaluation metrics.
+- `r16_u2_class_weights.json` — class-specific WAPE and ensemble weights.
+- `r16_u2_intervals.json` — conformal calibration and interval information.
+
+### Test evidence
+
+| Validation | Result |
+|---|---|
+| U2 helper tests | 8 passed |
+| Full LSTM test suite | 69 passed |
+| Python compilation | Passed |
+| U2 backtest execution | Completed |
+| U2 output artifacts | 4 generated |
+
+The full LSTM test suite completed in 33.24 seconds. It reported 26 warnings, which were accepted without warning-related code changes.
+
+### Remaining production acceptance work
+
+The backtest and local validation results above do not by themselves establish that every Issue #441 acceptance criterion is complete. MLflow registration with the serving-compatible signature and the registration-only safety check must be verified separately. No production alias promotion is performed by this U2 work.
+
+U2 artifacts and documentation are kept separate from U1. U1 source files, results, and outputs are not modified.
