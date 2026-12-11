@@ -230,6 +230,20 @@ def test_graphql_stock_levels_and_purchase_orders_filters(client):
 
 def test_graphql_reorder_plan_stock_ageing_and_stock_ledger(client):
     _seed_sample_data()
+    db = TestingSessionLocal()
+    try:
+        db.add(
+            SalesHistory(
+                sku_id="SKU-000102",
+                warehouse_id="WH-MUM-01",
+                sale_date=date.today(),
+                quantity_sold=5,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
     query = """
     query {
       reorderPlan(warehouseId: "WH-BLR-01", limit: 10) {
@@ -261,7 +275,8 @@ def test_graphql_reorder_plan_stock_ageing_and_stock_ledger(client):
     assert "errors" not in body
     assert len(body["data"]["reorderPlan"]) == 1
     assert body["data"]["reorderPlan"][0]["skuId"] == "SKU-000101"
-    assert len(body["data"]["stockAgeing"]) >= 1
+    assert len(body["data"]["stockAgeing"]) == 1
+    assert body["data"]["stockAgeing"][0]["skuId"] == "SKU-000101"
     assert body["data"]["stockLedger"][0]["reason"] == "goods_receipt"
 
 
@@ -332,6 +347,31 @@ def test_graphql_enforces_depth_and_complexity_limits(client, monkeypatch):
     )
     assert complex_resp.status_code == 200
     assert "complexity" in complex_resp.json()["errors"][0]["message"].lower()
+
+
+def test_graphql_rejects_deep_introspection_query(client):
+    deep_introspection = """
+    query {
+      __schema {
+        types {
+          fields {
+            type {
+              ofType {
+                ofType {
+                  name
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    """
+    resp = client.post(GRAPHQL_URL, json={"query": deep_introspection})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "errors" in body
+    assert "depth" in body["errors"][0]["message"].lower()
 
 
 def test_graphql_50_purchase_orders_uses_dataloader_without_n_plus_one(client):

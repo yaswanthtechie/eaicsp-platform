@@ -27,7 +27,7 @@ def _measure_selection_set(
 
     for selection in selection_set.selections:
         if isinstance(selection, FieldNode):
-            if selection.name.value.startswith("__"):
+            if selection.name.value == "__typename":
                 continue
             complexity += 1
             if selection.selection_set is not None:

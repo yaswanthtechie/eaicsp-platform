@@ -144,6 +144,7 @@ class Settings(BaseSettings):
     # GraphQL API Limits (R16-B9)
     GRAPHQL_MAX_DEPTH: int = Field(default=6, gt=0)
     GRAPHQL_MAX_COMPLEXITY: int = Field(default=100, gt=0)
+    GRAPHQL_IDE_ENABLED: bool = Field(default=False)
 
     model_config = SettingsConfigDict(
         env_file=".env",

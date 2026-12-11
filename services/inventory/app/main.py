@@ -147,6 +147,7 @@ app.include_router(
 graphql_router = GraphQLRouter(
     graphql_schema,
     context_getter=get_graphql_context,
+    graphql_ide="graphiql" if settings.GRAPHQL_IDE_ENABLED else None,
 )
 app.include_router(
     graphql_router,
