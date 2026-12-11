@@ -1,0 +1,32 @@
+{
+  "method": "absolute_residual_split_conformal",
+  "calibration_fold": 2,
+  "calibration_cutoff": "2026-08-05",
+  "class_thresholds": {
+    "volume_median": 58.238434163701065,
+    "cv_median": 0.20764970730277232
+  },
+  "intervals_by_class": {
+    "low_stable": {
+      "sample_count": 28,
+      "radius_80": 15.010710049331493,
+      "radius_95": 17.46386115590088
+    },
+    "low_variable": {
+      "sample_count": 112,
+      "radius_80": 9.138574149376609,
+      "radius_95": 17.454289336920695
+    },
+    "high_stable": {
+      "sample_count": 140,
+      "radius_80": 19.762212779072968,
+      "radius_95": 34.57761454280333
+    },
+    "high_variable": {
+      "sample_count": 56,
+      "radius_80": 18.535604551650096,
+      "radius_95": 34.88934586363638
+    }
+  },
+  "test_fold": 3
+}
