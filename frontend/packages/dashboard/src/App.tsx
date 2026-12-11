@@ -20,6 +20,7 @@ import {
   refreshAuthSession,
 } from "./api/auth";
 import { Link, Routes, Route, Navigate } from "react-router-dom";
+import ClientKpiTiles from "./components/ClientKpiTiles";
 import { useDashboardData } from "./api/dashboardGraphql";
 import Login from "./components/Login";
 import { Button } from "@/components/ui/button";
@@ -491,6 +492,8 @@ function DashboardApp({
 
         <MemoizedAnalyticsKpiPanel />
 
+        <ClientKpiTiles />
+
         <KpiGrid
           kpis={offlineSnapshot.kpis}
           selectedKpi={selectedKpi}
@@ -649,6 +652,9 @@ function DashboardApp({
         />
       )}
       <MemoizedAnalyticsKpiPanel />
+
+      <ClientKpiTiles />
+
       <MemoizedKpiGrid
         kpis={kpis}
         selectedKpi={selectedKpi}
