@@ -33,3 +33,6 @@ redis==8.1.0
 
 # Kafka Producer
 confluent-kafka==2.15.1
+
+# GraphQL API
+strawberry-graphql==0.327.7

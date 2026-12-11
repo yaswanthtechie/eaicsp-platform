@@ -740,6 +740,35 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/graphql:
+    get:
+      tags:
+      - GraphQL
+      summary: Handle Http Get
+      operationId: handle_http_get_api_v1_inventory_graphql_get
+      responses:
+        '200':
+          description: The GraphiQL integrated development environment.
+          content:
+            application/json:
+              schema: {}
+        '404':
+          description: Not found if GraphiQL or query via GET are not enabled.
+      security:
+      - HTTPBearer: []
+    post:
+      tags:
+      - GraphQL
+      summary: Handle Http Post
+      operationId: handle_http_post_api_v1_inventory_graphql_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
   /api/v1/inventory:
     get:
       tags:

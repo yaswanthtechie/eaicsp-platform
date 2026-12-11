@@ -417,3 +417,71 @@ The load runs in one transaction, so it either fully succeeds or changes nothing
 A new client supplier must exist in Inventory's `suppliers` table (seed data or Supplier Portal sync) before its lead times are imported; otherwise the whole import is rejected.
 
 `supplier_lead_times` keeps one row per `(supplier_id, sku_id)`. A newer `effective_date` replaces the previous lead time; history is not kept.
+
+## GraphQL API (Read-Only)
+
+Inventory exposes a read-only Strawberry GraphQL endpoint at `/api/v1/inventory/graphql` (exported schema: `contracts/openapi/inventory.graphql`).
+
+- **Auth & field-level rules:** Requires `inventory:read` (`Authorization: Bearer <token>`). Internal cost fields (`unitCost`, `expectedCost`, `stockValue`) are blocked for `supplier` callers.
+- **Safety limits:** `GRAPHQL_MAX_DEPTH` (default `6`) and `GRAPHQL_MAX_COMPLEXITY` (default `100`).
+- **N+1 protection:** Nested `product` and `warehouse` lookups use request-scoped DataLoaders.
+
+### Example Queries
+
+```graphql
+# Stock levels with nested product & warehouse
+query StockByWarehouse {
+  stockLevels(warehouseId: "WH-BLR-01", skuIds: ["SKU-000101"], limit: 10, offset: 0) {
+    skuId
+    warehouseId
+    quantityOnHand
+    reservedQuantity
+    product {
+      name
+      category
+    }
+    warehouse {
+      city
+      warehouseType
+    }
+  }
+}
+
+# Open purchase orders with supplier & warehouse
+query OpenPurchaseOrders {
+  purchaseOrders(status: "draft", limit: 20, offset: 0) {
+    poId
+    skuId
+    supplierId
+    quantity
+    unitCost
+    expectedCost
+    status
+  }
+}
+
+# Reorder plan, stock ageing, and stock ledger
+query OperationalInsights {
+  reorderPlan(warehouseId: "WH-BLR-01", limit: 10) {
+    skuId
+    reorderPoint
+    recommendedOrderQuantity
+    leadTimeDays
+    leadTimeSource
+  }
+  stockAgeing(bucket: "180+", limit: 10) {
+    skuId
+    warehouseId
+    daysSinceLastSale
+    isDeadStock
+    recommendation
+  }
+  stockLedger(skuId: "SKU-000101", warehouseId: "WH-BLR-01", limit: 10) {
+    id
+    change
+    quantityBefore
+    quantityAfter
+    reason
+  }
+}
+```
