@@ -1782,6 +1782,52 @@ Added tests for sorting, missing delivery data, supplier risk details, and API f
 - Verified the performance endpoint for 60 suppliers; on-time delivery data was unavailable because no purchase orders were recorded.
 - Missing backend data is displayed as unavailable instead of using fabricated values.
 
+# R15 [C9] — Client KPI Dashboard
+
+## Overview
+
+Implemented the Client KPI Dashboard in the Executive Dashboard to display key supply-chain performance metrics using the Client KPI API.
+
+The dashboard brings stock cover, supplier delivery performance, and sales trends together in one place.
+
+## Implementation
+
+### KPI Summary Tiles
+
+Added three KPI tiles:
+
+- **Stock Cover** – Displays stock coverage information.
+- **Supplier On-Time %** – Displays the supplier on-time delivery percentage.
+- **7-Day Sales Trend** – Displays sales performance over the last seven days.
+
+### API Integration
+
+Integrated the dashboard with:
+
+`GET /api/v1/analytics/client-kpis`
+
+API logic is maintained in `src/api/clientKpis.ts`, which handles data fetching, response validation, request timeouts, API errors, and mock data for development and testing.
+
+### Stock Cover Details
+
+Added an expandable stock-cover section with SKU-level information. Product and warehouse names are displayed alongside their IDs using existing Inventory API data. Missing names are handled safely.
+
+### UI States
+
+Implemented loading, empty, and error states, along with a retry action. Added a warning when the API response is marked as untrusted.
+
+### Tests
+
+Added dedicated test coverage:
+
+- `src/test/ClientKpiTiles.test.tsx` – KPI tiles, stock-cover details, and UI states.
+- `src/test/clientKpis.test.ts` – API fetching, response validation, timeout, and error handling.
+
+Run the tests from `frontend/packages/dashboard`:
+
+```powershell
+npx vitest run src/test/ClientKpiTiles.test.tsx src/test/clientKpis.test.ts
+
 # R16 [C1] — Dashboard Accessibility Hardening (WCAG 2.1 AA)
 
 ## Overview
