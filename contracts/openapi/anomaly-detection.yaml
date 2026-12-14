@@ -16,6 +16,15 @@ info:
     that is not canonical) is not stored and is not listed.
 
 
+    Systemic incidents (R16-K6, type systemic) are one incident for a whole
+    warehouse or category whose SKUs moved together on the same days, with a
+    classification (data_issue or business_event) and a member count. The SKU
+    anomaly days such an incident covers are not sent as alerts of their own,
+    but they stay listed: they carry the id of the systemic incident in
+    systemic_incident_id, and GET /api/v1/anomalies?systemic_incident_id=...
+    returns exactly those days.
+
+
     Called service-to-service with a Platform-issued service API key in the
     X-API-Key header. GET /health stays open and is not part of this contract.
     The gateway routes /api/v1/anomalies* and /api/v1/incidents* to this
@@ -37,8 +46,10 @@ paths:
         Newest first (by day, then incident id). Every filter is optional and
         filters combine with AND. type, sku_id and warehouse_id are those of
         the incident the day belongs to; severity is the severity of the day
-        itself. date_from and date_to are inclusive. A shipment delay anomaly
-        has no sku_id, so a sku_id filter never returns one.
+        itself. date_from and date_to are inclusive. A shipment delay or
+        systemic anomaly has no sku_id, so a sku_id filter never returns one.
+        systemic_incident_id returns the SKU anomaly days that systemic incident
+        covers (the alerts that were not sent on their own).
       parameters:
         - name: type
           in: query
@@ -82,6 +93,20 @@ paths:
             format: date
             examples:
               - "2026-11-30"
+        - name: category
+          in: query
+          required: false
+          description: Category of a systemic incident (1 to 64 characters)
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+        - name: systemic_incident_id
+          in: query
+          required: false
+          description: Only the SKU anomaly days this systemic incident covers
+          schema:
+            $ref: "#/components/schemas/IncidentId"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
       responses:
@@ -100,8 +125,14 @@ paths:
                     warehouse_id: WH-BLR-01
                     carrier: null
                     origin_city: null
+                    category: null
+                    direction: null
                     day: "2026-11-18"
                     severity: high
+                    systemic_incident_id: null
+                    member_count: null
+                    classification: null
+                    reason: null
                   - incident_id: INC-3fa91c07d2b4
                     type: drop
                     scope: null
@@ -109,9 +140,45 @@ paths:
                     warehouse_id: WH-BLR-01
                     carrier: null
                     origin_city: null
+                    category: null
+                    direction: null
                     day: "2026-11-17"
                     severity: medium
-                total: 2
+                    systemic_incident_id: null
+                    member_count: null
+                    classification: null
+                    reason: null
+                  - incident_id: INC-5d07b2a9c1e3
+                    type: drop
+                    scope: null
+                    sku_id: SKU-000456
+                    warehouse_id: WH-BOM-01
+                    carrier: null
+                    origin_city: null
+                    category: null
+                    direction: null
+                    day: "2026-11-16"
+                    severity: high
+                    systemic_incident_id: INC-b41e7f03a9d6
+                    member_count: null
+                    classification: null
+                    reason: null
+                  - incident_id: INC-b41e7f03a9d6
+                    type: systemic
+                    scope: warehouse
+                    sku_id: null
+                    warehouse_id: WH-BOM-01
+                    carrier: null
+                    origin_city: null
+                    category: null
+                    direction: drop
+                    day: "2026-11-16"
+                    severity: high
+                    systemic_incident_id: null
+                    member_count: 44
+                    classification: business_event
+                    reason: "WH-BOM-01, 2026-11-16: 44 of 47 SKUs (94%) dropped; 60 rows vs about 60 expected; sales are present and moved together: a business event."
+                total: 4
                 limit: 50
                 offset: 0
         "401":
@@ -163,6 +230,14 @@ paths:
           description: Canonical warehouse ID (blueprint section 2)
           schema:
             $ref: "#/components/schemas/WarehouseId"
+        - name: category
+          in: query
+          required: false
+          description: Category of a systemic incident (1 to 64 characters)
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
       responses:
@@ -183,6 +258,10 @@ paths:
                     warehouse_id: WH-BLR-01
                     carrier: null
                     origin_city: null
+                    category: null
+                    direction: null
+                    classification: null
+                    member_count: null
                     first_seen: "2026-11-14"
                     last_seen: "2026-11-18"
                     anomaly_count: 5
@@ -198,13 +277,36 @@ paths:
                     warehouse_id: null
                     carrier: Blue Line Carriers
                     origin_city: null
+                    category: null
+                    direction: null
+                    classification: null
+                    member_count: null
                     first_seen: "2026-09-14"
                     last_seen: "2026-09-28"
                     anomaly_count: 3
                     resolved_on: "2026-10-19"
                     created_at: "2026-09-14T03:00:05Z"
                     updated_at: "2026-10-19T03:00:07Z"
-                total: 2
+                  - incident_id: INC-b41e7f03a9d6
+                    type: systemic
+                    state: open
+                    severity: high
+                    scope: warehouse
+                    sku_id: null
+                    warehouse_id: WH-BOM-01
+                    carrier: null
+                    origin_city: null
+                    category: null
+                    direction: drop
+                    classification: business_event
+                    member_count: 44
+                    first_seen: "2026-11-16"
+                    last_seen: "2026-11-17"
+                    anomaly_count: 2
+                    resolved_on: null
+                    created_at: "2026-11-16T03:00:20Z"
+                    updated_at: "2026-11-17T03:00:11Z"
+                total: 3
                 limit: 50
                 offset: 0
         "401":
@@ -247,6 +349,10 @@ paths:
                 warehouse_id: WH-BLR-01
                 carrier: null
                 origin_city: null
+                category: null
+                direction: null
+                classification: null
+                member_count: null
                 first_seen: "2026-11-14"
                 last_seen: "2026-11-18"
                 anomaly_count: 5
@@ -256,14 +362,34 @@ paths:
                 anomalies:
                   - day: "2026-11-18"
                     severity: high
+                    systemic_incident_id: null
+                    member_count: null
+                    classification: null
+                    reason: null
                   - day: "2026-11-17"
                     severity: medium
+                    systemic_incident_id: null
+                    member_count: null
+                    classification: null
+                    reason: null
                   - day: "2026-11-16"
                     severity: medium
+                    systemic_incident_id: null
+                    member_count: null
+                    classification: null
+                    reason: null
                   - day: "2026-11-15"
                     severity: low
+                    systemic_incident_id: null
+                    member_count: null
+                    classification: null
+                    reason: null
                   - day: "2026-11-14"
                     severity: low
+                    systemic_incident_id: null
+                    member_count: null
+                    classification: null
+                    reason: null
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -381,11 +507,12 @@ components:
 
     IncidentType:
       type: string
-      enum: [spike, drop, shipment_delay]
+      enum: [spike, drop, shipment_delay, systemic]
       description: >
         spike or drop: sales far above or below expected for one SKU at one
         warehouse. shipment_delay: a carrier or a lane delivering later than
-        its normal pattern.
+        its normal pattern. systemic: a whole warehouse or category whose SKUs
+        moved together (R16-K6).
 
     IncidentState:
       type: string
@@ -393,16 +520,31 @@ components:
 
     Scope:
       type: string
-      enum: [carrier, lane]
-      description: Only on shipment_delay. null on a spike or drop.
+      enum: [carrier, lane, warehouse, category]
+      description: >
+        carrier or lane on a shipment_delay incident; warehouse or category on
+        a systemic one. null on a spike or drop.
+
+    Direction:
+      type: string
+      enum: [spike, drop]
+
+    Classification:
+      type: string
+      enum: [data_issue, business_event]
+      description: >
+        data_issue: the rows of the group are missing or far below normal, or
+        every quantity is 0. business_event: sales are present and moved
+        together.
 
     Subject:
       type: object
       description: >
         What the incident is about. A spike or drop has sku_id and
         warehouse_id. A shipment delay has scope carrier (carrier) or scope
-        lane (origin_city and warehouse_id), and no sku_id. The parts that do
-        not apply are null.
+        lane (origin_city and warehouse_id), and no sku_id. A systemic incident
+        has scope warehouse (warehouse_id) or category (category), a
+        direction, and no sku_id. The parts that do not apply are null.
       required:
         - type
         - scope
@@ -431,6 +573,14 @@ components:
         origin_city:
           type: [string, "null"]
           description: Origin city; only on a shipment_delay incident of scope lane
+        category:
+          type: [string, "null"]
+          description: Category; only on a systemic incident of scope category
+        direction:
+          oneOf:
+            - $ref: "#/components/schemas/Direction"
+            - type: "null"
+          description: spike or drop; only on a systemic incident
 
     Anomaly:
       allOf:
@@ -449,6 +599,24 @@ components:
               description: The anomaly day (for a shipment delay, the Monday of the week)
             severity:
               $ref: "#/components/schemas/Severity"
+            systemic_incident_id:
+              oneOf:
+                - $ref: "#/components/schemas/IncidentId"
+                - type: "null"
+              description: >
+                On a SKU anomaly day: the systemic incident that covers it (its
+                alert was not sent on its own); null when the day is local.
+            member_count:
+              type: [integer, "null"]
+              description: "On a day of a systemic incident, how many SKUs moved"
+            classification:
+              oneOf:
+                - $ref: "#/components/schemas/Classification"
+                - type: "null"
+              description: "On a day of a systemic incident"
+            reason:
+              type: [string, "null"]
+              description: "On a day of a systemic incident, the numbers in words"
 
     AnomalyPage:
       type: object
@@ -500,6 +668,14 @@ components:
             anomaly_count:
               type: integer
               minimum: 1
+            classification:
+              oneOf:
+                - $ref: "#/components/schemas/Classification"
+                - type: "null"
+              description: "Systemic incidents only: classification of the latest day"
+            member_count:
+              type: [integer, "null"]
+              description: "Systemic incidents only: SKUs that moved on the latest day"
             resolved_on:
               type: [string, "null"]
               format: date
@@ -539,6 +715,19 @@ components:
           format: date
         severity:
           $ref: "#/components/schemas/Severity"
+        systemic_incident_id:
+          oneOf:
+            - $ref: "#/components/schemas/IncidentId"
+            - type: "null"
+          description: The systemic incident that covers this SKU anomaly day, if any
+        member_count:
+          type: [integer, "null"]
+        classification:
+          oneOf:
+            - $ref: "#/components/schemas/Classification"
+            - type: "null"
+        reason:
+          type: [string, "null"]
 
     IncidentDetail:
       allOf:

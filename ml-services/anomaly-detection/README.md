@@ -2814,8 +2814,8 @@ Filters (all optional, combined with AND):
 
 | endpoint | filters |
 |---|---|
-| `/api/v1/anomalies` | `type` (`spike`, `drop`, `shipment_delay`), `sku_id`, `warehouse_id`, `severity`, `date_from`, `date_to` (both inclusive, `YYYY-MM-DD`) |
-| `/api/v1/incidents` | `state` (`open`, `updated`, `resolved`), `type`, `severity`, `sku_id`, `warehouse_id` |
+| `/api/v1/anomalies` | `type` (`spike`, `drop`, `shipment_delay`, `systemic`), `sku_id`, `warehouse_id`, `severity`, `date_from`, `date_to` (both inclusive, `YYYY-MM-DD`), and since R16-K6 `category` and `systemic_incident_id` |
+| `/api/v1/incidents` | `state` (`open`, `updated`, `resolved`), `type`, `severity`, `sku_id`, `warehouse_id`, and since R16-K6 `category` |
 
 Both lists are paginated with `limit` (1 to 500, default 50) and `offset` (default 0), and answer `{"items": [...], "total": n, "limit": n, "offset": n}`; `total` is the number of matches before pagination.
 
@@ -2867,6 +2867,72 @@ Routing `/api/v1/anomalies*` and `/api/v1/incidents*` to this service is owned b
 - Only anomaly days that became part of an incident are in the history; sales days held back or skipped by the incident rules are not stored anywhere.
 - The history is not filtered by carrier or origin city yet (a shipment incident is found by `type=shipment_delay`); adding those filters later is additive.
 - The gateway does not route these paths yet (separate issue).
+
+# Round 16 - Systemic vs local anomalies (#492)
+
+When many SKUs of one warehouse or category move together on the same day, the cause is usually one thing: a warehouse outage, a holiday nobody configured, a missing or broken data feed. After the SKU-level detection, a **second pass** (`src/systemic_anomaly.py`) looks at every warehouse, and at every category when a product file is given, day by day. It raises **one systemic anomaly** for the group instead of hundreds of SKU alerts, and says whether it looks like a business event or a data problem.
+
+```
+python -m src.sales_anomaly_batch --input <sales.csv> --last-days 7 --incidents --categories <products.csv>
+```
+
+`--categories` is a CSV with a product column (`sku_id`, `product_code` or `sku`: the one the sales file uses) and a `category` column; the client `product_master.csv` works as it is. Without it only warehouses are looked at. `--no-systemic` turns the pass off, `--systemic-out <csv>` writes every systemic anomaly found.
+
+## The rules
+
+All numbers are in `src/config.py` (`SYSTEMIC_*`).
+
+1. **When is a group systemic?** For a group (warehouse or category), a day and a direction (spike or drop): *eligible* SKUs are those scored that day (for a drop also expected at least `DROP_MIN_EXPECTED`, the SKUs that can be flagged as a drop at all), *flagged* are the eligible ones the SKU-level detector flagged in that direction. The group is systemic when at least `SYSTEMIC_MIN_SKUS` (10) are eligible, at least `SYSTEMIC_MIN_FLAGGED` (5) are flagged, and **flagged / eligible is at least `SYSTEMIC_SHARE_THRESHOLD` (0.3)**.
+2. **data_issue or business_event?** The row count of the day for the group is **measured from the loaded input**, not from the flags, and compared with its same-weekday median of the previous 8 weeks (at least 4 of them, past days only; judged only when the group normally has `SYSTEMIC_ROWS_MIN_EXPECTED` (10) rows a day or more).
+   - **data_issue**: no rows at all, or every quantity is 0, or at most `SYSTEMIC_ROWS_DROP_RATIO` (50%) of the expected rows.
+   - **business_event**: anything else, that is sales are present and moved together.
+3. **A feed problem is systemic by itself** (direction drop, data_issue), even when too few SKUs are flagged: a warehouse or category whose rows are far below normal or all 0. A day with no rows at all counts only when the group sends rows on a **later** day (a gap inside the file); a feed that is simply a day behind at the end of the data is not a gap, as for the SKU detector.
+4. **Only the cause is raised.** A warehouse outage also moves a share of every category (and a category event a share of every warehouse). A systemic anomaly is dropped when at least `SYSTEMIC_EXPLAINED_SHARE` (80%) of its flagged SKUs are also flagged SKUs of a systemic anomaly of the other scope (same day, same direction) with the larger impact (a tie goes to the warehouse).
+5. **Severity** from how much of the group moved (the larger of the flagged share and the share of rows missing): high from 80%, medium from 50%, else low.
+
+Every systemic anomaly has a `reason` in words, for example `WH-BOM-01, 2026-11-16: 44 of 47 SKUs (94%) dropped; 60 rows vs about 60 expected; sales are present and moved together: a business event.` or `WH-DEL-01, 2026-10-03: no rows in the input (normally about 60); looks like a data problem.`
+
+## What happens to the SKU anomalies it covers
+
+A SKU anomaly day is **covered** by a systemic anomaly of its warehouse (or of its category), the same day and the same direction (when both cover it, the larger impact wins, a tie goes to the warehouse).
+
+- It is **linked** to the systemic incident (`incident_days.systemic_incident_id`) and **stays stored and queryable**: `GET /api/v1/anomalies?systemic_incident_id=INC-...` returns exactly the SKU days a systemic incident covers.
+- It is **not sent as a separate alert**: no `anomaly.sales.detected` event (the ledger records it as `suppressed`), and its SKU incident sends no `anomaly.incident` event for a covered day. A SKU incident is announced when it has a day that no systemic incident covers, and an incident that was announced is still told when it resolves.
+- A covered day is never held back by the SKU cooldown (it sends no alert, so it is stored).
+- **Suppression needs `--incidents`.** Without the incident tables nothing replaces those alerts, so none is suppressed; the pass only reports. If the systemic pass or its tracking fails, no alert is suppressed either: the SKU alerts go out as before.
+
+## Incidents and events
+
+Systemic anomalies feed the incident grouping as `type = systemic` (migration `003_systemic_incidents`; run `alembic upgrade head`): one incident per warehouse (or category) and direction, with the sales grouping numbers (gap 3 days, resolve after 7) and **no cooldown**, so a systemic day is never left without an incident. `classification` and `member_count` are those of the incident's latest day; every day keeps its own, with the reason.
+
+The `anomaly.incident` event (contract still v1) only gets **optional** fields, and `type` / `scope` get new values (`systemic`; `warehouse`, `category`): `scope`, `warehouse_id` or `category`, `direction`, `classification`, `member_count`; no `sku_id`. Kafka key: `warehouse|<id>` or `category|<name>`. Two examples are in the schema (`examples`); the one example file (`contracts/events/examples/anomaly.incident.v1.json`) stays the SKU drop, because the contract check allows one example file per schema. `anomaly.sales.detected` is unchanged: the SKU alerts a systemic incident replaces are simply not sent. The query API (`/api/v1/incidents`, `/api/v1/anomalies`) lists systemic incidents with the same fields.
+
+## Evaluation on synthetic data (`python -m src.systemic_anomaly_eval`)
+
+Synthetic only: 60 SKUs x 4 warehouses x 365 days (weekday pattern, trend, over-dispersion, 20% slow sellers, five categories) with single-SKU anomalies on about half the series. Planted: a warehouse-wide drop (2 days, all SKUs of a warehouse at 0 to 20% of normal, rows present), a category-wide spike (2 days, a category in every warehouse at 2.5 to 4 times normal), a missing day (a warehouse sends no rows), a partial feed (rows for 20% of a warehouse's SKUs) and a day of zeros (all rows, quantity 0).
+
+The threshold was chosen on calibration seeds 21 to 23, then run on evaluation seeds 201 to 205 that were not used for anything:
+
+- On files **without** a systemic event the largest flagged share of any warehouse or category on any day is 0.043; the weakest planted event (a category spike: the SKU detector needs z >= 5, so many SKUs that really moved are not flagged) is 0.48. 0.3 sits between them. (At 0.5 the category spike was missed on one calibration seed.)
+- Without rule 4 a warehouse outage also raised one category incident per category (each category had 25% of its SKUs flagged, all in the one warehouse); with it, none.
+
+| planted event | found | classified | SKU anomaly days covered | SKU alerts suppressed (5 files) |
+|---|---|---|---|---|
+| warehouse-wide drop | 5/5 | business_event 5/5 | 410 of 410 | 233 |
+| category-wide spike | 5/5 | business_event 5/5 | 246 of 246 | 186 |
+| missing day of data | 5/5 | data_issue 5/5 | 0 (no rows, nothing to flag) | 0 |
+| partial feed | 5/5 | data_issue 5/5 | 191 of 191 | 190 |
+| day of zeros | 5/5 | data_issue 5/5 | 238 of 238 | 236 |
+
+SKU alerts (event starts) over the 5 files: **2002 without the pass, 1157 with it: 845 suppressed.** The remaining alerts are the local ones (497 planted, 261 flagged, **0 covered by mistake**) and the SKU detector's own false alarms and aftermath days. **False systemic anomalies outside the planted windows: 0.** Full results: `results/systemic_eval.json`.
+
+## Limits
+
+- The thresholds are design values chosen on synthetic data; there is no labelled history of real outages. Before trusting them on a real file, look at the flagged shares it produces (`--systemic-out`) on a period without events.
+- Row count is the "data issue" signal, as the issue says. On order-level files (one row per order line) a real collapse of more than half the orders also halves the rows and is classed `data_issue`; the `reason` shows the numbers so a person can tell.
+- A spike that is really a duplicated load (rows far above normal) is not classed as a data issue; only the low side is.
+- A feed that stops entirely (no rows to the end of the data) is not a gap for this pass; that needs a freshness check.
+- A SKU whose problem outlasts a systemic incident gets an `anomaly.incident` event on its first uncovered day (with all its days counted), but no `anomaly.sales.detected` event, because that one is only sent on the first day of a run.
 
 # Future Improvements
 

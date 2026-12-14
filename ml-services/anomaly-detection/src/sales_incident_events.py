@@ -28,8 +28,14 @@ EVENT_VERSION = 1
 STATES = ("open", "updated", "resolved")
 SALES_TYPES = ("spike", "drop")
 SHIPMENT_TYPE = "shipment_delay"
-TYPES = (*SALES_TYPES, SHIPMENT_TYPE)
-SCOPES = ("carrier", "lane")
+SYSTEMIC_TYPE = "systemic"
+TYPES = (*SALES_TYPES, SHIPMENT_TYPE, SYSTEMIC_TYPE)
+SHIPMENT_SCOPES = ("carrier", "lane")
+SYSTEMIC_SCOPES = ("warehouse", "category")
+SCOPES = (*SHIPMENT_SCOPES, *SYSTEMIC_SCOPES)
+DIRECTIONS = ("spike", "drop")
+CLASSIFICATIONS = ("data_issue", "business_event")
+CATEGORY_MAX_LENGTH = 64
 
 INCIDENT_ID_PATTERN = re.compile(r"INC-[0-9a-f]{12}")
 
@@ -41,13 +47,29 @@ def shipment_scope(carrier, origin_city):
 
 
 def make_incident_id(
-    sku_id, warehouse_id, incident_type, first_seen, carrier=None, origin_city=None
+    sku_id,
+    warehouse_id,
+    incident_type,
+    first_seen,
+    carrier=None,
+    origin_city=None,
+    scope=None,
+    category=None,
+    direction=None,
 ):
     """
     Stable id of an incident: the same key and first day always give the same
     id, so rebuilding the tables from the same data keeps every id. A sales
-    incident's id does not depend on the carrier and origin parts.
+    incident's id does not depend on the carrier, origin and systemic parts.
     """
+
+    if incident_type == SYSTEMIC_TYPE:
+        text = (
+            f"{SYSTEMIC_TYPE}|{scope or ''}|{warehouse_id or ''}|{category or ''}|"
+            f"{direction or ''}|{to_date_string(first_seen)}"
+        )
+
+        return "INC-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
     if incident_type == SHIPMENT_TYPE:
         text = (
@@ -75,13 +97,20 @@ def incident_payload(
     anomaly_count,
     carrier=None,
     origin_city=None,
+    scope=None,
+    category=None,
+    direction=None,
+    classification=None,
+    member_count=None,
 ):
     """
     Return the validated payload of one anomaly.incident event.
 
     A sales incident (spike, drop) has sku_id and warehouse_id. A shipment
     delay incident has a scope: carrier (carrier) or lane (origin_city and
-    warehouse_id); it has no sku_id.
+    warehouse_id); it has no sku_id. A systemic incident (R16-K6) has scope
+    warehouse (warehouse_id) or category (category), a direction, a
+    classification and a member count; it has no sku_id.
     """
 
     if not INCIDENT_ID_PATTERN.fullmatch(str(incident_id)):
@@ -89,6 +118,31 @@ def incident_payload(
 
     if incident_type not in TYPES:
         raise ValueError(f"type must be one of {TYPES}.")
+
+    if incident_type == SYSTEMIC_TYPE:
+        return _systemic_payload(
+            incident_id=incident_id,
+            sku_id=sku_id,
+            warehouse_id=warehouse_id,
+            carrier=carrier,
+            origin_city=origin_city,
+            scope=scope,
+            category=category,
+            direction=direction,
+            classification=classification,
+            member_count=member_count,
+            state=state,
+            severity=severity,
+            first_seen=first_seen,
+            last_seen=last_seen,
+            anomaly_count=anomaly_count,
+        )
+
+    if any(
+        value is not None
+        for value in (category, direction, classification, member_count)
+    ):
+        raise ValueError("Only a systemic incident has category, direction, ...")
 
     shipment = incident_type == SHIPMENT_TYPE
 
@@ -159,6 +213,100 @@ def incident_payload(
         "sku_id": str(sku_id),
         "warehouse_id": str(warehouse_id),
         **common,
+    }
+
+
+def _systemic_payload(
+    *,
+    incident_id,
+    sku_id,
+    warehouse_id,
+    carrier,
+    origin_city,
+    scope,
+    category,
+    direction,
+    classification,
+    member_count,
+    state,
+    severity,
+    first_seen,
+    last_seen,
+    anomaly_count,
+):
+    """The payload of a systemic incident (scope warehouse or category)."""
+
+    if sku_id is not None or carrier or origin_city:
+        raise ValueError("A systemic incident has no sku_id, carrier or origin city.")
+
+    if scope not in SYSTEMIC_SCOPES:
+        raise ValueError(
+            f"A systemic incident's scope must be one of {SYSTEMIC_SCOPES}."
+        )
+
+    if scope == "warehouse":
+        if category is not None or not WAREHOUSE_PATTERN.fullmatch(str(warehouse_id)):
+            raise ValueError(
+                "A warehouse incident needs a canonical warehouse_id and no category."
+            )
+    elif (
+        warehouse_id is not None
+        or not category
+        or len(str(category)) > CATEGORY_MAX_LENGTH
+    ):
+        raise ValueError(
+            f"A category incident needs a category (up to {CATEGORY_MAX_LENGTH} "
+            "characters) and no warehouse_id."
+        )
+
+    if direction not in DIRECTIONS:
+        raise ValueError(f"direction must be one of {DIRECTIONS}.")
+
+    if classification not in CLASSIFICATIONS:
+        raise ValueError(f"classification must be one of {CLASSIFICATIONS}.")
+
+    if (
+        isinstance(member_count, bool)
+        or not isinstance(member_count, int)
+        or member_count < 0
+    ):
+        raise ValueError("member_count must be an integer, 0 or more.")
+
+    if state not in STATES:
+        raise ValueError(f"state must be one of {STATES}.")
+
+    if severity not in SEVERITY_VALUES:
+        raise ValueError(f"severity must be one of {SEVERITY_VALUES}.")
+
+    first, last = to_date_string(first_seen), to_date_string(last_seen)
+
+    if last < first:
+        raise ValueError("last_seen cannot be before first_seen.")
+
+    if isinstance(anomaly_count, bool) or not isinstance(anomaly_count, int):
+        raise ValueError("anomaly_count must be an integer.")  # noqa: TRY004 - the contract raises ValueError
+
+    if anomaly_count < 1:
+        raise ValueError("anomaly_count must be at least 1.")
+
+    subject = (
+        {"scope": scope, "warehouse_id": str(warehouse_id)}
+        if scope == "warehouse"
+        else {"scope": scope, "category": str(category)}
+    )
+
+    return {
+        "incident_id": str(incident_id),
+        **subject,
+        "type": SYSTEMIC_TYPE,
+        "direction": direction,
+        "classification": classification,
+        "member_count": member_count,
+        "state": state,
+        "severity": severity,
+        "first_seen": first,
+        "last_seen": last,
+        "anomaly_count": anomaly_count,
     }
 
 

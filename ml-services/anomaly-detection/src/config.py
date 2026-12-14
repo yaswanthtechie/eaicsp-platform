@@ -220,6 +220,63 @@ SHIPMENT_INCIDENT_COOLDOWN_DAYS = 14
 CLIENT_INGEST_DATABASE_ENV = "CLIENT_INGEST_DATABASE_URL"
 
 
+# Systemic vs local anomalies (R16-K6)
+# After the SKU-level detection a second pass looks at every warehouse and every
+# category (a product group, from a product file) day by day. When many SKUs of
+# one group move the same way on the same day, the cause is usually one thing (an
+# outage, a holiday nobody configured, a broken feed): one systemic anomaly is
+# raised for the group and the SKU anomalies it covers are linked to it instead
+# of being sent as separate alerts.
+#
+# A group is systemic on a day and direction (spike or drop) when
+#   * at least SYSTEMIC_MIN_SKUS SKUs could be flagged in that direction (scored
+#     that day; for a drop also expected >= DROP_MIN_EXPECTED),
+#   * at least SYSTEMIC_MIN_FLAGGED of them are flagged, and
+#   * the flagged share is at least SYSTEMIC_SHARE_THRESHOLD.
+# Design values chosen on synthetic calibration seeds (src/systemic_anomaly_eval.py):
+# on files without a systemic event no group ever had more than 4.3% of its SKUs
+# flagged in one direction, while the weakest planted category spike had 48%
+# (the SKU detector needs z >= 5, so many SKUs of a group that really moved are
+# not flagged). 0.3 sits well above the first and below the second. There is no
+# labelled history of real outages yet, so they are not calibrated on real data
+# (see the README).
+SYSTEMIC_SHARE_THRESHOLD = 0.3
+SYSTEMIC_MIN_SKUS = 10
+SYSTEMIC_MIN_FLAGGED = 5
+
+# A warehouse outage also moves a share of every category (and a category event
+# a share of every warehouse). A systemic anomaly of one scope is dropped when
+# at least this share of its flagged SKUs already belong to a systemic anomaly
+# of the other scope with the larger impact (a tie goes to the warehouse): only
+# the real cause is raised.
+SYSTEMIC_EXPLAINED_SHARE = 0.8
+
+# Data issue or business event. The row count of the day (rows of the input for
+# the group, measured from the loaded file, not from the flags) is compared with
+# its same-weekday median of the previous LOOKBACK_WEEKS weeks (at least
+# MIN_WEEKS of them). A day with at most SYSTEMIC_ROWS_DROP_RATIO of the
+# expected rows, or with no sales at all (every quantity 0), is a data_issue;
+# otherwise the sales are present and moved together: a business_event. The row
+# count is only judged when the group normally has SYSTEMIC_ROWS_MIN_EXPECTED
+# rows a day or more. The same row count also raises a data_issue for a warehouse
+# or category with no flagged SKUs at all (a day missing from the file).
+SYSTEMIC_ROWS_DROP_RATIO = 0.5
+SYSTEMIC_ROWS_MIN_EXPECTED = 10
+
+# Severity of a systemic anomaly from how much of the group moved (the flagged
+# share, or the share of rows missing when that is larger).
+SYSTEMIC_SEVERITY_MEDIUM = 0.5
+SYSTEMIC_SEVERITY_HIGH = 0.8
+
+# Systemic incidents use the sales grouping numbers (INCIDENT_MAX_GAP_DAYS and
+# INCIDENT_RESOLVE_AFTER_DAYS) with no cooldown: a day that is not stored would
+# leave the SKU anomalies it covers without any alert at all.
+SYSTEMIC_INCIDENT_COOLDOWN_DAYS = 0
+
+# Longest category name stored.
+SYSTEMIC_CATEGORY_MAX_LENGTH = 64
+
+
 # Query API for anomaly and incident history (R16-K5)
 # GET /api/v1/anomalies, GET /api/v1/incidents, GET /api/v1/incidents/{id}.
 

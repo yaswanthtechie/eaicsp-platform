@@ -33,6 +33,17 @@ Rules (all numbers are in src/config.py):
   and the gap, resolve and cooldown numbers are the SHIPMENT_INCIDENT_* ones in
   src/config.py (days, in whole weeks). Sales and shipment incidents never
   resolve each other: a run only resolves incidents of its own family.
+* Systemic incidents (R16-K6, type systemic) group the days on which a whole
+  warehouse or category moved together (src/systemic_anomaly.py): an incident is
+  the systemic days of one warehouse, or one category, in one direction (spike
+  or drop). The SKU anomaly days such a day covers are still stored, as days of
+  their own SKU incidents, with a link to the systemic incident
+  (incident_days.systemic_incident_id); an event is only made for a SKU
+  incident when it has a day that no systemic incident covers (an incident
+  that was announced is always told when it resolves). The numbers are the
+  sales ones, with no cooldown (SYSTEMIC_INCIDENT_COOLDOWN_DAYS). A covered
+  SKU day is never held back by the SKU cooldown either: it sends no alert, so
+  it is stored.
 * Rows whose SKU or warehouse is not canonical (SKU-..., WH-...) are skipped
   and counted in skipped_ids, as for anomaly.sales.detected; they never stop
   the run.
@@ -51,13 +62,19 @@ anomaly.sales.detected is not touched.
 import logging
 import math
 from datetime import UTC, date, datetime, timedelta
+from typing import Any, NamedTuple
 
 from . import config
 from . import sales_incident_store as store
 from .sales_anomaly_events import SKU_PATTERN, WAREHOUSE_PATTERN
 from .sales_incident_events import (
+    CATEGORY_MAX_LENGTH,
+    CLASSIFICATIONS,
+    DIRECTIONS,
     SALES_TYPES,
     SHIPMENT_TYPE,
+    SYSTEMIC_SCOPES,
+    SYSTEMIC_TYPE,
     build_incident_event,
     incident_payload,
     make_incident_id,
@@ -69,9 +86,29 @@ SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2}
 
 SALES = "sales"
 SHIPMENT = "shipment"
+SYSTEMIC = "systemic"
 
 # The incident types of each family. A run only touches its own family.
-FAMILY_TYPES = {SALES: SALES_TYPES, SHIPMENT: (SHIPMENT_TYPE,)}
+FAMILY_TYPES = {
+    SALES: SALES_TYPES,
+    SHIPMENT: (SHIPMENT_TYPE,),
+    SYSTEMIC: (SYSTEMIC_TYPE,),
+}
+
+REASON_MAX_LENGTH = 255
+
+
+class Row(NamedTuple):
+    """One anomaly day ready to be stored."""
+
+    # (sku, warehouse, type, carrier, origin_city, scope, category, direction)
+    key: tuple
+    day: date
+    severity: str
+    # The systemic incident that covers a SKU anomaly day, or None.
+    link: str | None = None
+    # member_count, classification and reason of a systemic day.
+    detail: dict[str, Any] | None = None
 
 
 class IncidentSettings:
@@ -115,6 +152,14 @@ def shipment_settings():
     )
 
 
+def systemic_settings():
+    """Grouping, resolve and cooldown numbers for systemic incidents (days)."""
+
+    return IncidentSettings(
+        cooldown_days=config.SYSTEMIC_INCIDENT_COOLDOWN_DAYS,
+    )
+
+
 def _as_date(value):
     """A date from a date, datetime or pandas Timestamp."""
 
@@ -154,6 +199,11 @@ def _snapshot(incident, announced):
         anomaly_count=incident["anomaly_count"],
         carrier=incident.get("carrier"),
         origin_city=incident.get("origin_city"),
+        scope=incident.get("scope"),
+        category=incident.get("category"),
+        direction=incident.get("direction"),
+        classification=incident.get("classification"),
+        member_count=incident.get("member_count"),
     )
 
 
@@ -165,15 +215,18 @@ def _clean(value):
 
     text = str(value).strip()
 
+    if text in ("<NA>", "nan", "NaN", "None"):
+        return None
+
     return text or None
 
 
 def _shipment_rows(anomalies):
     """
-    Flagged weeks as (key, day, severity) with key = (sku, warehouse, type,
-    carrier, origin_city), in key and day order, and the number of rows
-    skipped because they cannot be an incident: a carrier incident needs a
-    carrier, a lane incident an origin city and a canonical warehouse (WH-...).
+    Flagged weeks as Rows with key = (None, warehouse, type, carrier,
+    origin_city, ...), in key and day order, and the number of rows skipped
+    because they cannot be an incident: a carrier incident needs a carrier, a
+    lane incident an origin city and a canonical warehouse (WH-...).
     """
 
     rows, skipped = [], 0
@@ -200,24 +253,25 @@ def _shipment_rows(anomalies):
             continue
 
         rows.append(
-            (
-                (None, warehouse, SHIPMENT_TYPE, carrier, origin),
+            Row(
+                (None, warehouse, SHIPMENT_TYPE, carrier, origin, None, None, None),
                 _as_date(row.date),
                 str(row.severity),
             )
         )
 
-    rows.sort(key=lambda r: (tuple("" if x is None else x for x in r[0]), r[1]))
+    rows.sort(key=lambda r: (tuple("" if x is None else x for x in r.key), r.day))
 
     return rows, skipped
 
 
 def _rows(anomalies):
     """
-    Anomaly days as (key, day, severity) with key = (sku, warehouse, type,
-    carrier, origin_city), in key and day order, and the number of rows
-    skipped because their ids are not canonical (SKU-... and WH-..., the same
-    rule as the anomaly.sales.detected events).
+    Anomaly days as Rows with key = (sku, warehouse, type, ...), in key and day
+    order, and the number of rows skipped because their ids are not canonical
+    (SKU-... and WH-..., the same rule as the anomaly.sales.detected events).
+    A day the systemic pass covers has the id of its systemic incident in the
+    column systemic_incident_id.
     """
 
     rows, skipped = [], 0
@@ -231,14 +285,96 @@ def _rows(anomalies):
             continue
 
         rows.append(
-            (
-                (str(row.product), str(row.warehouse), str(row.direction), None, None),
+            Row(
+                (
+                    str(row.product),
+                    str(row.warehouse),
+                    str(row.direction),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ),
                 _as_date(row.date),
                 str(row.severity),
+                link=_clean(getattr(row, "systemic_incident_id", None)),
             )
         )
 
-    return sorted(rows, key=lambda r: (r[0][0], r[0][1], r[0][2], r[1])), skipped
+    return sorted(rows, key=lambda r: (*r.key[:3], r.day)), skipped
+
+
+def _systemic_rows(anomalies):
+    """
+    Systemic days as Rows with key = (None, warehouse, systemic, None, None,
+    scope, category, direction), in key and day order, and the number skipped
+    because they cannot be an incident (unknown scope, direction or
+    classification, a warehouse that is not canonical, or a category that is
+    empty or longer than CATEGORY_MAX_LENGTH).
+    """
+
+    rows, skipped = [], 0
+
+    for row in anomalies.itertuples():
+        scope = _clean(getattr(row, "scope", None))
+        warehouse = _clean(getattr(row, "warehouse", None))
+        category = _clean(getattr(row, "category", None))
+        direction = _clean(getattr(row, "direction", None))
+        classification = _clean(getattr(row, "classification", None))
+        count = getattr(row, "member_count", None)
+
+        if scope == "warehouse":
+            valid = (
+                warehouse is not None
+                and WAREHOUSE_PATTERN.fullmatch(warehouse) is not None
+            )
+            category = None
+        elif scope == "category":
+            valid = category is not None and len(category) <= CATEGORY_MAX_LENGTH
+            warehouse = None
+        else:
+            valid = False
+
+        valid = (
+            valid
+            and scope in SYSTEMIC_SCOPES
+            and direction in DIRECTIONS
+            and classification in CLASSIFICATIONS
+            and count is not None
+            and not (isinstance(count, float) and math.isnan(count))
+        )
+
+        if not valid:
+            skipped += 1
+            continue
+
+        reason = _clean(getattr(row, "reason", None))
+        rows.append(
+            Row(
+                (
+                    None,
+                    warehouse,
+                    SYSTEMIC_TYPE,
+                    None,
+                    None,
+                    scope,
+                    category,
+                    direction,
+                ),
+                _as_date(row.date),
+                str(row.severity),
+                detail={
+                    "member_count": int(count),
+                    "classification": classification,
+                    "reason": reason[:REASON_MAX_LENGTH] if reason else None,
+                },
+            )
+        )
+
+    rows.sort(key=lambda r: (tuple("" if x is None else x for x in r.key), r.day))
+
+    return rows, skipped
 
 
 def apply_anomalies(conn, anomalies, as_of, settings=None, now=None, family=SALES):
@@ -248,7 +384,11 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None, family=SALE
     anomalies: rows with product, warehouse, direction, date and severity (the
     flagged days of detect()); for family="shipment" rows with carrier,
     origin_city, warehouse, date and severity (the flagged weeks of
-    src/shipment_delay.py). as_of: the last day of the data; incidents quiet
+    src/shipment_delay.py); for family="systemic" rows with scope, warehouse,
+    category, direction, date, severity, classification, member_count and
+    reason (the systemic days of src/systemic_anomaly.py). For family="sales"
+    a column systemic_incident_id links the days a systemic incident covers.
+    as_of: the last day of the data; incidents quiet
     for INCIDENT_RESOLVE_AFTER_DAYS days up to it are resolved. Only
     incidents of the same family are resolved.
 
@@ -259,8 +399,12 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None, family=SALE
     if family not in FAMILY_TYPES:
         raise ValueError(f"family must be one of {sorted(FAMILY_TYPES)}.")
 
-    settings = settings or (
-        shipment_settings() if family == SHIPMENT else IncidentSettings()
+    settings = (
+        settings
+        or {
+            SHIPMENT: shipment_settings,
+            SYSTEMIC: systemic_settings,
+        }.get(family, IncidentSettings)()
     )
     now = now or datetime.now(UTC)
     as_of = _as_date(as_of)
@@ -294,15 +438,30 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None, family=SALE
 
     if family == SHIPMENT:
         rows, summary["skipped_ids"] = _shipment_rows(anomalies)
+    elif family == SYSTEMIC:
+        rows, summary["skipped_ids"] = _systemic_rows(anomalies)
     else:
         rows, summary["skipped_ids"] = _rows(anomalies)
 
-    for key, day, severity in rows:
-        sku, warehouse, kind, carrier, origin = key
+    for row in rows:
+        key, day, severity = row.key, row.day, row.severity
+        sku, warehouse, kind, carrier, origin, scope, category, direction = key
+        detail = row.detail or {}
+        day_extra = (
+            {"systemic_incident_id": row.link} if row.link is not None else dict(detail)
+        )
 
         if key not in keys:
             keys[key] = store.latest_incident(
-                conn, sku, warehouse, kind, carrier=carrier, origin_city=origin
+                conn,
+                sku,
+                warehouse,
+                kind,
+                carrier=carrier,
+                origin_city=origin,
+                scope=scope,
+                category=category,
+                direction=direction,
             )
 
         current = keys[key]
@@ -335,16 +494,24 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None, family=SALE
             if SEVERITY_RANK[severity] > SEVERITY_RANK[current["severity"]]:
                 values["severity"] = severity
 
+            if kind == SYSTEMIC_TYPE:
+                # What the incident says now: its latest day.
+                values["classification"] = detail["classification"]
+                values["member_count"] = detail["member_count"]
+
             current.update(values)
             store.update_incident(conn, current["incident_id"], values)
-            store.add_day(conn, current["incident_id"], day, severity)
+            store.add_day(conn, current["incident_id"], day, severity, **day_extra)
             touched.add(current["incident_id"])
             updated_ids.add(current["incident_id"])
             continue
 
-        # A new incident, unless the key is cooling down.
+        # A new incident, unless the key is cooling down. A day a systemic
+        # incident covers sends no alert, so the cooldown (which only keeps
+        # alerts down) does not apply and the day stays stored and queryable.
         if (
-            current is not None
+            row.link is None
+            and current is not None
             and current["state"] == "resolved"
             and severity != "high"
             and (day - current["resolved_on"]).days < settings.cooldown_days
@@ -354,7 +521,15 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None, family=SALE
 
         incident = {
             "incident_id": make_incident_id(
-                sku, warehouse, kind, day, carrier=carrier, origin_city=origin
+                sku,
+                warehouse,
+                kind,
+                day,
+                carrier=carrier,
+                origin_city=origin,
+                scope=scope,
+                category=category,
+                direction=direction,
             ),
             "sku_id": sku,
             "warehouse_id": warehouse,
@@ -370,8 +545,20 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None, family=SALE
             "created_at": now,
             "updated_at": now,
         }
+
+        if kind == SYSTEMIC_TYPE:
+            incident.update(
+                {
+                    "scope": scope,
+                    "category": category,
+                    "direction": direction,
+                    "classification": detail["classification"],
+                    "member_count": detail["member_count"],
+                }
+            )
+
         store.insert_incident(conn, incident)
-        store.add_day(conn, incident["incident_id"], day, severity)
+        store.add_day(conn, incident["incident_id"], day, severity, **day_extra)
         keys[key] = incident
         touched.add(incident["incident_id"])
         new_ids.add(incident["incident_id"])
@@ -391,7 +578,9 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None, family=SALE
 def make_events(conn, touched, last_days=None, as_of=None, now=None):
     """
     Write one event row for each changed incident whose event would differ from
-    its last one. Returns {"created": n, "skipped": n}.
+    its last one. Returns {"created": n, "skipped": n, "covered": n} (covered:
+    no event, because every new day of the SKU incident is covered by a
+    systemic incident).
 
     With last_days, an incident that was never announced and whose last day is
     older than the last last_days days of the data gets its event recorded as
@@ -404,7 +593,7 @@ def make_events(conn, touched, last_days=None, as_of=None, now=None):
     if last_days is not None and as_of is not None:
         cutoff = _as_date(as_of) - timedelta(days=last_days - 1)
 
-    counts = {"created": 0, "skipped": 0}
+    counts = {"created": 0, "skipped": 0, "covered": 0}
 
     for incident_id in sorted(touched):
         incident = store.get_incident(conn, incident_id)
@@ -413,6 +602,22 @@ def make_events(conn, touched, last_days=None, as_of=None, now=None):
 
         if previous is not None and previous["event"]["payload"] == payload:
             continue
+
+        # A SKU incident whose new days are all covered by a systemic incident
+        # gets no event: the systemic incident is the alert. An incident that
+        # was announced is still told when it resolves.
+        if incident["type"] in SALES_TYPES and (
+            previous is None or payload["state"] != "resolved"
+        ):
+            after = (
+                date.fromisoformat(previous["event"]["payload"]["last_seen"])
+                if previous is not None
+                else None
+            )
+
+            if store.uncovered_days_after(conn, incident_id, after) == 0:
+                counts["covered"] += 1
+                continue
 
         # Only an incident that was never announced can be too old to announce;
         # one that was announced always gets its later changes (its resolve).
@@ -460,6 +665,30 @@ def publish_pending(engine, publisher):
     return sent
 
 
+def systemic_links(conn, systemic):
+    """
+    The systemic incident of every systemic day: {(scope, group, direction,
+    day): incident_id}, where group is the warehouse of a warehouse day and the
+    category of a category day. A day that is not stored (it is older than
+    its incident's last day and was not one of its days) has no entry.
+    """
+
+    links = {}
+
+    for row in systemic.itertuples():
+        warehouse = row.warehouse if row.scope == "warehouse" else None
+        category = row.category if row.scope == "category" else None
+        day = _as_date(row.date)
+        found = store.systemic_incident_on(
+            conn, row.scope, warehouse, category, row.direction, day
+        )
+
+        if found is not None:
+            links[(row.scope, warehouse or category, row.direction, day)] = found
+
+    return links
+
+
 def track(
     engine,
     anomalies,
@@ -491,6 +720,10 @@ def track(
             )
             counts = make_events(conn, touched, last_days, as_of, now)
             waiting = len(store.pending_events(conn))
+
+            if family == SYSTEMIC:
+                # Read inside the transaction, so a dry run knows the ids too.
+                summary["links"] = systemic_links(conn, anomalies)
         except Exception:
             transaction.rollback()
             raise
@@ -502,6 +735,7 @@ def track(
 
     summary["events_created"] = counts["created"]
     summary["events_skipped_old"] = counts["skipped"]
+    summary["events_withheld_covered"] = counts["covered"]
     summary["events_carried_over"] = waiting - counts["created"]
     summary["events_sent"] = 0
 

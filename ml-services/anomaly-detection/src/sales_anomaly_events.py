@@ -138,10 +138,17 @@ def event_key(event):
     """
     Kafka partition key: one product at one warehouse stays ordered. A
     shipment delay incident (anomaly.incident, R16-K4) has no product: its key
-    is its carrier, or its lane (origin city and destination warehouse).
+    is its carrier, or its lane (origin city and destination warehouse). A
+    systemic incident (R16-K6) is keyed by its warehouse, or its category.
     """
 
     payload = event["payload"]
+
+    if "sku_id" not in payload and payload.get("scope") == "warehouse":
+        return f"warehouse|{payload['warehouse_id']}"
+
+    if "sku_id" not in payload and payload.get("scope") == "category":
+        return f"category|{payload['category']}"
 
     if "sku_id" not in payload and payload.get("scope") == "carrier":
         return f"carrier|{payload['carrier']}"

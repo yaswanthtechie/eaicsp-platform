@@ -35,7 +35,8 @@ log = logging.getLogger("query_routes")
 
 SKU_PATTERN = r"^SKU-[0-9]{6}$"
 WAREHOUSE_PATTERN = r"^WH-[A-Z]{3}-[0-9]{2}$"
-INCIDENT_ID_PATTERN = re.compile(r"^INC-[0-9a-f]{12}$")
+INCIDENT_ID_TEXT = r"^INC-[0-9a-f]{12}$"
+INCIDENT_ID_PATTERN = re.compile(INCIDENT_ID_TEXT)
 
 router = APIRouter(
     prefix="/api/v1",
@@ -56,6 +57,14 @@ Offset = Annotated[int, Query(ge=0, description="Items to skip.")]
 SkuId = Annotated[str | None, Query(pattern=SKU_PATTERN, description="SKU-000123")]
 WarehouseId = Annotated[
     str | None, Query(pattern=WAREHOUSE_PATTERN, description="WH-BLR-01")
+]
+Category = Annotated[
+    str | None,
+    Query(
+        min_length=1,
+        max_length=64,
+        description="Category of a systemic incident, e.g. Grocery.",
+    ),
 ]
 
 
@@ -102,6 +111,14 @@ def list_anomalies(
         date | None, Query(description="First day, inclusive.")
     ] = None,
     date_to: Annotated[date | None, Query(description="Last day, inclusive.")] = None,
+    category: Category = None,
+    systemic_incident_id: Annotated[
+        str | None,
+        Query(
+            pattern=INCIDENT_ID_TEXT,
+            description="Only the SKU anomaly days this systemic incident covers.",
+        ),
+    ] = None,
     limit: Limit = config.QUERY_API_DEFAULT_LIMIT,
     offset: Offset = 0,
     engine: ReadEngine,
@@ -123,6 +140,8 @@ def list_anomalies(
         severity=severity,
         date_from=date_from,
         date_to=date_to,
+        category=category,
+        systemic_incident_id=systemic_incident_id,
         limit=limit,
         offset=offset,
     )
@@ -140,6 +159,7 @@ def list_incidents(
     ] = None,
     sku_id: SkuId = None,
     warehouse_id: WarehouseId = None,
+    category: Category = None,
     limit: Limit = config.QUERY_API_DEFAULT_LIMIT,
     offset: Offset = 0,
     engine: ReadEngine,
@@ -154,6 +174,7 @@ def list_incidents(
         severity=severity,
         sku_id=sku_id,
         warehouse_id=warehouse_id,
+        category=category,
         limit=limit,
         offset=offset,
     )
