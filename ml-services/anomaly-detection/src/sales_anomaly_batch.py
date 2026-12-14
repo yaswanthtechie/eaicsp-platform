@@ -41,6 +41,18 @@ nothing new. Like the ledger, an empty incident table needs --last-days N or
 --publish-all on the first run.
     python -m src.sales_anomaly_batch --input <sales.csv> --last-days 7 --incidents
 
+Systemic vs local (R16-K6): after the SKU-level detection a second pass looks at
+every warehouse (and, with --categories, every category) day by day. When
+enough SKUs of one group move the same way on the same day, one systemic
+anomaly is raised for the group (data_issue or business_event, rule in
+src/systemic_anomaly.py and the README). With --incidents it becomes an
+anomaly.incident of type systemic, and the SKU anomalies it covers are linked to
+it, stay queryable, and are not sent as separate alerts (no anomaly.sales.detected
+event, no event of their own SKU incident). Without --incidents nothing replaces
+those alerts, so none is suppressed: the pass only reports. --no-systemic turns
+the pass off.
+    python -m src.sales_anomaly_batch --input <sales.csv> --last-days 7 --incidents --categories <product file>
+
 Detector: v1 (default) or v2 (festival-aware, R16-K1), chosen by the environment
 variable SALES_ANOMALY_DETECTOR_VERSION (see src/config.py). Each version logs
 its own MLflow run (sales-anomaly-batch, sales-anomaly-batch-v2).
@@ -60,7 +72,7 @@ from pathlib import Path
 import pandas as pd
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import sales_incident_store, sales_incidents
+from . import sales_incident_store, sales_incidents, systemic_anomaly
 from .sales_anomaly_cause import (
     CAUSE_COLUMNS,
     CAUSES,
@@ -101,6 +113,8 @@ class PublishedLedger:
 
     published: delivered and confirmed.
     skipped:   older than --last-days on a run, never to be published.
+    suppressed: covered by a systemic incident (R16-K6), never published as an
+               alert of its own.
     pending:   event_id reserved, delivery not confirmed (job died or the
                broker failed); the next run re-sends it with the same event_id.
 
@@ -113,6 +127,7 @@ class PublishedLedger:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._seen = set()
         self._skipped = set()
+        self._suppressed = set()
         self._pending = {}
 
         if self._path.exists():
@@ -128,28 +143,33 @@ class PublishedLedger:
                             self._pending[key] = entry["event_id"]
                         elif status == "skipped":
                             self._skipped.add(key)
+                        elif status == "suppressed":
+                            self._suppressed.add(key)
                         else:
                             self._seen.add(key)
                     except (ValueError, KeyError, TypeError, AttributeError):
                         continue
 
-        for key in self._seen | self._skipped:
+        for key in self._seen | self._skipped | self._suppressed:
             self._pending.pop(key, None)
 
         self._file = open(self._path, "a", encoding="utf-8")  # noqa: SIM115 - closed in close()
 
     def __contains__(self, key):
-        return key in self._seen or key in self._skipped
+        return key in self._seen or key in self._skipped or key in self._suppressed
 
     def __len__(self):
         """Number of confirmed (published) anomalies."""
         return len(self._seen)
 
     def is_empty(self):
-        return not (self._seen or self._skipped or self._pending)
+        return not (self._seen or self._skipped or self._suppressed or self._pending)
 
     def was_skipped(self, key):
         return key in self._skipped
+
+    def was_suppressed(self, key):
+        return key in self._suppressed
 
     def pending_event_id(self, key):
         """event_id of an earlier run that did not confirm delivery."""
@@ -174,6 +194,13 @@ class PublishedLedger:
         self._skipped.add(key)
         self._pending.pop(key, None)
         self._write({"key": key, "status": "skipped"})
+
+    def suppress(self, key):
+        """Record an anomaly a systemic incident covers: never published."""
+
+        self._suppressed.add(key)
+        self._pending.pop(key, None)
+        self._write({"key": key, "status": "suppressed"})
 
     def _write(self, entry):
 
@@ -361,6 +388,19 @@ def _log_to_mlflow(args, summary):
             metrics["setup_precision"] = setup["precision"]
             metrics["setup_recall"] = setup["recall"]
 
+    systemic = summary.get("systemic")
+
+    if systemic is not None and systemic["enabled"]:
+        metrics.update(
+            {
+                "systemic_found": systemic["found"],
+                "systemic_data_issue": systemic["data_issue"],
+                "systemic_business_event": systemic["business_event"],
+                "systemic_covered_sku_days": systemic["covered"],
+                "systemic_suppressed_alerts": summary["suppressed"],
+            }
+        )
+
     tracking = summary.get("incident_tracking")
 
     if tracking is not None:
@@ -385,6 +425,8 @@ def _log_to_mlflow(args, summary):
             "publish_all": args.publish_all,
             "inventory": str(args.inventory) if args.inventory else "none",
             "incidents": bool(getattr(args, "incidents", False)),
+            "systemic": not getattr(args, "no_systemic", False),
+            "categories": str(getattr(args, "categories", None) or "none"),
         },
         data_start=summary["data_start"],
         data_end=summary["data_end"],
@@ -405,6 +447,9 @@ def run(
     on_hand=None,
     incident_engine=None,
     incident_publisher=None,
+    categories=None,
+    systemic=True,
+    systemic_settings=None,
 ):
     """
     Detect anomalies in sales and publish the new ones.
@@ -432,6 +477,20 @@ def run(
 
     reference is a sales frame of the setup window. The drift check only warns;
     nothing in it can stop events from being published.
+
+    systemic (R16-K6, on by default) runs the second pass of
+    src/systemic_anomaly.py after the SKU-level detection: one systemic anomaly
+    per warehouse (and per category, with categories = {product: category} from
+    load_categories) and day on which enough SKUs moved the same way.
+    systemic_settings overrides the numbers of src/config.py. With
+    incident_engine the systemic anomalies become incidents of type systemic
+    and the SKU anomaly days they cover are linked to them: such a SKU anomaly
+    is not published (the ledger records it as suppressed, summary["suppressed"]
+    counts it) and its SKU incident sends no event for it, but it stays stored
+    and queryable. Without incident_engine nothing replaces those alerts, so
+    none is suppressed (summary["systemic"]["covered"] still counts them). The
+    pass can fail without stopping anything: the SKU alerts then go out as
+    before. summary["systemic_results"] has every systemic anomaly found.
     """
 
     scores, _ = detect(sales)
@@ -440,6 +499,68 @@ def run(
         scores = add_incident_cause(attach_cause(scores, on_hand))
 
     anomalies = scores[scores["is_anomaly"].astype(bool)]
+
+    systemic_found = pd.DataFrame(columns=systemic_anomaly.COLUMNS)
+    systemic_summary = {
+        "enabled": bool(systemic),
+        "found": 0,
+        "data_issue": 0,
+        "business_event": 0,
+        "warehouse": 0,
+        "category": 0,
+        "covered": 0,
+        "error": None,
+    }
+
+    if systemic:
+        try:
+            systemic_found = systemic_anomaly.detect_systemic(
+                sales, scores, categories, systemic_settings
+            )
+        except Exception as error:
+            log.exception("Systemic pass failed; the SKU alerts go on as before.")
+            systemic_summary["error"] = type(error).__name__
+
+    systemic_summary["found"] = len(systemic_found)
+
+    for column in ("classification", "scope"):
+        for name, count in systemic_found[column].value_counts().items():
+            systemic_summary[name] = int(count)
+
+    # Which SKU anomaly days a systemic anomaly would cover.
+    covered = systemic_anomaly.cover(anomalies, systemic_found, categories)
+    systemic_summary["covered"] = sum(1 for item in covered if item is not None)
+    links = {}
+    systemic_tracking = None
+
+    if incident_engine is not None and systemic and systemic_summary["error"] is None:
+        # Also when there is nothing systemic today: quiet incidents must
+        # resolve. If this fails nothing is covered, so every SKU alert goes out.
+        try:
+            systemic_tracking = sales_incidents.track(
+                incident_engine,
+                systemic_found,
+                scores["date"].max(),
+                publisher=incident_publisher,
+                last_days=last_days,
+                dry_run=dry_run,
+                family=sales_incidents.SYSTEMIC,
+            )
+            links = systemic_tracking.pop("links")
+        except Exception as error:
+            log.exception("Systemic incident tracking failed; no alert is suppressed.")
+            systemic_tracking = None
+            systemic_summary["error"] = type(error).__name__
+
+    # The ids of the systemic incidents that cover each SKU anomaly day; only
+    # known (and only used to suppress alerts) when the incidents are stored.
+    anomalies = anomalies.assign(
+        systemic_incident_id=systemic_anomaly.cover(
+            anomalies, systemic_found, categories, links
+        )
+        if links
+        else [None] * len(anomalies)
+    )
     incidents = anomalies[anomalies["run_start"].astype(bool)]
 
     data_start, data_end = date_range(scores["date"])
@@ -450,6 +571,11 @@ def run(
         "already_published": 0,
         "outside_window": 0,
         "skipped_ids": 0,
+        "suppressed": 0,
+        "already_suppressed": 0,
+        "systemic": systemic_summary,
+        "systemic_tracking": systemic_tracking,
+        "systemic_results": systemic_found,
         "data_start": data_start,
         "data_end": data_end,
         "severity_counts": severity_counts(anomalies),
@@ -468,6 +594,7 @@ def run(
                 "severity",
                 "direction",
                 *([*CAUSE_COLUMNS, "incident_cause"] if on_hand is not None else []),
+                "systemic_incident_id",
             ]
         ].assign(incident_start=anomalies["run_start"].astype(bool)),
     }
@@ -520,6 +647,8 @@ def run(
         if key in ledger:
             if ledger.was_skipped(key):
                 summary["outside_window"] += 1
+            elif ledger.was_suppressed(key):
+                summary["already_suppressed"] += 1
             else:
                 summary["already_published"] += 1
             continue
@@ -529,6 +658,16 @@ def run(
 
             if not dry_run:
                 ledger.skip(key)
+
+            continue
+
+        # NaN / <NA> (some pandas builds) is a missing link, not a link.
+        if sales_incidents._clean(row.systemic_incident_id) is not None:
+            # A systemic incident is the alert for this one (R16-K6).
+            summary["suppressed"] += 1
+
+            if not dry_run:
+                ledger.suppress(key)
 
             continue
 
@@ -576,6 +715,28 @@ def _incident_line(tracking, dry_run, error=None):
         f"{tracking['suppressed_by_cooldown']} held by cooldown, "
         f"{'would send' if dry_run else 'sent'} "
         f"{tracking['events_created'] if dry_run else tracking['events_sent']} events"
+    )
+
+
+def _systemic_line(summary):
+    """The part of the run line about systemic anomalies (empty when none)."""
+
+    systemic = summary["systemic"]
+
+    if systemic["error"] is not None:
+        return f"  systemic: FAILED ({systemic['error']}); SKU alerts not affected"
+
+    if not (
+        systemic["found"] or summary["suppressed"] or summary["already_suppressed"]
+    ):
+        return ""
+
+    return (
+        f"  systemic: {systemic['found']} found "
+        f"({systemic['data_issue']} data_issue, "
+        f"{systemic['business_event']} business_event), "
+        f"{systemic['covered']} SKU anomaly days covered, "
+        f"{summary['suppressed']} SKU alerts suppressed"
     )
 
 
@@ -633,6 +794,25 @@ def main(argv=None):
         help="Write the anomaly.incident events to this JSON-lines file as well "
         "(or instead of Kafka with --no-kafka).",
     )
+    parser.add_argument(
+        "--categories",
+        default=None,
+        help="Product file (client product master or SKU list) with a product "
+        "column (sku_id, product_code or sku, the one the sales file uses) and "
+        "a category column. Needed for the category pass of the systemic "
+        "detection (R16-K6); without it only warehouses are looked at.",
+    )
+    parser.add_argument(
+        "--no-systemic",
+        action="store_true",
+        help="Turn off the systemic pass (R16-K6): every SKU anomaly is "
+        "alerted on its own, as before.",
+    )
+    parser.add_argument(
+        "--systemic-out",
+        default=None,
+        help="Write every systemic anomaly found to this CSV.",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--no-kafka", action="store_true")
     parser.add_argument("--events-log", default=None)
@@ -670,6 +850,19 @@ def main(argv=None):
             on_hand = load_on_hand(pd.read_csv(args.inventory, dtype=str))
         except (OSError, ValueError) as error:
             parser.error(f"Cannot read --inventory: {error}")
+
+    categories = None
+
+    if args.categories:
+        if args.no_systemic:
+            parser.error("--categories needs the systemic pass: drop --no-systemic.")
+
+        try:
+            categories, _ = systemic_anomaly.load_categories(
+                pd.read_csv(args.categories, dtype=str)
+            )
+        except (OSError, ValueError) as error:
+            parser.error(f"Cannot read --categories: {error}")
 
     incident_engine = None
     incident_publishers = []
@@ -753,6 +946,8 @@ def main(argv=None):
             on_hand=on_hand,
             incident_engine=incident_engine,
             incident_publisher=FanOutPublisher(incident_publishers),
+            categories=categories,
+            systemic=not args.no_systemic,
         )
     finally:
         ledger.close()
@@ -765,6 +960,10 @@ def main(argv=None):
     if args.results_out:
         Path(args.results_out).parent.mkdir(parents=True, exist_ok=True)
         summary["results"].to_csv(args.results_out, index=False)
+
+    if args.systemic_out:
+        Path(args.systemic_out).parent.mkdir(parents=True, exist_ok=True)
+        summary["systemic_results"].to_csv(args.systemic_out, index=False)
 
     if not args.dry_run:
         _log_to_mlflow(args, summary)
@@ -787,6 +986,7 @@ def main(argv=None):
             args.dry_run,
             summary.get("incident_error"),
         )
+        + _systemic_line(summary)
         + (
             "  causes: " + ", ".join(f"{n} {c}" for n, c in summary["causes"].items())
             if summary["causes"]

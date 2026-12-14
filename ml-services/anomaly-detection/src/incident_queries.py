@@ -28,7 +28,7 @@ from .sales_incident_store import (
 )
 
 STATES = ("open", "updated", "resolved")
-TYPES = ("spike", "drop", "shipment_delay")
+TYPES = ("spike", "drop", "shipment_delay", "systemic")
 SEVERITIES = ("low", "medium", "high")
 
 _engine = None
@@ -127,11 +127,16 @@ class ReadSnapshot:
         self.conn.close()
 
 
-def _scope(row_type, origin_city):
-    if row_type != "shipment_delay":
+def _scope(row):
+    """carrier or lane (shipment delay), warehouse or category (systemic)."""
+
+    if row["type"] == "systemic":
+        return row["scope"]
+
+    if row["type"] != "shipment_delay":
         return None
 
-    return "lane" if origin_city else "carrier"
+    return "lane" if row["origin_city"] else "carrier"
 
 
 def _utc(value):
@@ -149,11 +154,15 @@ def _incident(row):
         "type": row["type"],
         "state": row["state"],
         "severity": row["severity"],
-        "scope": _scope(row["type"], row["origin_city"]),
+        "scope": _scope(row),
         "sku_id": row["sku_id"],
         "warehouse_id": row["warehouse_id"],
         "carrier": row["carrier"],
         "origin_city": row["origin_city"],
+        "category": row["category"],
+        "direction": row["direction"],
+        "classification": row["classification"],
+        "member_count": row["member_count"],
         "first_seen": row["first_seen"],
         "last_seen": row["last_seen"],
         "anomaly_count": row["anomaly_count"],
@@ -176,14 +185,18 @@ def list_anomalies(
     severity=None,
     date_from=None,
     date_to=None,
+    category=None,
+    systemic_incident_id=None,
     limit=config.QUERY_API_DEFAULT_LIMIT,
     offset=0,
 ):
     """
     The stored anomaly days, newest first (then incident id), as
     {"items": [...], "total": n}. severity is the severity of the day. Filters
-    that are None are not applied; type, sku_id and warehouse_id are those of
-    the incident the day belongs to.
+    that are None are not applied; type, sku_id, warehouse_id and category are
+    those of the incident the day belongs to. systemic_incident_id (R16-K6)
+    gives the SKU anomaly days that systemic incident covers: the alerts that
+    were not sent on their own.
     """
 
     conditions = []
@@ -192,6 +205,8 @@ def list_anomalies(
         (incidents.c.type, type),
         (incidents.c.sku_id, sku_id),
         (incidents.c.warehouse_id, warehouse_id),
+        (incidents.c.category, category),
+        (incident_days.c.systemic_incident_id, systemic_incident_id),
         (incident_days.c.severity, severity),
     ):
         if value is not None:
@@ -211,11 +226,18 @@ def list_anomalies(
             incident_days.c.incident_id,
             incident_days.c.day,
             incident_days.c.severity,
+            incident_days.c.systemic_incident_id,
+            incident_days.c.member_count,
+            incident_days.c.classification,
+            incident_days.c.reason,
             incidents.c.type,
+            incidents.c.scope,
             incidents.c.sku_id,
             incidents.c.warehouse_id,
             incidents.c.carrier,
             incidents.c.origin_city,
+            incidents.c.category,
+            incidents.c.direction,
         )
         .select_from(source)
         .where(*conditions)
@@ -234,13 +256,19 @@ def list_anomalies(
             {
                 "incident_id": row["incident_id"],
                 "type": row["type"],
-                "scope": _scope(row["type"], row["origin_city"]),
+                "scope": _scope(row),
                 "sku_id": row["sku_id"],
                 "warehouse_id": row["warehouse_id"],
                 "carrier": row["carrier"],
                 "origin_city": row["origin_city"],
+                "category": row["category"],
+                "direction": row["direction"],
                 "day": row["day"],
                 "severity": row["severity"],
+                "systemic_incident_id": row["systemic_incident_id"],
+                "member_count": row["member_count"],
+                "classification": row["classification"],
+                "reason": row["reason"],
             }
             for row in rows
         ],
@@ -256,6 +284,7 @@ def list_incidents(
     severity=None,
     sku_id=None,
     warehouse_id=None,
+    category=None,
     limit=config.QUERY_API_DEFAULT_LIMIT,
     offset=0,
 ):
@@ -274,6 +303,7 @@ def list_incidents(
         (incidents.c.severity, severity),
         (incidents.c.sku_id, sku_id),
         (incidents.c.warehouse_id, warehouse_id),
+        (incidents.c.category, category),
     ):
         if value is not None:
             conditions.append(_equal(column, value))
@@ -320,7 +350,14 @@ def get_incident(engine, incident_id):
 
         days = (
             conn.execute(
-                sa.select(incident_days.c.day, incident_days.c.severity)
+                sa.select(
+                    incident_days.c.day,
+                    incident_days.c.severity,
+                    incident_days.c.systemic_incident_id,
+                    incident_days.c.member_count,
+                    incident_days.c.classification,
+                    incident_days.c.reason,
+                )
                 .where(incident_days.c.incident_id == incident_id)
                 .order_by(incident_days.c.day.desc())
             )
@@ -330,7 +367,15 @@ def get_incident(engine, incident_id):
 
     detail = _incident(row)
     detail["anomalies"] = [
-        {"day": day["day"], "severity": day["severity"]} for day in days
+        {
+            "day": day["day"],
+            "severity": day["severity"],
+            "systemic_incident_id": day["systemic_incident_id"],
+            "member_count": day["member_count"],
+            "classification": day["classification"],
+            "reason": day["reason"],
+        }
+        for day in days
     ]
 
     return detail
