@@ -1,0 +1,23 @@
+# The gateway's /health pings every downstream service (up to 3s each), so it
+# can be slow or report DOWN services while the gateway itself is fine.
+# Readiness still uses /health (with a longer timeout); liveness only checks
+# that the port accepts connections, so a slow downstream never restarts the
+# gateway.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  namespace: eaicsp
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          readinessProbe:
+            timeoutSeconds: 10
+          startupProbe:
+            timeoutSeconds: 10
+          livenessProbe:
+            httpGet: null
+            tcpSocket:
+              port: http

@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: service-meta
+  # Unique per service so six service-meta objects can coexist while the base
+  # is built. Never applied (local-config), so this namespace is never created.
+  namespace: meta-supplier-portal
+  annotations:
+    config.kubernetes.io/local-config: "true"
+data:
+  name: supplier-portal
+  image: eaicsp/supplier-portal
+  port: "8004"
+  healthPath: /health
+  dependsOn: "postgres:5432 minio:9000 kafka:9092 platform:8005 compliance:8003"

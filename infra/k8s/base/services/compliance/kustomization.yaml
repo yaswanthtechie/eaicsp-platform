@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - meta.yaml
+components:
+  - ../../../templates/fastapi-service
+# USE_FIXTURES=true: the live mode downloads real sanctions lists at startup and
+# crashes because the EU list has no download URL configured. Fixtures are the
+# bundled synthetic samples, which is what local/demo needs.
+configMapGenerator:
+  - name: compliance
+    namespace: eaicsp
+    literals:
+      - PLATFORM_AUTH_URL=http://platform:8005
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - USE_FIXTURES=true
+      - ENVIRONMENT=development
+generatorOptions:
+  disableNameSuffixHash: true
+patches:
+  - path: env.yaml

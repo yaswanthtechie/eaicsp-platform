@@ -1,0 +1,22 @@
+# Local overlay for kind (`make k8s-up`). Images are built on your machine
+# and loaded into the kind node, so they use the :local tag and are never
+# pulled from a registry.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - {name: eaicsp/platform, newTag: local}
+  - {name: eaicsp/compliance, newTag: local}
+  - {name: eaicsp/inventory, newTag: local}
+  - {name: eaicsp/logistics, newTag: local}
+  - {name: eaicsp/supplier-portal, newTag: local}
+  - {name: eaicsp/api-gateway, newTag: local}
+  - {name: eaicsp/minio-with-client, newTag: local}
+patches:
+  # Local images only exist on the kind node: never try a registry.
+  - target: {kind: Deployment, labelSelector: "app.kubernetes.io/component=backend"}
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never

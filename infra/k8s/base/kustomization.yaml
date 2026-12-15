@@ -1,0 +1,17 @@
+# EAICSP base: every FastAPI service on develop plus the data stores.
+# Environment-specific settings (image tags, sizes) live in overlays/.
+#
+# No `namespace:` field here on purpose: each service folder carries a local-only
+# service-meta object that must keep its own placeholder namespace. The real
+# namespace (eaicsp) is set in templates/fastapi-service and base/stores.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - stores
+  - services/platform
+  - services/compliance
+  - services/inventory
+  - services/logistics
+  - services/supplier-portal
+  - services/api-gateway

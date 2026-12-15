@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - meta.yaml
+components:
+  - ../../../templates/fastapi-service
+configMapGenerator:
+  - name: api-gateway
+    namespace: eaicsp
+    literals:
+      - PLATFORM_SERVICE_URL=http://platform:8005
+      - INVENTORY_SERVICE_URL=http://inventory:8001
+      - SHIPMENTS_SERVICE_URL=http://logistics:8002
+      - COMPLIANCE_SERVICE_URL=http://compliance:8003
+      - PURCHASE_ORDERS_SERVICE_URL=http://supplier-portal:8004
+      - REDIS_URL=redis://redis:6379/0
+generatorOptions:
+  disableNameSuffixHash: true
+patches:
+  - path: env.yaml
+  - path: probes.yaml
