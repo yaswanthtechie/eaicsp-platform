@@ -244,3 +244,70 @@ def calculate_urgency_score(
         shortage / avg_daily_demand,
         2,
     )
+
+
+def get_reorder_plan(
+    db: Session,
+    warehouse_id: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[dict]:
+    """
+    Compute sorted reorder-plan entries for items below reorder point,
+    optionally filtered by warehouse_id and paginated.
+    """
+    from app.services.transfer_service import find_transfer_suggestion
+
+    inv_query = db.query(Inventory)
+    if warehouse_id is not None:
+        inv_query = inv_query.filter(Inventory.warehouse_id == warehouse_id)
+    inventories = inv_query.all()
+
+    context = build_reorder_context(db=db)
+    result: list[dict] = []
+
+    for inventory in inventories:
+        calculation = calculate_reorder_point(
+            db=db,
+            inventory=inventory,
+            context=context,
+        )
+        reorder_point = calculation["reorder_point"]
+        if inventory.quantity_on_hand >= reorder_point:
+            continue
+
+        avg_demand = calculation["rolling_avg_demand"]
+        urgency_score = calculate_urgency_score(
+            quantity_on_hand=int(inventory.quantity_on_hand),
+            reorder_point=reorder_point,
+            avg_daily_demand=avg_demand,
+        )
+        transfer = find_transfer_suggestion(
+            db=db,
+            destination=inventory,
+            destination_reorder_point=reorder_point,
+            context=context,
+        )
+        result.append(
+            {
+                "sku_id": inventory.sku_id,
+                "product_name": inventory.product_name,
+                "warehouse_id": inventory.warehouse_id,
+                "quantity_on_hand": int(inventory.quantity_on_hand),
+                "reorder_point": reorder_point,
+                "urgency_score": urgency_score,
+                "rolling_avg_demand": avg_demand,
+                "abc_tier": calculation["abc_tier"],
+                "adjusted_safety_stock": calculation["adjusted_safety_stock"],
+                "lead_time_days": calculation["lead_time_days"],
+                "lead_time_source": calculation["lead_time_source"],
+                "transfer_suggestion": transfer,
+            }
+        )
+
+    result.sort(key=lambda item: item["urgency_score"], reverse=True)
+    if limit is not None:
+        return result[offset : offset + limit]
+    if offset > 0:
+        return result[offset:]
+    return result
