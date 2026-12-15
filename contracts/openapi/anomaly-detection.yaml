@@ -4,7 +4,7 @@ info:
   title: Anomaly Detection History API
   version: 1.0.0
   description: >
-    Read-only history of the anomalies and incidents of the anomaly detection
+    History of the anomalies and incidents of the anomaly detection
     service (Round 16, R16-K5). The live events (anomaly.sales.detected,
     anomaly.incident) only show what is new; these endpoints let the dashboard
     and other services look back.
@@ -29,6 +29,10 @@ info:
     X-API-Key header. GET /health stays open and is not part of this contract.
     The gateway routes /api/v1/anomalies* and /api/v1/incidents* to this
     service (owned by the gateway team).
+
+
+    Planners can label each anomaly day (Round 16, R16-K7); those labels are
+    the only thing this API writes. Detection runs are never started from here.
 
 servers:
   - url: http://localhost:8010
@@ -118,7 +122,8 @@ paths:
                 $ref: "#/components/schemas/AnomalyPage"
               example:
                 items:
-                  - incident_id: INC-3fa91c07d2b4
+                  - anomaly_id: ANM-3fa91c07d2b4-20261118
+                    incident_id: INC-3fa91c07d2b4
                     type: drop
                     scope: null
                     sku_id: SKU-000123
@@ -133,7 +138,8 @@ paths:
                     member_count: null
                     classification: null
                     reason: null
-                  - incident_id: INC-3fa91c07d2b4
+                  - anomaly_id: ANM-3fa91c07d2b4-20261117
+                    incident_id: INC-3fa91c07d2b4
                     type: drop
                     scope: null
                     sku_id: SKU-000123
@@ -148,7 +154,8 @@ paths:
                     member_count: null
                     classification: null
                     reason: null
-                  - incident_id: INC-5d07b2a9c1e3
+                  - anomaly_id: ANM-5d07b2a9c1e3-20261116
+                    incident_id: INC-5d07b2a9c1e3
                     type: drop
                     scope: null
                     sku_id: SKU-000456
@@ -163,7 +170,8 @@ paths:
                     member_count: null
                     classification: null
                     reason: null
-                  - incident_id: INC-b41e7f03a9d6
+                  - anomaly_id: ANM-b41e7f03a9d6-20261116
+                    incident_id: INC-b41e7f03a9d6
                     type: systemic
                     scope: warehouse
                     sku_id: null
@@ -360,31 +368,36 @@ paths:
                 created_at: "2026-11-14T03:00:12Z"
                 updated_at: "2026-11-18T03:00:09Z"
                 anomalies:
-                  - day: "2026-11-18"
+                  - anomaly_id: ANM-3fa91c07d2b4-20261118
+                    day: "2026-11-18"
                     severity: high
                     systemic_incident_id: null
                     member_count: null
                     classification: null
                     reason: null
-                  - day: "2026-11-17"
+                  - anomaly_id: ANM-3fa91c07d2b4-20261117
+                    day: "2026-11-17"
                     severity: medium
                     systemic_incident_id: null
                     member_count: null
                     classification: null
                     reason: null
-                  - day: "2026-11-16"
+                  - anomaly_id: ANM-3fa91c07d2b4-20261116
+                    day: "2026-11-16"
                     severity: medium
                     systemic_incident_id: null
                     member_count: null
                     classification: null
                     reason: null
-                  - day: "2026-11-15"
+                  - anomaly_id: ANM-3fa91c07d2b4-20261115
+                    day: "2026-11-15"
                     severity: low
                     systemic_incident_id: null
                     member_count: null
                     classification: null
                     reason: null
-                  - day: "2026-11-14"
+                  - anomaly_id: ANM-3fa91c07d2b4-20261114
+                    day: "2026-11-14"
                     severity: low
                     systemic_incident_id: null
                     member_count: null
@@ -405,6 +418,177 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
+  /api/v1/anomalies/{anomaly_id}/feedback:
+    get:
+      operationId: getAnomalyFeedback
+      summary: Get the label of one anomaly and its history
+      description: >
+        The current label (null when the anomaly was never labelled) and every
+        version of it, newest first.
+      parameters:
+        - $ref: "#/components/parameters/AnomalyId"
+      responses:
+        "200":
+          description: The label and its history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeedbackDetail"
+              example:
+                anomaly_id: ANM-3fa91c07d2b4-20261118
+                current:
+                  label: true_issue
+                  note: Supplier missed the delivery
+                  labelled_by: planner-2
+                  revision: 2
+                  labelled_at: "2026-11-19T06:40:00Z"
+                history:
+                  - label: true_issue
+                    note: Supplier missed the delivery
+                    labelled_by: planner-2
+                    revision: 2
+                    labelled_at: "2026-11-19T06:40:00Z"
+                  - label: false_alarm
+                    note: null
+                    labelled_by: planner-1
+                    revision: 1
+                    labelled_at: "2026-11-18T09:15:00Z"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/AnomalyNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    post:
+      operationId: setAnomalyFeedback
+      summary: Set or change the label of one anomaly
+      description: >
+        One current label per anomaly; every change is kept as history. Sending
+        the label, note and labelled_by it already has changes nothing
+        (changed is false). labelled_by is what the caller sends: the service
+        key identifies the calling service, not the person. Only the services
+        in ANOMALY_FEEDBACK_ALLOWED_SERVICES (gateway-bff by default) may
+        label; other services that can read the history get 403.
+      parameters:
+        - $ref: "#/components/parameters/AnomalyId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FeedbackRequest"
+            examples:
+              false_alarm:
+                value:
+                  label: false_alarm
+                  note: Stock count day, not a sales change
+                  labelled_by: planner-1
+              true_issue:
+                value:
+                  label: true_issue
+                  labelled_by: planner-2
+      responses:
+        "200":
+          description: The label was changed, or already was this
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeedbackSaved"
+              example:
+                anomaly_id: ANM-3fa91c07d2b4-20261118
+                changed: true
+                current:
+                  label: true_issue
+                  note: null
+                  labelled_by: planner-2
+                  revision: 2
+                  labelled_at: "2026-11-19T06:40:00Z"
+        "201":
+          description: The first label of this anomaly
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeedbackSaved"
+              example:
+                anomaly_id: ANM-3fa91c07d2b4-20261118
+                changed: true
+                current:
+                  label: false_alarm
+                  note: Stock count day, not a sales change
+                  labelled_by: planner-1
+                  revision: 1
+                  labelled_at: "2026-11-18T09:15:00Z"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Valid key, but the calling service may not label anomalies
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                detail: Service is not authorized to label anomalies
+        "404":
+          $ref: "#/components/responses/AnomalyNotFound"
+        "422":
+          $ref: "#/components/responses/InvalidBody"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /api/v1/anomalies/feedback/summary:
+    get:
+      operationId: getFeedbackSummary
+      summary: Count labels and precision per detector and product class
+      description: >
+        Only current labels are counted. Precision is true_issue divided by all
+        labels of the group (expected counts against it by default, a setting).
+        The product class is the SKU's class now, from the configured product
+        file: unknown for a SKU without one, null for detectors that are not
+        about one SKU.
+      parameters:
+        - name: detector
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/Detector"
+        - name: product_class
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+      responses:
+        "200":
+          description: One row per detector and product class that has labels
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeedbackSummary"
+              example:
+                class_column: category
+                items:
+                  - detector: sales
+                    product_class: Cleaning
+                    counts: {true_issue: 18, expected: 3, false_alarm: 9}
+                    total: 30
+                    precision: 0.6
+                  - detector: shipment_delay
+                    product_class: null
+                    counts: {true_issue: 4, expected: 0, false_alarm: 1}
+                    total: 5
+                    precision: 0.8
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
 components:
   securitySchemes:
     ServiceApiKey:
@@ -414,6 +598,15 @@ components:
       description: Service API key issued by Platform. Not a user JWT.
 
   parameters:
+    AnomalyId:
+      name: anomaly_id
+      in: path
+      required: true
+      description: >
+        Id of one anomaly day, ANM-<12 hex of the incident>-<YYYYMMDD>, as
+        returned by GET /api/v1/anomalies
+      schema:
+        $ref: "#/components/schemas/AnomalyId"
     Limit:
       name: limit
       in: query
@@ -435,6 +628,26 @@ components:
         default: 0
 
   responses:
+    AnomalyNotFound:
+      description: No anomaly with this id
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            detail: Anomaly not found
+    InvalidBody:
+      description: The body is not valid (unknown label or field, missing or blank labelled_by, text too long)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ValidationError"
+          example:
+            detail:
+              - type: literal_error
+                loc: [body, label]
+                msg: "Input should be 'true_issue', 'expected' or 'false_alarm'"
+                input: maybe
     Unauthorized:
       description: Missing, invalid, revoked or expired service API key
       content:
@@ -501,9 +714,123 @@ components:
       examples:
         - INC-3fa91c07d2b4
 
+    AnomalyId:
+      type: string
+      pattern: "^ANM-[0-9a-f]{12}-[0-9]{8}$"
+      description: >
+        One anomaly day: the 12 hex characters of its incident id and the day.
+        Stable when a detection run is repeated.
+      examples:
+        - ANM-3fa91c07d2b4-20261118
+
     Severity:
       type: string
       enum: [low, medium, high]
+
+    FeedbackLabel:
+      type: string
+      enum: [true_issue, expected, false_alarm]
+      description: >
+        true_issue: a real problem worth the alert. expected: a real movement
+        that needed no alert (for example a planned promotion). false_alarm:
+        nothing unusual happened.
+
+    Detector:
+      type: string
+      enum: [sales, shipment_delay, systemic]
+
+    FeedbackRequest:
+      type: object
+      additionalProperties: false
+      required: [label, labelled_by]
+      properties:
+        label:
+          $ref: "#/components/schemas/FeedbackLabel"
+        note:
+          type: [string, "null"]
+          maxLength: 1000
+        labelled_by:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Who labelled it; not blank
+
+    FeedbackVersion:
+      type: object
+      required: [label, note, labelled_by, revision, labelled_at]
+      properties:
+        label:
+          $ref: "#/components/schemas/FeedbackLabel"
+        note:
+          type: [string, "null"]
+        labelled_by:
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        labelled_at:
+          type: string
+          format: date-time
+
+    FeedbackSaved:
+      type: object
+      required: [anomaly_id, changed, current]
+      properties:
+        anomaly_id:
+          $ref: "#/components/schemas/AnomalyId"
+        changed:
+          type: boolean
+          description: False when the anomaly already had exactly this label
+        current:
+          $ref: "#/components/schemas/FeedbackVersion"
+
+    FeedbackDetail:
+      type: object
+      required: [anomaly_id, current, history]
+      properties:
+        anomaly_id:
+          $ref: "#/components/schemas/AnomalyId"
+        current:
+          oneOf:
+            - $ref: "#/components/schemas/FeedbackVersion"
+            - type: "null"
+        history:
+          type: array
+          description: Every version, newest first
+          items:
+            $ref: "#/components/schemas/FeedbackVersion"
+
+    FeedbackSummary:
+      type: object
+      required: [class_column, items]
+      properties:
+        class_column:
+          type: string
+          description: The product file column used as the class
+        items:
+          type: array
+          items:
+            type: object
+            required: [detector, product_class, counts, total, precision]
+            properties:
+              detector:
+                $ref: "#/components/schemas/Detector"
+              product_class:
+                type: [string, "null"]
+              counts:
+                type: object
+                required: [true_issue, expected, false_alarm]
+                properties:
+                  true_issue: {type: integer, minimum: 0}
+                  expected: {type: integer, minimum: 0}
+                  false_alarm: {type: integer, minimum: 0}
+              total:
+                type: integer
+                minimum: 0
+              precision:
+                type: [number, "null"]
+                minimum: 0
+                maximum: 1
 
     IncidentType:
       type: string
@@ -591,6 +918,8 @@ components:
             - day
             - severity
           properties:
+            anomaly_id:
+              $ref: "#/components/schemas/AnomalyId"
             incident_id:
               $ref: "#/components/schemas/IncidentId"
             day:
@@ -710,6 +1039,8 @@ components:
       type: object
       required: [day, severity]
       properties:
+        anomaly_id:
+          $ref: "#/components/schemas/AnomalyId"
         day:
           type: string
           format: date

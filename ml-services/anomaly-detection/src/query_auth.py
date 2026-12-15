@@ -35,6 +35,16 @@ def allowed_services(environ=None):
     return frozenset(name.strip() for name in value.split(",") if name.strip())
 
 
+def feedback_services(environ=None):
+    """The service identities that may set feedback labels."""
+
+    value = (os.environ if environ is None else environ).get(
+        config.FEEDBACK_ALLOWED_SERVICES_ENV, config.FEEDBACK_ALLOWED_SERVICES_DEFAULT
+    )
+
+    return frozenset(name.strip() for name in value.split(",") if name.strip())
+
+
 def platform_verify_url(environ=None):
     base = (os.environ if environ is None else environ).get(
         config.QUERY_API_PLATFORM_URL_ENV, config.QUERY_API_PLATFORM_URL_DEFAULT

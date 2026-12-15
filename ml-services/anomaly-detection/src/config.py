@@ -310,3 +310,54 @@ QUERY_API_LOCK_TIMEOUT_MS = 500
 # Pages: limit defaults to 50 and is at most 500.
 QUERY_API_DEFAULT_LIMIT = 50
 QUERY_API_MAX_LIMIT = 500
+
+
+# Feedback labels on anomalies (R16-K7)
+# Planners label stored anomaly days; the labels live in the anomaly schema.
+FEEDBACK_LABELS = ("true_issue", "expected", "false_alarm")
+# Who may set a label: a narrower list than who may read, because labels change
+# thresholds. A writer must also be allowed to read (QUERY_API_ALLOWED_*).
+FEEDBACK_ALLOWED_SERVICES_ENV = "ANOMALY_FEEDBACK_ALLOWED_SERVICES"
+FEEDBACK_ALLOWED_SERVICES_DEFAULT = "gateway-bff"
+FEEDBACK_NOTE_MAX_LENGTH = 1000
+FEEDBACK_LABELLED_BY_MAX_LENGTH = 128
+# "expected" is a real movement that needed no alert (a planned promotion), so
+# by default it counts against precision like a false alarm. With False it is
+# left out of precision instead.
+FEEDBACK_EXPECTED_COUNTS_AGAINST_PRECISION = True
+# Writes use their own connection (the query API's may be a read-only user):
+# ANOMALY_FEEDBACK_DATABASE_URL, else ANOMALY_DATABASE_URL.
+FEEDBACK_DATABASE_ENV = "ANOMALY_FEEDBACK_DATABASE_URL"
+FEEDBACK_STATEMENT_TIMEOUT_MS = 5000
+FEEDBACK_LOCK_TIMEOUT_MS = 2000
+
+# The product class used by the feedback summary and the threshold tuning: a
+# CSV with a product column (sku_id, product_code or sku) and the class column
+# (category by default; abc_class or xyz_class work the same way).
+PRODUCT_CLASS_FILE_ENV = "ANOMALY_PRODUCT_CLASS_FILE"
+PRODUCT_CLASS_COLUMN_ENV = "ANOMALY_PRODUCT_CLASS_COLUMN"
+PRODUCT_CLASS_COLUMN_DEFAULT = "category"
+
+# Per-class threshold tuning (R16-K7, src/threshold_tuning.py). Design values,
+# not calibrated on real labels.
+# A class and direction (spike or drop) is tuned only with at least this many
+# labels; with fewer it keeps the default.
+TUNING_MIN_LABELS = 20
+# The share of labelled true issues a tuned threshold must still flag.
+TUNING_RECALL_FLOOR = 0.9
+# Only stricter thresholds are tried (labels exist for flagged days only):
+# z_spike from Z_SPIKE upwards, staying below SPIKE_MEDIUM; the drop share from
+# DROP_LOW downwards, staying above DROP_MEDIUM.
+TUNING_Z_STEP = 0.1
+TUNING_DROP_STEP = 0.01
+# Tuned thresholds are used by the sales batch job only when this is "true".
+TUNED_THRESHOLDS_ENABLED_ENV = "ANOMALY_TUNED_THRESHOLDS_ENABLED"
+# MLflow registry name of the versioned threshold sets; the version with the
+# alias "active" is the one in use.
+TUNING_MODEL_NAME = "sales-anomaly-thresholds"
+TUNING_ACTIVE_ALIAS = "active"
+TUNING_EXPERIMENT = "sales-anomaly-threshold-tuning"
+# The last set read from MLflow, used when MLflow cannot be reached.
+TUNING_CACHE_FILE = (
+    Path(__file__).resolve().parents[1] / "output" / "tuned_thresholds.json"
+)

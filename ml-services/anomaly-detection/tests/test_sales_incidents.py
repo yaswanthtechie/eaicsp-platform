@@ -1011,12 +1011,14 @@ def test_the_migrations_are_one_chain_and_each_has_a_downgrade():
     files = sorted(f for f in versions.glob("*.py") if f.name != "__init__.py")
 
     # One linear chain (001, then 002 for the shipment delay incidents of
-    # R16-K4, then 003 for the systemic incidents of R16-K6); a second file
-    # with the same parent would be two heads.
+    # R16-K4, 003 for the systemic incidents of R16-K6, then 004 for the
+    # feedback labels of R16-K7); a second file with the same parent would be
+    # two heads.
     assert [f.name for f in files] == [
         "001_anomaly_incident_tables.py",
         "002_shipment_delay_incidents.py",
         "003_systemic_incidents.py",
+        "004_anomaly_feedback.py",
     ]
 
     for f in files:
@@ -1027,6 +1029,9 @@ def test_the_migrations_are_one_chain_and_each_has_a_downgrade():
     )
     assert 'down_revision: str | None = "002_shipment_delay_incidents"' in (
         files[2].read_text(encoding="utf-8")
+    )
+    assert 'down_revision: str | None = "003_systemic_incidents"' in (
+        files[3].read_text(encoding="utf-8")
     )
 
 
