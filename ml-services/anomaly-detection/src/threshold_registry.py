@@ -3,9 +3,9 @@ Versioned tuned thresholds in MLflow (R16-K7).
 
 Every tuning run is logged through src/sales_anomaly_tracking.py with the set
 as thresholds.json, and registered as a new version of TUNING_MODEL_NAME. The
-version with the alias "active" is the one in use. Activating a version
-remembers which one it replaced, so restore() goes back to it (or to the
-defaults in src/config.py when there was none).
+version with the alias "active" is the one in use. Every activation is
+appended to a history, so restore() steps back one activation at a time, and
+reaches the defaults in src/config.py when the history is used up.
 
 The batch job reads the active set with load_for_run(). The last answer is kept
 in a small cache file, so an MLflow outage does not silently change which
@@ -21,8 +21,9 @@ from . import config, sales_anomaly_tracking
 log = logging.getLogger("threshold_registry")
 
 ARTIFACT = "thresholds.json"
-# The "replaces" tag of a version that was activated over the defaults.
-DEFAULTS = "0"
+# Registered-model tag with the activation history (a JSON list of versions).
+HISTORY_TAG = "activation_history"
+HISTORY_LIMIT = 100
 
 
 def _client():
@@ -142,6 +143,33 @@ def versions():
     ]
 
 
+def _history(client, current):
+    """
+    The versions activated so far, oldest first, the one in use last. The
+    defaults are the implied start. Kept as a tag on the registered model so it
+    only ever grows (the last HISTORY_LIMIT entries); restore() walks back along
+    it, so repeated activations of the same versions cannot trap it in a loop.
+    """
+
+    try:
+        model = client.get_registered_model(config.TUNING_MODEL_NAME)
+        found = [int(v) for v in json.loads(model.tags.get(HISTORY_TAG, "[]"))]
+    except (ValueError, TypeError):
+        found = []
+
+    # Changed by hand in MLflow: start again from what is really in use.
+    if (found[-1] if found else None) != current:
+        found = [] if current is None else [current]
+
+    return found
+
+
+def _save_history(client, history):
+    client.set_registered_model_tag(
+        config.TUNING_MODEL_NAME, HISTORY_TAG, json.dumps(history[-HISTORY_LIMIT:])
+    )
+
+
 def activate(version):
     """Make a version the one in use."""
 
@@ -152,12 +180,9 @@ def activate(version):
     if current == int(version):
         return
 
-    client.set_model_version_tag(
-        config.TUNING_MODEL_NAME,
-        str(version),
-        "replaces",
-        DEFAULTS if current is None else str(current),
-    )
+    history = _history(client, current)
+    history.append(int(version))
+    _save_history(client, history)
     client.set_registered_model_alias(
         config.TUNING_MODEL_NAME, config.TUNING_ACTIVE_ALIAS, str(version)
     )
@@ -165,8 +190,9 @@ def activate(version):
 
 def restore():
     """
-    Go back to what was in use before the active version. Returns the version
-    now in use, or None for the defaults.
+    Step back to what was in use before the active version, as often as needed,
+    until the defaults are back. Returns the version now in use, or None for
+    the defaults.
     """
 
     client = _client()
@@ -175,20 +201,26 @@ def restore():
     if current is None:
         raise RuntimeError("The defaults are in use: there is nothing to restore.")
 
-    found = client.get_model_version(config.TUNING_MODEL_NAME, str(current))
-    previous = (found.tags or {}).get("replaces", DEFAULTS)
+    history = _history(client, current)
+    history.pop()
 
-    if previous == DEFAULTS:
+    # An earlier entry equal to the one being left is not a step back.
+    while history and history[-1] == current:
+        history.pop()
+
+    _save_history(client, history)
+
+    if not history:
         client.delete_registered_model_alias(
             config.TUNING_MODEL_NAME, config.TUNING_ACTIVE_ALIAS
         )
         return None
 
     client.set_registered_model_alias(
-        config.TUNING_MODEL_NAME, config.TUNING_ACTIVE_ALIAS, previous
+        config.TUNING_MODEL_NAME, config.TUNING_ACTIVE_ALIAS, str(history[-1])
     )
 
-    return int(previous)
+    return history[-1]
 
 
 def load_for_run(cache=None):

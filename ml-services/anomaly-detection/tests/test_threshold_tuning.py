@@ -274,10 +274,12 @@ def test_switching_thresholds_does_not_announce_an_incident_twice(
     order = [tuned, None] if first_tuned else [None, tuned]
 
     _, first = publish(sales, ledger, order[0])
-    _, second = publish(sales, ledger, order[1])
+    summary_second, second = publish(sales, ledger, order[1])
 
     assert len(first) == 1
     assert second == []
+    assert summary_second["already_published"] == 1
+    assert summary_second["outside_window"] == 0
 
 
 def test_a_threshold_set_is_only_used_when_enabled(monkeypatch, tmp_path):
@@ -369,6 +371,37 @@ def test_versions_are_saved_activated_and_restored(mlflow_store):
         threshold_registry.restore()
 
 
+def test_restore_reaches_the_defaults_after_switching_back_and_forth(mlflow_store):
+    one = threshold_registry.save(threshold_set(5.4))
+    two = threshold_registry.save(threshold_set(6.0))
+
+    for version in (one, two, one):
+        threshold_registry.activate(version)
+
+    assert z_in_use()[0] == one
+    assert threshold_registry.restore() == two
+    assert threshold_registry.restore() == one
+    assert threshold_registry.restore() is None
+    assert z_in_use() == (None, None)
+
+    # Starting again after the defaults are back works the same way.
+    threshold_registry.activate(two)
+    assert threshold_registry.restore() is None
+
+
+def test_an_alias_moved_by_hand_does_not_break_restore(mlflow_store):
+    from mlflow.tracking import MlflowClient
+
+    one = threshold_registry.save(threshold_set(5.4))
+    two = threshold_registry.save(threshold_set(6.0))
+    threshold_registry.activate(one)
+    MlflowClient().set_registered_model_alias(
+        config.TUNING_MODEL_NAME, config.TUNING_ACTIVE_ALIAS, str(two)
+    )
+
+    assert threshold_registry.restore() is None
+
+
 def test_an_mlflow_outage_uses_the_last_known_set(mlflow_store, monkeypatch):
     cache = mlflow_store / "cache.json"
     version = threshold_registry.save(threshold_set(5.4))
@@ -421,3 +454,15 @@ def test_the_tuning_command_end_to_end(mlflow_store, monkeypatch, capsys):
     assert "version 1 is active" in out
     assert "1  (active)" in out
     assert "the defaults are in use" in out
+
+
+def test_the_evaluation_improves_precision_on_days_it_never_saw():
+    from src import threshold_tuning_eval
+
+    out = threshold_tuning_eval.run(seed=7, skus=120)
+
+    before, after = out["holdout_precision"]
+    kept, total = out["holdout_true_issues_kept"]
+
+    assert after > before
+    assert kept >= 0.9 * total

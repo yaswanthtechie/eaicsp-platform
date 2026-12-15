@@ -123,6 +123,9 @@ class PublishedLedger:
     skipped:   older than --last-days on a run, never to be published.
     suppressed: covered by a systemic incident (R16-K6), never published as an
                alert of its own.
+    replaced:  the default first day of an incident that was announced on a
+               later first day because tuned thresholds filtered it out
+               (R16-K7); counted as already published.
     pending:   event_id reserved, delivery not confirmed (job died or the
                broker failed); the next run re-sends it with the same event_id.
 
@@ -136,6 +139,7 @@ class PublishedLedger:
         self._seen = set()
         self._skipped = set()
         self._suppressed = set()
+        self._replaced = set()
         self._pending = {}
 
         if self._path.exists():
@@ -153,25 +157,38 @@ class PublishedLedger:
                             self._skipped.add(key)
                         elif status == "suppressed":
                             self._suppressed.add(key)
+                        elif status == "replaced":
+                            self._replaced.add(key)
                         else:
                             self._seen.add(key)
                     except (ValueError, KeyError, TypeError, AttributeError):
                         continue
 
-        for key in self._seen | self._skipped | self._suppressed:
+        for key in self._seen | self._skipped | self._suppressed | self._replaced:
             self._pending.pop(key, None)
 
         self._file = open(self._path, "a", encoding="utf-8")  # noqa: SIM115 - closed in close()
 
     def __contains__(self, key):
-        return key in self._seen or key in self._skipped or key in self._suppressed
+        return (
+            key in self._seen
+            or key in self._skipped
+            or key in self._suppressed
+            or key in self._replaced
+        )
 
     def __len__(self):
         """Number of confirmed (published) anomalies."""
         return len(self._seen)
 
     def is_empty(self):
-        return not (self._seen or self._skipped or self._suppressed or self._pending)
+        return not (
+            self._seen
+            or self._skipped
+            or self._suppressed
+            or self._replaced
+            or self._pending
+        )
 
     def was_skipped(self, key):
         return key in self._skipped
@@ -202,6 +219,13 @@ class PublishedLedger:
         self._skipped.add(key)
         self._pending.pop(key, None)
         self._write({"key": key, "status": "skipped"})
+
+    def replace(self, key):
+        """Record a default first day that a later first day stands in for."""
+
+        self._replaced.add(key)
+        self._pending.pop(key, None)
+        self._write({"key": key, "status": "replaced"})
 
     def suppress(self, key):
         """Record an anomaly a systemic incident covers: never published."""
@@ -726,7 +750,7 @@ def run(
             ledger.add(key, event["event_id"])
 
             if default_key != key:
-                ledger.skip(default_key)
+                ledger.replace(default_key)
 
         summary["new"] += 1
 
