@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -16,8 +17,20 @@ from torch.utils.data import DataLoader
 from xgboost import XGBRegressor
 
 from src.common import fit_with_early_stopping
+from src.config import (
+    RANDOM_SEED,
+    U2_HORIZON,
+    U2_LOOKBACK,
+    U2_MODEL_NAMES,
+    U2_PRODUCT_CLASSES,
+    U2_PROPHET_YEARLY_SEASONALITY,
+    U2_XGB_PARAMS,
+    U2_EPOCHS,
+    U2_PATIENCE,
+)
 from src.global_data import load_global_data, read_global_csv
 from src.global_model import GlobalDemandLSTM
+from src.rolling_backtest import make_folds
 from src.r16_u2_ensemble import (
     assign_product_classes,
     calculate_class_weights,
@@ -38,33 +51,15 @@ FESTIVAL_CALENDAR = (
     / "anomaly-detection" / "config" / "festival_calendar.yaml"
 )
 
-HORIZON = 28
-LOOKBACK = 45
-SEED = 42
-EPOCHS = 10
-PATIENCE = 3
-MODEL_NAMES = ("prophet", "xgboost", "lstm")
-PRODUCT_CLASSES = (
-    "low_stable", "low_variable", "high_stable", "high_variable"
-)
+logger = logging.getLogger(__name__)
 
-
-def make_folds(frame):
-    last_date = frame["date"].max().normalize()
-    first_date = frame["date"].min().normalize()
-    folds = []
-
-    for index in range(3):
-        origin = last_date - pd.Timedelta(days=HORIZON + (2 - index) * HORIZON)
-        train_end = origin - pd.Timedelta(days=HORIZON)
-        test_end = origin + pd.Timedelta(days=HORIZON)
-
-        if (train_end - first_date).days + 1 < 365:
-            raise ValueError("Insufficient training history for R16-U2.")
-
-        folds.append((index + 1, train_end, origin, test_end))
-
-    return folds
+HORIZON = U2_HORIZON
+LOOKBACK = U2_LOOKBACK
+SEED = RANDOM_SEED
+EPOCHS = U2_EPOCHS
+PATIENCE = U2_PATIENCE
+MODEL_NAMES = U2_MODEL_NAMES
+PRODUCT_CLASSES = U2_PRODUCT_CLASSES
 
 
 def festival_days():
@@ -100,7 +95,7 @@ def get_eligible_skus(frame, origin, test_end):
     return sorted(eligible)
 
 
-def prophet_forecast(history):
+def prophet_forecast(history, yearly_seasonality=U2_PROPHET_YEARLY_SEASONALITY):
     train = pd.DataFrame({
         "ds": history.index,
         "y": history.to_numpy(dtype=float),
@@ -111,7 +106,7 @@ def prophet_forecast(history):
 
     model = Prophet(
         weekly_seasonality=True,
-        yearly_seasonality=False,
+        yearly_seasonality=yearly_seasonality,
         daily_seasonality=False,
     )
     model.add_regressor("is_holiday")
@@ -169,11 +164,7 @@ def xgb_forecast(history):
         raise ValueError("Insufficient XGBoost training rows.")
 
     model = XGBRegressor(
-        n_estimators=250,
-        max_depth=4,
-        learning_rate=0.04,
-        subsample=0.9,
-        colsample_bytree=0.9,
+        **U2_XGB_PARAMS,
         objective="reg:squarederror",
         random_state=SEED,
         n_jobs=1,
@@ -355,7 +346,7 @@ def forecast_fold(frame, fold):
             try:
                 forecasts[name] = function(history)
             except Exception as exc:
-                print(f"  {sku} {name} unavailable: {exc}")
+                logger.warning("%s %s unavailable: %s", sku, name, exc)
                 forecasts[name] = None
 
         try:
@@ -363,7 +354,7 @@ def forecast_fold(frame, fold):
                 frame, data, model, sku, origin
             )
         except Exception as exc:
-            print(f"  {sku} lstm unavailable: {exc}")
+            logger.warning("%s lstm unavailable: %s", sku, exc)
             forecasts["lstm"] = None
 
         product_class = classes.get(sku)
@@ -563,17 +554,71 @@ def build_summary(frame, best_choices):
 
     return pd.DataFrame(rows)
 
+
+def select_prophet_yearly_seasonality(frame, fold1, fold):
+    """Choose Prophet yearly seasonality only from Fold 1 WAPE."""
+    fold_number, _, origin, _ = fold
+    if fold_number != 1:
+        raise ValueError("Prophet seasonality must be selected on Fold 1 only.")
+
+    true_frame = fold1.copy()
+
+    for sku, sku_rows in fold1.groupby("sku_id", sort=True):
+        history = (
+            frame.loc[
+                (frame["sku_id"] == sku)
+                & (frame["date"] <= origin)
+            ]
+            .sort_values("date")
+            .set_index("date")["sales"]
+            .asfreq("D")
+        )
+        try:
+            prediction = prophet_forecast(history, yearly_seasonality=True)
+        except Exception as exc:
+            logger.warning("%s Prophet yearly-seasonality candidate unavailable: %s", sku, exc)
+            continue
+
+        true_frame.loc[sku_rows.index, "prophet"] = prediction
+
+    false_wape = calculate_wape(
+        fold1["actual"].to_numpy(dtype=float),
+        fold1["prophet"].to_numpy(dtype=float),
+    )
+    true_wape = calculate_wape(
+        true_frame["actual"].to_numpy(dtype=float),
+        true_frame["prophet"].to_numpy(dtype=float),
+    )
+
+    if true_wape < false_wape:
+        return true_frame, {
+            "yearly_seasonality": True,
+            "fold_1_wape_false": false_wape,
+            "fold_1_wape_true": true_wape,
+            "selected_by": "fold_1",
+        }
+
+    return fold1.copy(), {
+        "yearly_seasonality": False,
+        "fold_1_wape_false": false_wape,
+        "fold_1_wape_true": true_wape,
+        "selected_by": "fold_1",
+    }
+
 def run_backtest():
     if not DATA_PATH.exists():
         raise FileNotFoundError(f"Dataset not found: {DATA_PATH}")
 
     frame = read_global_csv(DATA_PATH)
-    folds = make_folds(frame)
+    folds = make_folds(frame["date"].min(), frame["date"].max())
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     # Fold 1: derive class-specific model weights.
     fold1, thresholds1 = forecast_fold(frame, folds[0])
+    fold1, prophet_selection = select_prophet_yearly_seasonality(
+        frame, fold1, folds[0]
+    )
     scores = class_model_scores(fold1)
     weights = {
         product_class: calculate_class_weights(scores[product_class])
@@ -613,6 +658,7 @@ def run_backtest():
         "method": "inverse_class_specific_wape",
         "weight_source_fold": 1,
         "training_cutoff": str(folds[0][1].date()),
+        "prophet_config_selection": prophet_selection,
         "class_thresholds": thresholds1,
         "model_wapes": scores,
         "class_weights": weights,

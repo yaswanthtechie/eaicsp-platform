@@ -1,4 +1,4 @@
-﻿import numpy as np
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -32,6 +32,36 @@ def test_product_classes_use_only_history_before_cutoff():
     assert set(classes.values()).issubset(set(PRODUCT_CLASSES))
     assert thresholds["volume_median"] > 0
     assert thresholds["cv_median"] >= 0
+
+
+def test_rows_after_cutoff_do_not_change_product_class():
+    dates = pd.date_range("2026-01-01", periods=4, freq="D")
+    rows = []
+    for sku, sales in {
+        "A": [10, 10, 10, 10],
+        "B": [10, 30, 10, 30],
+        "C": [100, 100, 100, 100],
+        "D": [100, 300, 100, 300],
+    }.items():
+        rows += [
+            {"date": day, "sku_id": sku, "sales": sale}
+            for day, sale in zip(dates, sales)
+        ]
+    frame = pd.DataFrame(rows)
+
+    before, _ = assign_product_classes(frame, "2026-01-04")
+
+    later = pd.DataFrame(
+        {"date": pd.Timestamp("2026-01-05"), "sku_id": ["A"], "sales": [5000]}
+    )
+    after, _ = assign_product_classes(pd.concat([frame, later]), "2026-01-04")
+
+    assert before == after
+    assert before["A"] == "low_stable"
+    assert before["D"] == "high_variable"
+
+    moved, _ = assign_product_classes(pd.concat([frame, later]), "2026-01-05")
+    assert moved["A"] != "low_stable"
 
 
 def test_class_weights_sum_to_one():

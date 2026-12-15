@@ -1240,15 +1240,11 @@ The calibrated radii are applied to ensemble point forecasts to produce lower an
 
 **Result:** The ensemble achieved lower overall WAPE than both the Fold-1-selected best-single comparator and seasonal naive. The reported interval coverage was 84.34% for the nominal 80% interval and 96.43% for the nominal 95% interval.
 
-### Prophet configuration adjustment
+The Prophet yearly-seasonality setting is chosen on Fold 1 only; the two Fold 1 WAPE values and selected value are recorded in `output/r16_u2_class_weights.json` under `prophet_config_selection`.
 
-The U2 Prophet forecast configuration uses:
+U1 Fold 3 seasonal-naive WAPE is 6.29%, while U2 Fold 3 seasonal-naive WAPE is 15.44%. U1 measures an aggregate series, whereas U2 measures per-SKU forecasts aggregated across the 13 SKU evaluation set.
 
-- Weekly seasonality enabled.
-- Yearly seasonality disabled.
-- Daily seasonality disabled.
-
-Yearly seasonality was disabled after the earlier evaluation showed an excessive Prophet trend for a low-stable SKU. The subsequent Fold 3 evaluation showed a substantial improvement in that class.
+The ensemble implementation lives under `lstm/` because it combines the per-SKU Prophet and XGBoost forecasts with the shared global LSTM and keeps the shared backtest utilities together.
 
 ### Generated artifacts
 

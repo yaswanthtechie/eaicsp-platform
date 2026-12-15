@@ -1,4 +1,4 @@
-﻿"""R16-U2 class-weighted ensemble and conformal interval utilities."""
+"""R16-U2 class-weighted ensemble and conformal interval utilities."""
 
 from __future__ import annotations
 
@@ -8,13 +8,9 @@ from collections.abc import Mapping, Sequence
 import numpy as np
 import pandas as pd
 
-MODEL_NAMES = ("prophet", "xgboost", "lstm")
-PRODUCT_CLASSES = (
-    "low_stable",
-    "low_variable",
-    "high_stable",
-    "high_variable",
-)
+from src.config import U2_MODEL_NAMES, U2_PRODUCT_CLASSES
+MODEL_NAMES = U2_MODEL_NAMES
+PRODUCT_CLASSES = U2_PRODUCT_CLASSES
 
 
 def assign_product_classes(
