@@ -423,8 +423,8 @@ A new client supplier must exist in Inventory's `suppliers` table (seed data or 
 Inventory exposes a read-only Strawberry GraphQL endpoint at `/api/v1/inventory/graphql` (exported schema: `contracts/openapi/inventory.graphql`).
 
 - **Auth & field-level rules:** Requires `inventory:read` (`Authorization: Bearer <token>`). Internal cost fields (`unitCost`, `expectedCost`, `stockValue`) are blocked for `supplier` callers.
-- **Safety limits:** `GRAPHQL_MAX_DEPTH` (default `6`) and `GRAPHQL_MAX_COMPLEXITY` (default `100`).
-- **N+1 protection:** Nested `product` and `warehouse` lookups use request-scoped DataLoaders.
+- **Safety limits:** `GRAPHQL_MAX_DEPTH` (default `6`) and `GRAPHQL_MAX_COMPLEXITY` (default `100`). Introspection is limited by `GRAPHQL_MAX_DEPTH`. Clients and codegen use the exported schema at `contracts/openapi/inventory.graphql`.
+- **N+1 protection:** Nested `product`, `warehouse`, and `versions` lookups use request-scoped DataLoaders.
 
 ### Example Queries
 

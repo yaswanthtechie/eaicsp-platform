@@ -113,6 +113,47 @@ class StockLevel:
 
 
 @strawberry.type
+class PurchaseOrderVersion:
+    po_id: str
+    version: int
+    quantity: int
+    expected_date: Optional[date]
+    status: str
+    approval_status: str
+    changed_by: str
+    reason: str
+    created_at: datetime
+    _unit_cost: strawberry.Private[float]
+    _expected_cost: strawberry.Private[float]
+
+    @strawberry.field
+    def unit_cost(self, info: strawberry.Info) -> float:
+        require_internal_cost_access(info.context["user"])
+        return self._unit_cost
+
+    @strawberry.field
+    def expected_cost(self, info: strawberry.Info) -> float:
+        require_internal_cost_access(info.context["user"])
+        return self._expected_cost
+
+    @classmethod
+    def from_model(cls, model) -> "PurchaseOrderVersion":
+        return cls(
+            po_id=model.po_id,
+            version=int(model.version),
+            quantity=int(model.quantity),
+            expected_date=model.expected_date,
+            status=model.status,
+            approval_status=model.approval_status,
+            changed_by=model.changed_by,
+            reason=model.reason,
+            created_at=model.created_at,
+            _unit_cost=float(model.unit_cost),
+            _expected_cost=float(model.expected_cost),
+        )
+
+
+@strawberry.type
 class PurchaseOrder:
     po_id: str
     sku_id: str
@@ -149,6 +190,11 @@ class PurchaseOrder:
     async def warehouse(self, info: strawberry.Info) -> Optional[Warehouse]:
         model = await info.context["warehouse_loader"].load(self.warehouse_id)
         return Warehouse.from_model(model) if model is not None else None
+
+    @strawberry.field
+    async def versions(self, info: strawberry.Info) -> list[PurchaseOrderVersion]:
+        rows = await info.context["po_versions_loader"].load(self.po_id)
+        return [PurchaseOrderVersion.from_model(r) for r in rows]
 
     @classmethod
     def from_model(cls, model) -> "PurchaseOrder":

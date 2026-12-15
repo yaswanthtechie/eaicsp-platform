@@ -11,7 +11,7 @@ from app.graphql.schema import schema as graphql_schema
 from app.main import app
 from app.models.inventory import Inventory
 from app.models.product import Product
-from app.models.purchase_order import PurchaseOrder
+from app.models.purchase_order import PurchaseOrder, PurchaseOrderVersion
 from app.models.sales_history import SalesHistory
 from app.models.stock_ledger import StockLedger
 from app.models.supplier import Supplier
@@ -293,7 +293,7 @@ def test_graphql_read_only_rejects_mutations(client):
 
 def test_graphql_requires_inventory_read_permission(client_raw):
     unauth = client_raw.post(GRAPHQL_URL, json={"query": "{ products { skuId } }"})
-    assert unauth.status_code in (401, 403)
+    assert unauth.status_code == 401
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[verify_token] = _as_user("compliance_officer")
@@ -421,7 +421,27 @@ def test_graphql_50_purchase_orders_uses_dataloader_without_n_plus_one(client):
             )
             for idx in range(50)
         ]
+        versions = [
+            PurchaseOrderVersion(
+                po_id=po.po_id,
+                version=v,
+                sku_id=po.sku_id,
+                warehouse_id=po.warehouse_id,
+                supplier_id=po.supplier_id,
+                quantity=po.quantity + v,
+                unit_cost=100.0,
+                expected_cost=1000.0,
+                status="draft",
+                approval_status="approved",
+                changed_by="test-user",
+                reason="amendment" if v > 1 else "created",
+            )
+            for po in pos
+            for v in (1, 2)
+        ]
         db.add_all([*warehouses, *products, sup, *pos])
+        db.flush()
+        db.add_all(versions)
         db.commit()
     finally:
         db.close()
@@ -451,6 +471,11 @@ def test_graphql_50_purchase_orders_uses_dataloader_without_n_plus_one(client):
                       warehouseId
                       city
                     }
+                    versions {
+                      version
+                      quantity
+                      reason
+                    }
                   }
                 }
                 """
@@ -463,4 +488,6 @@ def test_graphql_50_purchase_orders_uses_dataloader_without_n_plus_one(client):
     body = resp.json()
     assert "errors" not in body
     assert len(body["data"]["purchaseOrders"]) == 50
-    assert len(queries) <= 4
+    for po in body["data"]["purchaseOrders"]:
+        assert [v["version"] for v in po["versions"]] == [1, 2]
+    assert len(queries) <= 5

@@ -36,6 +36,21 @@ type PurchaseOrder {
   expectedCost: Float!
   product: Product
   warehouse: Warehouse
+  versions: [PurchaseOrderVersion!]!
+}
+
+type PurchaseOrderVersion {
+  poId: String!
+  version: Int!
+  quantity: Int!
+  expectedDate: Date
+  status: String!
+  approvalStatus: String!
+  changedBy: String!
+  reason: String!
+  createdAt: DateTime!
+  unitCost: Float!
+  expectedCost: Float!
 }
 
 type Query {

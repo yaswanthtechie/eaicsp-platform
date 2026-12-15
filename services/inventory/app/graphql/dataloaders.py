@@ -2,6 +2,7 @@ from sqlalchemy.orm import Session
 from strawberry.dataloader import DataLoader
 
 from app.models.product import Product
+from app.models.purchase_order import PurchaseOrderVersion
 from app.models.warehouse import Warehouse
 
 
@@ -27,3 +28,24 @@ def build_warehouse_loader(db: Session) -> DataLoader[str, Warehouse | None]:
         return [by_id.get(wh_id) for wh_id in warehouse_ids]
 
     return DataLoader(load_fn=_load_warehouses)
+
+
+def build_po_versions_loader(
+    db: Session,
+) -> DataLoader[str, list[PurchaseOrderVersion]]:
+    async def _load_versions(po_ids: list[str]) -> list[list[PurchaseOrderVersion]]:
+        unique_ids = list(dict.fromkeys(po_ids))
+        if not unique_ids:
+            return [[] for _ in po_ids]
+        rows = (
+            db.query(PurchaseOrderVersion)
+            .filter(PurchaseOrderVersion.po_id.in_(unique_ids))
+            .order_by(PurchaseOrderVersion.po_id, PurchaseOrderVersion.version)
+            .all()
+        )
+        by_po: dict[str, list[PurchaseOrderVersion]] = {}
+        for row in rows:
+            by_po.setdefault(row.po_id, []).append(row)
+        return [by_po.get(po_id, []) for po_id in po_ids]
+
+    return DataLoader(load_fn=_load_versions)

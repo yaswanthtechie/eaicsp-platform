@@ -5,7 +5,11 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import require_permission
 from app.database import get_db
-from app.graphql.dataloaders import build_product_loader, build_warehouse_loader
+from app.graphql.dataloaders import (
+    build_po_versions_loader,
+    build_product_loader,
+    build_warehouse_loader,
+)
 
 
 def require_graphql_read(user: dict[str, Any]) -> None:
@@ -34,4 +38,5 @@ async def get_graphql_context(
         "user": user,
         "product_loader": build_product_loader(db),
         "warehouse_loader": build_warehouse_loader(db),
+        "po_versions_loader": build_po_versions_loader(db),
     }
