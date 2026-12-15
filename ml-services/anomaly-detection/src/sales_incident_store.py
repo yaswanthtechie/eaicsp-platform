@@ -37,6 +37,14 @@ incidents = sa.Table(
     sa.Column("warehouse_id", sa.String(32), nullable=True),
     sa.Column("carrier", sa.String(64), nullable=True),
     sa.Column("origin_city", sa.String(64), nullable=True),
+    # Systemic incidents (R16-K6) belong to a warehouse (warehouse_id) or a
+    # category, in one direction; classification and member_count are those of
+    # the latest systemic day.
+    sa.Column("scope", sa.String(16), nullable=True),
+    sa.Column("category", sa.String(64), nullable=True),
+    sa.Column("direction", sa.String(8), nullable=True),
+    sa.Column("classification", sa.String(16), nullable=True),
+    sa.Column("member_count", sa.Integer(), nullable=True),
     sa.Column("type", sa.String(16), nullable=False),
     sa.Column("state", sa.String(16), nullable=False),
     sa.Column("severity", sa.String(8), nullable=False),
@@ -47,7 +55,8 @@ incidents = sa.Table(
     sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
     sa.CheckConstraint(
-        "type in ('spike', 'drop', 'shipment_delay')", name="ck_incidents_type"
+        "type in ('spike', 'drop', 'shipment_delay', 'systemic')",
+        name="ck_incidents_type",
     ),
     sa.CheckConstraint(
         "state in ('open', 'updated', 'resolved')", name="ck_incidents_state"
@@ -61,7 +70,15 @@ incidents = sa.Table(
         "(type in ('spike', 'drop') AND sku_id IS NOT NULL "
         "AND warehouse_id IS NOT NULL) "
         "OR (type = 'shipment_delay' AND (carrier IS NOT NULL "
-        "OR (origin_city IS NOT NULL AND warehouse_id IS NOT NULL)))",
+        "OR (origin_city IS NOT NULL AND warehouse_id IS NOT NULL))) "
+        "OR (type = 'systemic' AND sku_id IS NULL "
+        "AND direction IN ('spike', 'drop') "
+        "AND classification IN ('data_issue', 'business_event') "
+        "AND member_count IS NOT NULL AND member_count >= 0 "
+        "AND ((scope = 'warehouse' AND warehouse_id IS NOT NULL "
+        "AND category IS NULL) "
+        "OR (scope = 'category' AND category IS NOT NULL "
+        "AND warehouse_id IS NULL)))",
         name="ck_incidents_subject",
     ),
 )
@@ -80,6 +97,15 @@ sa.Index(
     incidents.c.type,
     incidents.c.first_seen,
 )
+sa.Index(
+    "ix_incidents_systemic_key",
+    incidents.c.scope,
+    incidents.c.warehouse_id,
+    incidents.c.category,
+    incidents.c.direction,
+    incidents.c.type,
+    incidents.c.first_seen,
+)
 sa.Index("ix_incidents_state", incidents.c.state)
 
 incident_days = sa.Table(
@@ -93,7 +119,20 @@ incident_days = sa.Table(
     ),
     sa.Column("day", sa.Date(), primary_key=True),
     sa.Column("severity", sa.String(8), nullable=False),
+    # R16-K6. On the day of a SKU anomaly: the systemic incident that covers it
+    # (its alert was not sent separately). On the day of a systemic incident:
+    # how many SKUs moved, how the day was classified and why.
+    sa.Column(
+        "systemic_incident_id",
+        sa.String(16),
+        sa.ForeignKey(f"{SCHEMA}.incidents.incident_id", ondelete="SET NULL"),
+        nullable=True,
+    ),
+    sa.Column("member_count", sa.Integer(), nullable=True),
+    sa.Column("classification", sa.String(16), nullable=True),
+    sa.Column("reason", sa.String(255), nullable=True),
 )
+sa.Index("ix_incident_days_systemic", incident_days.c.systemic_incident_id)
 
 incident_events = sa.Table(
     "incident_events",
@@ -166,12 +205,21 @@ def is_empty(conn, types=None):
 
 
 def latest_incident(
-    conn, sku_id, warehouse_id, incident_type, carrier=None, origin_city=None
+    conn,
+    sku_id,
+    warehouse_id,
+    incident_type,
+    carrier=None,
+    origin_city=None,
+    scope=None,
+    category=None,
+    direction=None,
 ):
     """
     The most recent incident of one key, or None. A key is the SKU and
-    warehouse of a sales incident, or the carrier / origin city / warehouse of
-    a shipment delay incident; the parts a key does not have are None.
+    warehouse of a sales incident, the carrier / origin city / warehouse of a
+    shipment delay incident, or the scope / warehouse or category / direction of
+    a systemic incident; the parts a key does not have are None.
     """
 
     row = (
@@ -182,6 +230,9 @@ def latest_incident(
                 incidents.c.warehouse_id == warehouse_id,
                 incidents.c.carrier == carrier,
                 incidents.c.origin_city == origin_city,
+                incidents.c.scope == scope,
+                incidents.c.category == category,
+                incidents.c.direction == direction,
                 incidents.c.type == incident_type,
             )
             .order_by(incidents.c.first_seen.desc())
@@ -229,12 +280,58 @@ def update_incident(conn, incident_id, values):
     )
 
 
-def add_day(conn, incident_id, day, severity):
+def add_day(conn, incident_id, day, severity, **extra):
+    """One anomaly day. extra: systemic_incident_id, member_count,
+    classification, reason (R16-K6)."""
+
     conn.execute(
         sa.insert(incident_days).values(
-            incident_id=incident_id, day=day, severity=severity
+            incident_id=incident_id, day=day, severity=severity, **extra
         )
     )
+
+
+def uncovered_days_after(conn, incident_id, after_day=None):
+    """
+    Days of an incident that no systemic incident covers, later than after_day
+    (all of them when None): the days whose alert is not suppressed.
+    """
+
+    query = (
+        sa.select(sa.func.count())
+        .select_from(incident_days)
+        .where(
+            incident_days.c.incident_id == incident_id,
+            incident_days.c.systemic_incident_id.is_(None),
+        )
+    )
+
+    if after_day is not None:
+        query = query.where(incident_days.c.day > after_day)
+
+    return conn.execute(query).scalar()
+
+
+def systemic_incident_on(conn, scope, warehouse_id, category, direction, day):
+    """The id of the systemic incident that has this day, or None."""
+
+    return conn.execute(
+        sa.select(incidents.c.incident_id)
+        .select_from(
+            incidents.join(
+                incident_days, incident_days.c.incident_id == incidents.c.incident_id
+            )
+        )
+        .where(
+            incidents.c.type == "systemic",
+            incidents.c.scope == scope,
+            incidents.c.warehouse_id == warehouse_id,
+            incidents.c.category == category,
+            incidents.c.direction == direction,
+            incident_days.c.day == day,
+        )
+        .limit(1)
+    ).scalar()
 
 
 def last_event(conn, incident_id):

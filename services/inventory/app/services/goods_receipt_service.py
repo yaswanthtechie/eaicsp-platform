@@ -72,6 +72,9 @@ def record_goods_receipt(
     if po.approval_status != "approved":
         raise ValueError("Purchase order is not approved")
 
+    if po.status == "cancelled":
+        raise ValueError(f"Purchase order {data.po_id} is cancelled")
+
     if po.status == "received":
         raise ValueError(f"Purchase order {data.po_id} is already received")
 

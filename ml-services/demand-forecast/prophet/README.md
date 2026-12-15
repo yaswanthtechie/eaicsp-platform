@@ -2405,3 +2405,106 @@ Every model loaded from MLflow is also saved in `MLFLOW_MODEL_CACHE_DIR`. If MLf
    `model_version` must show the new version.
 
 To roll back, point the alias at the previous version and call reload again.
+
+---
+
+# Round 16 - Unified Rolling-Origin Backtesting & Cold-Start Forecasting
+
+## 1. Objective
+
+Evaluate Seasonal Naive, Moving Average, Prophet, XGBoost, and LSTM using a unified rolling-origin backtesting framework. Evaluate category-aware cold-start forecasting for products with limited sales history.
+
+## 2. Rolling-Origin Backtest
+
+- Three chronological evaluation folds.
+- Forecast horizon: 28 days per fold.
+- Training data is restricted to dates before each forecast period.
+- Every fold evaluates the same five forecasting approaches.
+- Results are saved to `ml-services/demand-forecast/lstm/output/r16_backtest.csv`.
+
+| Fold | Training cutoff | Forecast period |
+|---|---|---|
+| 1 | 2026-06-10 | 2026-07-09 to 2026-08-05 |
+| 2 | 2026-07-08 | 2026-08-06 to 2026-09-02 |
+| 3 | 2026-08-05 | 2026-09-03 to 2026-09-30 |
+
+## 3. Evaluation Metrics
+
+| Metric | Definition |
+|---|---|
+| WAPE | Sum of absolute errors divided by sum of absolute actual demand, expressed as a percentage |
+| MAPE | Mean absolute percentage error; zero-actual days are excluded |
+| Bias | Mean of predicted demand minus actual demand |
+
+MAPE reports the number of valid observations and the number of zero-actual days skipped.
+
+## 4. Verified Backtest Results
+
+WAPE by fold:
+
+| Model | Fold 1 | Fold 2 | Fold 3 | Average WAPE |
+|---|---:|---:|---:|---:|
+| Seasonal Naive | 4.443% | 6.736% | 6.288% | 5.823% |
+| Moving Average | 5.082% | 5.662% | 4.454% | 5.066% |
+| Prophet | 5.396% | 8.110% | 4.215% | 5.907% |
+| XGBoost | 6.263% | 3.787% | 4.352% | 4.801% |
+| LSTM | 5.164% | 5.716% | 4.663% | 5.181% |
+**Festival calendar:** Prophet holiday features use the project festival calendar at `ml-services/anomaly-detection/config/festival_calendar.yaml`. The YAML is read directly without importing the anomaly-detection package or modifying its source data. Festival windows include the configured days before and after each event.
+**Baseline comparison:** A trained model is considered better only when its WAPE is lower than Seasonal Naive across every fold.
+
+- Prophet: Does not beat Seasonal Naive on all folds.
+- XGBoost: Does not beat Seasonal Naive on all folds.
+- LSTM: Does not beat Seasonal Naive on all folds.
+
+XGBoost has the lowest average WAPE among the evaluated approaches, but it does not satisfy the all-fold acceptance criterion. No consistent improvement over Seasonal Naive is claimed.
+
+All 15 model-fold evaluations had 28 valid MAPE observations and zero skipped zero-actual days.
+**Metric scope:** WAPE is computed on the daily total across all eligible SKUs, so errors partly cancel. Production forecasts per `sku_id` and `warehouse_id`; per-SKU WAPE will be higher.
+
+**Eligibility:** `eligible_skus` keeps SKUs with a full forecast window, which uses knowledge of the future window. It only selects which SKUs are scored, not what any model sees.
+
+**Training windows:** The LSTM trains up to `train_end` (28 days before the forecast origin) and uses the last 28 days for early stopping; the other models train up to the origin.
+
+**Seasonal naive implementation:** `rolling_backtest_baselines.seasonal_naive_forecast` replaces `src/seasonal_naive.py` for the backtest because it works on a daily array with a fixed horizon; the old module is unchanged.
+
+## 5. Category-Aware Cold-Start Forecasting
+
+For products with fewer than the configured minimum history weeks:
+
+- Use category peers from the same warehouse to estimate a weekday demand pattern.
+- Exclude the target SKU from its peer calculations.
+- Scale the category pattern using the target SKU's own observed sales when available.
+- Fall back to the warehouse average if category information or category peers are unavailable.
+- Log the fallback decision.
+- Reject cold-start forecasting when the target SKU meets or exceeds the configured minimum history.
+
+Default minimum history: 12 weeks.
+
+## 6. Cold-Start Validation
+
+The cold-start benchmark evaluates existing synthetic products by hiding their historical sales and forecasting their next 28 days. It evaluates two scenarios:
+
+- **0 weeks kept:** Simulates a brand-new product with no available sales history.
+- **3 weeks kept:** Allows target-SKU scaling once the minimum scaling history is reached.
+
+The LSTM synthetic dataset contains only 15 SKUs across 3 warehouses, so a 20-SKU benchmark is not possible. Instead, every eligible SKU/warehouse case is evaluated across the three rolling cutoffs. The benchmark produced 44 cases per scenario with nonzero actual sales.
+
+Run from `ml-services/demand-forecast/prophet`:
+
+```powershell
+$env:MLFLOW_TRACKING_URI = "sqlite:///r16_mlflow.db"
+py -m src.cold_start_backtest
+```
+
+### Results
+
+| Kept history | Cases | Warehouse fallbacks | Category method WAPE | Warehouse average WAPE | Category wins |
+|---:|---:|---:|---:|---:|---:|
+| 0 weeks | 44 | 35 | 65.45% | 57.25% | 20/44 |
+| 3 weeks | 44 | 35 | 24.08% | 57.25% | 40/44 |
+
+**Finding:** With no target-SKU history, the category method performs worse than the warehouse-average baseline (65.5% vs. 57.2% WAPE). Once three weeks of target-SKU sales are available and scaling is enabled, it performs substantially better (24.1% vs. 57.2%).
+
+**Limitation:** 35 of 44 cases use warehouse fallback because most category/warehouse combinations in this synthetic dataset contain only one SKU. Consequently, the category-specific method is exercised in relatively few cases. These results should not be interpreted as a broad validation of category-level forecasting.
+
+Detailed per-case results are written to `reports/cold_start_backtest.csv` and logged to MLflow. The source metadata is read-only; the benchmark does not modify the synthetic dataset or production model configuration.

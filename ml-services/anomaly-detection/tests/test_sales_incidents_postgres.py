@@ -283,3 +283,181 @@ def test_a_slow_carrier_is_one_incident_on_postgres_and_a_rerun_sends_nothing(en
     assert first["incident_tracking"]["opened"] == 2
     assert len(out.events) == 2
     assert second["incident_tracking"]["events_sent"] == 0
+
+
+# ---------------------------------------------------------------------
+# systemic incidents (R16-K6, migration 003)
+# ---------------------------------------------------------------------
+
+SYSTEMIC_INSERT = (
+    "INSERT INTO anomaly.incidents (incident_id, warehouse_id, category, scope, "
+    "direction, classification, member_count, type, state, severity, first_seen, "
+    "last_seen, anomaly_count, created_at, updated_at) VALUES (:id, :warehouse, "
+    ":category, :scope, :direction, :classification, :members, 'systemic', 'open', "
+    "'high', '2026-03-01', '2026-03-01', 1, now(), now())"
+)
+
+
+def systemic_values(**changes):
+    values = {
+        "id": "INC-b41e7f03a9d6",
+        "warehouse": "WH-BOM-01",
+        "category": None,
+        "scope": "warehouse",
+        "direction": "drop",
+        "classification": "business_event",
+        "members": 44,
+    }
+    values.update(changes)
+
+    return values
+
+
+def test_the_database_refuses_an_incomplete_systemic_incident(engine):
+
+    with engine.begin() as conn:
+        conn.execute(sa.text(SYSTEMIC_INSERT), systemic_values())
+        conn.execute(
+            sa.text(SYSTEMIC_INSERT),
+            systemic_values(
+                id="INC-0000000000c1",
+                warehouse=None,
+                category="Grocery",
+                scope="category",
+            ),
+        )
+
+    for bad in (
+        {"classification": "outage"},
+        {"direction": "flat"},
+        {"members": None},
+        {"members": -1},
+        {"scope": "lane"},
+        {"category": "Grocery"},  # a warehouse incident has no category
+        {"warehouse": None},
+        {"scope": "category", "category": None},
+        {"scope": "category", "category": "Grocery"},  # still has a warehouse
+    ):
+        with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+            conn.execute(
+                sa.text(SYSTEMIC_INSERT), systemic_values(id="INC-0000000000d2", **bad)
+            )
+
+
+def test_deleting_a_systemic_incident_unlinks_the_sku_days_and_keeps_them(engine):
+
+    out = Collect()
+    run(engine, anomalies(1, 2), 2, out)
+
+    with engine.begin() as conn:
+        conn.execute(sa.text(SYSTEMIC_INSERT), systemic_values())
+        conn.execute(
+            sa.text(
+                "UPDATE anomaly.incident_days SET systemic_incident_id = 'INC-b41e7f03a9d6'"
+            )
+        )
+
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "DELETE FROM anomaly.incidents WHERE incident_id = 'INC-b41e7f03a9d6'"
+            )
+        )
+
+    with engine.connect() as conn:
+        rows = conn.execute(
+            sa.text("SELECT systemic_incident_id FROM anomaly.incident_days")
+        ).all()
+
+    assert rows == [(None,), (None,)]
+
+
+def test_a_link_to_an_incident_that_does_not_exist_is_refused(engine):
+
+    run(engine, anomalies(1), 1, Collect())
+
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE anomaly.incident_days SET systemic_incident_id = 'INC-ffffffffffff'"
+            )
+        )
+
+
+def test_migration_003_keeps_older_incidents_and_its_downgrade_removes_systemic_ones(
+    engine,
+):
+
+    run(engine, anomalies(1, 2), 2, Collect())
+
+    with engine.begin() as conn:
+        conn.execute(sa.text(SYSTEMIC_INSERT), systemic_values())
+        conn.execute(
+            sa.text(
+                "UPDATE anomaly.incident_days SET systemic_incident_id = 'INC-b41e7f03a9d6'"
+            )
+        )
+
+    command.downgrade(alembic_config(), "002_shipment_delay_incidents")
+
+    with engine.connect() as conn:
+        ids = [
+            r[0]
+            for r in conn.execute(sa.text("SELECT incident_id FROM anomaly.incidents"))
+        ]
+        day_columns = {
+            r[0]
+            for r in conn.execute(
+                sa.text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = 'anomaly' AND table_name = 'incident_days'"
+                )
+            )
+        }
+        days = conn.execute(
+            sa.text("SELECT count(*) FROM anomaly.incident_days")
+        ).scalar()
+
+    assert len(ids) == 1 and ids != ["INC-b41e7f03a9d6"]
+    assert day_columns == {"incident_id", "day", "severity"}
+    assert days == 2
+
+    command.upgrade(alembic_config(), "head")
+
+
+def test_the_job_on_a_real_database_suppresses_and_links(engine, tmp_path):
+
+    from src import sales_anomaly_batch as batch
+    from tests.test_systemic_anomaly import PLANTS, build
+
+    sales, _ = build(PLANTS)
+    sales_out, incident_out = Collect(), Collect()
+    ledger = batch.PublishedLedger(tmp_path / "ledger.jsonl")
+
+    from tests.test_systemic_anomaly import CATEGORIES
+
+    summary = batch.run(
+        sales,
+        sales_out,
+        ledger,
+        incident_engine=engine,
+        incident_publisher=incident_out,
+        categories=CATEGORIES,
+    )
+    ledger.close()
+
+    assert summary["systemic"]["found"] == 7
+    assert summary["suppressed"] > 40
+
+    with engine.connect() as conn:
+        linked = conn.execute(
+            sa.text(
+                "SELECT count(*) FROM anomaly.incident_days WHERE systemic_incident_id IS NOT NULL"
+            )
+        ).scalar()
+        systemic = conn.execute(
+            sa.text("SELECT count(*) FROM anomaly.incidents WHERE type = 'systemic'")
+        ).scalar()
+
+    assert linked >= summary["suppressed"]
+    assert systemic == 5

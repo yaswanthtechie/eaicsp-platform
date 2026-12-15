@@ -1,0 +1,19 @@
+load_diff:
+  row_count_change_pct:
+    warn: 10.0
+    fail: 25.0
+  null_rate_change_pct:
+    warn: 5.0
+    fail: 15.0
+  numeric:
+    mean_shift_pct:
+      warn: 10.0
+      fail: 25.0
+    p95_shift_pct:
+      warn: 15.0
+      fail: 30.0
+    out_of_range_margin_pct: 10.0
+    out_of_range_severity: "fail"
+  text_codes:
+    new_value_severity: "warn"
+    disappeared_value_severity: "info"

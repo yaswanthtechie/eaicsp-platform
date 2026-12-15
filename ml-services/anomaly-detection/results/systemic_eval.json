@@ -1,0 +1,571 @@
+{
+  "summary": [
+    {
+      "event": "warehouse-wide drop",
+      "expected_classification": "business_event",
+      "seeds_found": 5,
+      "seeds_classified_right": 5,
+      "seeds": 5,
+      "sku_anomaly_days_covered": 410,
+      "sku_anomaly_days": 410,
+      "alerts_suppressed": 233
+    },
+    {
+      "event": "category-wide spike",
+      "expected_classification": "business_event",
+      "seeds_found": 5,
+      "seeds_classified_right": 5,
+      "seeds": 5,
+      "sku_anomaly_days_covered": 246,
+      "sku_anomaly_days": 246,
+      "alerts_suppressed": 186
+    },
+    {
+      "event": "missing day of data",
+      "expected_classification": "data_issue",
+      "seeds_found": 5,
+      "seeds_classified_right": 5,
+      "seeds": 5,
+      "sku_anomaly_days_covered": 0,
+      "sku_anomaly_days": 0,
+      "alerts_suppressed": 0
+    },
+    {
+      "event": "partial feed",
+      "expected_classification": "data_issue",
+      "seeds_found": 5,
+      "seeds_classified_right": 5,
+      "seeds": 5,
+      "sku_anomaly_days_covered": 191,
+      "sku_anomaly_days": 191,
+      "alerts_suppressed": 190
+    },
+    {
+      "event": "day of zeros",
+      "expected_classification": "data_issue",
+      "seeds_found": 5,
+      "seeds_classified_right": 5,
+      "seeds": 5,
+      "sku_anomaly_days_covered": 238,
+      "sku_anomaly_days": 238,
+      "alerts_suppressed": 236
+    }
+  ],
+  "runs": [
+    {
+      "seed": 201,
+      "events": [
+        {
+          "name": "warehouse-wide drop",
+          "expected": "business_event",
+          "found_days": 2,
+          "planted_days": 2,
+          "classified": [
+            "business_event"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 81,
+          "sku_days_covered": 81,
+          "alerts_suppressed": 46
+        },
+        {
+          "name": "category-wide spike",
+          "expected": "business_event",
+          "found_days": 2,
+          "planted_days": 2,
+          "classified": [
+            "business_event"
+          ],
+          "direction": [
+            "spike"
+          ],
+          "scopes": [
+            "category"
+          ],
+          "sku_anomaly_days": 48,
+          "sku_days_covered": 48,
+          "alerts_suppressed": 37
+        },
+        {
+          "name": "missing day of data",
+          "expected": "data_issue",
+          "found_days": 1,
+          "planted_days": 1,
+          "classified": [
+            "data_issue"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 0,
+          "sku_days_covered": 0,
+          "alerts_suppressed": 0
+        },
+        {
+          "name": "partial feed",
+          "expected": "data_issue",
+          "found_days": 1,
+          "planted_days": 1,
+          "classified": [
+            "data_issue"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 38,
+          "sku_days_covered": 38,
+          "alerts_suppressed": 38
+        },
+        {
+          "name": "day of zeros",
+          "expected": "data_issue",
+          "found_days": 1,
+          "planted_days": 1,
+          "classified": [
+            "data_issue"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 47,
+          "sku_days_covered": 47,
+          "alerts_suppressed": 46
+        }
+      ],
+      "sku_alerts_without_systemic": 415,
+      "sku_alerts_with_systemic": 248,
+      "systemic_anomalies": 7,
+      "false_systemic": 0,
+      "false_systemic_rows": [],
+      "local_planted": 97,
+      "local_flagged": 48,
+      "local_covered_by_mistake": 0
+    },
+    {
+      "seed": 202,
+      "events": [
+        {
+          "name": "warehouse-wide drop",
+          "expected": "business_event",
+          "found_days": 2,
+          "planted_days": 2,
+          "classified": [
+            "business_event"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 85,
+          "sku_days_covered": 85,
+          "alerts_suppressed": 48
+        },
+        {
+          "name": "category-wide spike",
+          "expected": "business_event",
+          "found_days": 2,
+          "planted_days": 2,
+          "classified": [
+            "business_event"
+          ],
+          "direction": [
+            "spike"
+          ],
+          "scopes": [
+            "category"
+          ],
+          "sku_anomaly_days": 47,
+          "sku_days_covered": 47,
+          "alerts_suppressed": 37
+        },
+        {
+          "name": "missing day of data",
+          "expected": "data_issue",
+          "found_days": 1,
+          "planted_days": 1,
+          "classified": [
+            "data_issue"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 0,
+          "sku_days_covered": 0,
+          "alerts_suppressed": 0
+        },
+        {
+          "name": "partial feed",
+          "expected": "data_issue",
+          "found_days": 1,
+          "planted_days": 1,
+          "classified": [
+            "data_issue"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 37,
+          "sku_days_covered": 37,
+          "alerts_suppressed": 36
+        },
+        {
+          "name": "day of zeros",
+          "expected": "data_issue",
+          "found_days": 1,
+          "planted_days": 1,
+          "classified": [
+            "data_issue"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 47,
+          "sku_days_covered": 47,
+          "alerts_suppressed": 46
+        }
+      ],
+      "sku_alerts_without_systemic": 399,
+      "sku_alerts_with_systemic": 232,
+      "systemic_anomalies": 7,
+      "false_systemic": 0,
+      "false_systemic_rows": [],
+      "local_planted": 87,
+      "local_flagged": 41,
+      "local_covered_by_mistake": 0
+    },
+    {
+      "seed": 203,
+      "events": [
+        {
+          "name": "warehouse-wide drop",
+          "expected": "business_event",
+          "found_days": 2,
+          "planted_days": 2,
+          "classified": [
+            "business_event"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 80,
+          "sku_days_covered": 80,
+          "alerts_suppressed": 44
+        },
+        {
+          "name": "category-wide spike",
+          "expected": "business_event",
+          "found_days": 2,
+          "planted_days": 2,
+          "classified": [
+            "business_event"
+          ],
+          "direction": [
+            "spike"
+          ],
+          "scopes": [
+            "category"
+          ],
+          "sku_anomaly_days": 54,
+          "sku_days_covered": 54,
+          "alerts_suppressed": 38
+        },
+        {
+          "name": "missing day of data",
+          "expected": "data_issue",
+          "found_days": 1,
+          "planted_days": 1,
+          "classified": [
+            "data_issue"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 0,
+          "sku_days_covered": 0,
+          "alerts_suppressed": 0
+        },
+        {
+          "name": "partial feed",
+          "expected": "data_issue",
+          "found_days": 1,
+          "planted_days": 1,
+          "classified": [
+            "data_issue"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 38,
+          "sku_days_covered": 38,
+          "alerts_suppressed": 38
+        },
+        {
+          "name": "day of zeros",
+          "expected": "data_issue",
+          "found_days": 1,
+          "planted_days": 1,
+          "classified": [
+            "data_issue"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 48,
+          "sku_days_covered": 48,
+          "alerts_suppressed": 48
+        }
+      ],
+      "sku_alerts_without_systemic": 392,
+      "sku_alerts_with_systemic": 224,
+      "systemic_anomalies": 7,
+      "false_systemic": 0,
+      "false_systemic_rows": [],
+      "local_planted": 97,
+      "local_flagged": 49,
+      "local_covered_by_mistake": 0
+    },
+    {
+      "seed": 204,
+      "events": [
+        {
+          "name": "warehouse-wide drop",
+          "expected": "business_event",
+          "found_days": 2,
+          "planted_days": 2,
+          "classified": [
+            "business_event"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 82,
+          "sku_days_covered": 82,
+          "alerts_suppressed": 47
+        },
+        {
+          "name": "category-wide spike",
+          "expected": "business_event",
+          "found_days": 2,
+          "planted_days": 2,
+          "classified": [
+            "business_event"
+          ],
+          "direction": [
+            "spike"
+          ],
+          "scopes": [
+            "category"
+          ],
+          "sku_anomaly_days": 45,
+          "sku_days_covered": 45,
+          "alerts_suppressed": 34
+        },
+        {
+          "name": "missing day of data",
+          "expected": "data_issue",
+          "found_days": 1,
+          "planted_days": 1,
+          "classified": [
+            "data_issue"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 0,
+          "sku_days_covered": 0,
+          "alerts_suppressed": 0
+        },
+        {
+          "name": "partial feed",
+          "expected": "data_issue",
+          "found_days": 1,
+          "planted_days": 1,
+          "classified": [
+            "data_issue"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 39,
+          "sku_days_covered": 39,
+          "alerts_suppressed": 39
+        },
+        {
+          "name": "day of zeros",
+          "expected": "data_issue",
+          "found_days": 1,
+          "planted_days": 1,
+          "classified": [
+            "data_issue"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 48,
+          "sku_days_covered": 48,
+          "alerts_suppressed": 48
+        }
+      ],
+      "sku_alerts_without_systemic": 401,
+      "sku_alerts_with_systemic": 233,
+      "systemic_anomalies": 7,
+      "false_systemic": 0,
+      "false_systemic_rows": [],
+      "local_planted": 107,
+      "local_flagged": 63,
+      "local_covered_by_mistake": 0
+    },
+    {
+      "seed": 205,
+      "events": [
+        {
+          "name": "warehouse-wide drop",
+          "expected": "business_event",
+          "found_days": 2,
+          "planted_days": 2,
+          "classified": [
+            "business_event"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 82,
+          "sku_days_covered": 82,
+          "alerts_suppressed": 48
+        },
+        {
+          "name": "category-wide spike",
+          "expected": "business_event",
+          "found_days": 2,
+          "planted_days": 2,
+          "classified": [
+            "business_event"
+          ],
+          "direction": [
+            "spike"
+          ],
+          "scopes": [
+            "category"
+          ],
+          "sku_anomaly_days": 52,
+          "sku_days_covered": 52,
+          "alerts_suppressed": 40
+        },
+        {
+          "name": "missing day of data",
+          "expected": "data_issue",
+          "found_days": 1,
+          "planted_days": 1,
+          "classified": [
+            "data_issue"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 0,
+          "sku_days_covered": 0,
+          "alerts_suppressed": 0
+        },
+        {
+          "name": "partial feed",
+          "expected": "data_issue",
+          "found_days": 1,
+          "planted_days": 1,
+          "classified": [
+            "data_issue"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 39,
+          "sku_days_covered": 39,
+          "alerts_suppressed": 39
+        },
+        {
+          "name": "day of zeros",
+          "expected": "data_issue",
+          "found_days": 1,
+          "planted_days": 1,
+          "classified": [
+            "data_issue"
+          ],
+          "direction": [
+            "drop"
+          ],
+          "scopes": [
+            "warehouse"
+          ],
+          "sku_anomaly_days": 48,
+          "sku_days_covered": 48,
+          "alerts_suppressed": 48
+        }
+      ],
+      "sku_alerts_without_systemic": 395,
+      "sku_alerts_with_systemic": 220,
+      "systemic_anomalies": 7,
+      "false_systemic": 0,
+      "false_systemic_rows": [],
+      "local_planted": 109,
+      "local_flagged": 60,
+      "local_covered_by_mistake": 0
+    }
+  ]
+}

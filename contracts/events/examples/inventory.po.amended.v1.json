@@ -1,0 +1,18 @@
+{
+  "event_id": "e1f2a3b4-5c6d-4e7f-8a9b-0c1d2e3f4a5b",
+  "event_type": "inventory.po.amended",
+  "event_version": 1,
+  "occurred_at": "2026-12-09T11:00:00Z",
+  "producer": "inventory-service",
+  "payload": {
+    "po_id": "PO-2026-000123",
+    "version": 2,
+    "old_quantity": 100,
+    "new_quantity": 120,
+    "old_expected_date": "2026-12-15",
+    "new_expected_date": "2026-12-20",
+    "reason": "Supplier confirmed extra capacity and revised ETA",
+    "changed_by": "7",
+    "requires_reapproval": false
+  }
+}

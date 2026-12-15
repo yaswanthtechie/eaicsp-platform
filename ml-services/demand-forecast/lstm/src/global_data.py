@@ -43,6 +43,7 @@ class GlobalData:
     train_target_dates: list
     validation_target_dates: list
     test_target_dates: list
+    test_sku_ids: list
 
     skus_with_train_windows: list
     skus_mapped_to_unk: list
@@ -322,6 +323,7 @@ def load_global_data(
         train_target_dates=target_date_buckets["train"],
         validation_target_dates=target_date_buckets["validation"],
         test_target_dates=target_date_buckets["test"],
+        test_sku_ids=[row[2] for row in buckets["test"]],
         skus_with_train_windows=trained,
         skus_mapped_to_unk=untrained,
         too_short_skipped=too_short,

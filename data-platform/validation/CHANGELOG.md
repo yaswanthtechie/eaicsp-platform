@@ -2,6 +2,13 @@
 All notable changes to this project will be documented in this file.
 The format is based on Keep a Changelog, and this project adheres to Semantic Versioning.
 
+## [2.2.0] - 2026-12-09
+### Added
+- `LoadDiffer`, `LoadDiffConfig`, and `FileDiffReport` in `data_validator/load_diff.py` to compare incoming client CSV loads against the previous load (row count change %, per-column null rate shift, numeric mean/p95 shift and out-of-range bounds, and new/disappeared text codes) with configurable `fail`/`warn`/`info` severities and first-load baseline handling.
+- `diff` subcommand in `data_validator/validate_cli.py` outputting machine-readable JSON and human-readable Markdown reports with CI/CD exit codes (`0` pass, `1` fail, `2` tool error).
+- Per-environment load diff threshold config in `configs/{dev,staging,prod}/load_diff.yaml`.
+- Shifted synthetic sample generator and unit test suite (`tests/fixtures/generate_shifted.py`, `tests/test_load_diff.py`).
+
 ## [2.1.0] - 2026-12-08
 ### Added
 - `validate_client_folder` and `ClientIngestReport` to validate all 10 client CSV ingestion contracts with configurable code patterns, cross-file reference checks, warehouse city-to-IATA mapping, and conditional delivery date rules.

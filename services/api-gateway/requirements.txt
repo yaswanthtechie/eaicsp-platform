@@ -23,3 +23,6 @@ aiokafka==0.14.0
 # Round 15 Milestone 3 — ClickHouse & Redis Analytics KPIs
 clickhouse-connect==1.11.0
 redis==8.1.0
+
+# Round 15 M9 (#370) - read client_ingest_reports from Postgres
+psycopg[binary]==3.3.6

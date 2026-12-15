@@ -2,8 +2,52 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://eaicsp.internal/contracts/events/anomaly.incident.v1.json",
   "title": "anomaly.incident",
-  "description": "One event per state change of an anomaly incident: a sales incident (type spike or drop) or a shipment delay incident (type shipment_delay, added by R16-K4; see the end of this description). A sales incident groups the anomaly days of one product at one warehouse and of one type (spike or drop) that follow each other, so a problem that lasts five days is one incident that opens, updates and resolves instead of five alerts. Published by the anomaly-detection service batch job to the Kafka topic named after event_type (anomaly.incident), partition key = payload.sku_id + '|' + payload.warehouse_id. The payload is the incident as it is after the change; consumers keep the latest event per incident_id. state: open (the first event of an incident that is still going), updated (a new anomaly day was added, which can also raise the severity) and resolved (no new anomaly day for the configured number of days). A run that covers several days sends the net change once, so an incident can be announced for the first time as resolved, and consumers must treat an unknown incident_id as new. After an incident resolves, a new one for the same product, warehouse and type is not opened for a configured number of days unless its severity is high. Delivery is at-least-once: a crash replay re-publishes the same event with the SAME event_id, so consumers de-duplicate on event_id like every other topic. anomaly.sales.detected is a separate event and is not changed by this one. Shipment delay incidents (type shipment_delay) group the unusually slow weeks of one carrier (scope carrier) or of one lane, an origin city to a destination warehouse (scope lane), the same way: a slow lane is one incident that opens, updates and resolves. They carry scope and carrier, or scope, origin_city and warehouse_id, and no sku_id; first_seen and last_seen are the Monday of the first and of the latest flagged week, and anomaly_count is the number of flagged weeks. Partition key for a shipment delay incident: 'carrier|' + payload.carrier, or 'lane|' + payload.origin_city + '|' + payload.warehouse_id. Sales incidents are exactly as before: sku_id and warehouse_id stay present on every spike or drop incident. Consumers must ignore unknown fields and unknown type values so additive changes do not break them.",
+  "description": "One event per state change of an anomaly incident: a sales incident (type spike or drop) or a shipment delay incident (type shipment_delay, added by R16-K4; see the end of this description). A sales incident groups the anomaly days of one product at one warehouse and of one type (spike or drop) that follow each other, so a problem that lasts five days is one incident that opens, updates and resolves instead of five alerts. Published by the anomaly-detection service batch job to the Kafka topic named after event_type (anomaly.incident), partition key = payload.sku_id + '|' + payload.warehouse_id. The payload is the incident as it is after the change; consumers keep the latest event per incident_id. state: open (the first event of an incident that is still going), updated (a new anomaly day was added, which can also raise the severity) and resolved (no new anomaly day for the configured number of days). A run that covers several days sends the net change once, so an incident can be announced for the first time as resolved, and consumers must treat an unknown incident_id as new. After an incident resolves, a new one for the same product, warehouse and type is not opened for a configured number of days unless its severity is high. Delivery is at-least-once: a crash replay re-publishes the same event with the SAME event_id, so consumers de-duplicate on event_id like every other topic. anomaly.sales.detected is a separate event and is not changed by this one. Shipment delay incidents (type shipment_delay) group the unusually slow weeks of one carrier (scope carrier) or of one lane, an origin city to a destination warehouse (scope lane), the same way: a slow lane is one incident that opens, updates and resolves. They carry scope and carrier, or scope, origin_city and warehouse_id, and no sku_id; first_seen and last_seen are the Monday of the first and of the latest flagged week, and anomaly_count is the number of flagged weeks. Partition key for a shipment delay incident: 'carrier|' + payload.carrier, or 'lane|' + payload.origin_city + '|' + payload.warehouse_id. Sales incidents are exactly as before: sku_id and warehouse_id stay present on every spike or drop incident. Systemic incidents (type systemic, added by R16-K6) are one incident for a whole warehouse (scope warehouse) or category (scope category) whose SKUs moved together on the same days, in one direction (spike or drop), instead of one alert per SKU. They carry scope and warehouse_id, or scope and category, plus direction, classification (data_issue: the group's rows are missing or far below normal, or every quantity is 0, so it looks like a data problem; business_event: sales are present and moved together) and member_count (how many SKUs moved on the latest day; classification and member_count are those of the latest day), and no sku_id; first_seen and last_seen are the first and latest systemic day and anomaly_count is the number of systemic days. The SKU anomalies a systemic incident covers are not announced on their own: they get no anomaly.sales.detected event and their own SKU incident gets no event for a covered day; they stay queryable through the query API. Partition key for a systemic incident: 'warehouse|' + payload.warehouse_id, or 'category|' + payload.category. Consumers must ignore unknown fields and unknown type values so additive changes do not break them.",
   "type": "object",
+  "examples": [
+    {
+      "event_id": "0e6b1c4d-7a52-4f38-9d1b-2c8f5a3e6b90",
+      "event_type": "anomaly.incident",
+      "event_version": 1,
+      "occurred_at": "2026-11-16T03:20:44.512903+00:00",
+      "producer": "anomaly-detection-service",
+      "payload": {
+        "incident_id": "INC-b41e7f03a9d6",
+        "scope": "warehouse",
+        "warehouse_id": "WH-BOM-01",
+        "type": "systemic",
+        "direction": "drop",
+        "classification": "business_event",
+        "member_count": 44,
+        "state": "open",
+        "severity": "high",
+        "first_seen": "2026-11-16",
+        "last_seen": "2026-11-16",
+        "anomaly_count": 1
+      }
+    },
+    {
+      "event_id": "5a9d2e71-3c40-4b86-a1f7-8e0d6c4b2f13",
+      "event_type": "anomaly.incident",
+      "event_version": 1,
+      "occurred_at": "2026-11-20T03:21:10.201477+00:00",
+      "producer": "anomaly-detection-service",
+      "payload": {
+        "incident_id": "INC-27c8e05d1fa4",
+        "scope": "category",
+        "category": "Electronics",
+        "type": "systemic",
+        "direction": "spike",
+        "classification": "data_issue",
+        "member_count": 31,
+        "state": "updated",
+        "severity": "medium",
+        "first_seen": "2026-11-19",
+        "last_seen": "2026-11-20",
+        "anomaly_count": 2
+      }
+    }
+  ],
   "allOf": [
     { "$ref": "envelope.v1.json" },
     {
@@ -31,13 +75,13 @@
             },
             "type": {
               "type": "string",
-              "enum": ["spike", "drop", "shipment_delay"],
-              "description": "Kind of incident: spike (sales far above expected) or drop (sales far below expected), the direction of the anomaly days of a sales incident, or shipment_delay (a carrier or a lane delivering later than its normal pattern). A spike and a drop of the same product are separate incidents."
+              "enum": ["spike", "drop", "shipment_delay", "systemic"],
+              "description": "Kind of incident: spike (sales far above expected) or drop (sales far below expected), the direction of the anomaly days of a sales incident, shipment_delay (a carrier or a lane delivering later than its normal pattern), or systemic (a whole warehouse or category whose SKUs moved together, R16-K6). A spike and a drop of the same product are separate incidents."
             },
             "scope": {
               "type": "string",
-              "enum": ["carrier", "lane"],
-              "description": "Only on a shipment_delay incident. carrier: the incident is about all shipments of one carrier. lane: it is about the shipments of one origin city to one destination warehouse, of any carrier."
+              "enum": ["carrier", "lane", "warehouse", "category"],
+              "description": "Only on a shipment_delay or systemic incident. carrier: the incident is about all shipments of one carrier. lane: it is about the shipments of one origin city to one destination warehouse, of any carrier. warehouse: a systemic incident of one warehouse (warehouse_id). category: a systemic incident of one product category (category)."
             },
             "carrier": {
               "type": "string",
@@ -50,6 +94,27 @@
               "minLength": 1,
               "maxLength": 64,
               "description": "Only on a shipment_delay incident of scope lane: the origin city of the lane."
+            },
+            "category": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "Only on a systemic incident of scope category: the product category, as in the product file given to the job."
+            },
+            "direction": {
+              "type": "string",
+              "enum": ["spike", "drop"],
+              "description": "Only on a systemic incident: whether the SKUs of the group moved up (spike) or down (drop)."
+            },
+            "classification": {
+              "type": "string",
+              "enum": ["data_issue", "business_event"],
+              "description": "Only on a systemic incident, as of its latest day. data_issue: the rows of the group are missing or far below normal for the day, or every quantity is 0 (it looks like a missing or broken data feed). business_event: sales are present and moved together (an outage, a holiday nobody configured, a promotion)."
+            },
+            "member_count": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Only on a systemic incident: how many SKUs of the group moved on its latest day (the flagged SKUs; for a day with no flagged SKU, such as a day missing from the file, the SKUs that reported on the previous day and did not report on this one)."
             },
             "state": {
               "type": "string",
@@ -96,6 +161,19 @@
               "then": { "required": ["scope"] }
             },
             {
+              "if": { "properties": { "type": { "const": "systemic" } } },
+              "then": {
+                "required": ["scope", "direction", "classification", "member_count"]
+              }
+            },
+            {
+              "if": {
+                "properties": { "scope": { "const": "category" } },
+                "required": ["scope"]
+              },
+              "then": { "required": ["category"] }
+            },
+            {
               "if": {
                 "properties": { "scope": { "const": "carrier" } },
                 "required": ["scope"]
@@ -108,6 +186,13 @@
                 "required": ["scope"]
               },
               "then": { "required": ["origin_city", "warehouse_id"] }
+            },
+            {
+              "if": {
+                "properties": { "scope": { "const": "warehouse" } },
+                "required": ["scope"]
+              },
+              "then": { "required": ["warehouse_id"] }
             }
           ],
           "additionalProperties": false

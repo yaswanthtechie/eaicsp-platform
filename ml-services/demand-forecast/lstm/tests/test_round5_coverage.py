@@ -2,7 +2,9 @@
 Round 5 Full PyTest Suite: ONNX Parity & Adversarial Robustness
 """
 
+import importlib.util
 import os
+from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
@@ -22,7 +24,13 @@ from config import (
 from model import MultiStepLSTM
 from onnx_export import export_and_verify_onnx
 from predict import forecast_demand
-from src.data import save_scaler
+
+_data_spec = importlib.util.spec_from_file_location(
+    "lstm_test_data", Path(__file__).resolve().parents[1] / "src" / "data.py"
+)
+_data_module = importlib.util.module_from_spec(_data_spec)
+_data_spec.loader.exec_module(_data_module)
+save_scaler = _data_module.save_scaler
 
 
 def test_onnx_export_and_strict_parity(tmp_path):
