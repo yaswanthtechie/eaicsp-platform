@@ -187,3 +187,8 @@ Added as each card lands.
 ## Known gap: service API keys
 
 Platform's `service_api_keys` table starts empty, so service-to-service calls, including Inventory's internal Compliance check, may fail until the required service API keys are configured.
+
+## Kubernetes (kind)
+
+To run the FastAPI services and data stores on a local kind cluster instead of
+docker compose, see [k8s/README.md](k8s/README.md) (`make k8s-up`).

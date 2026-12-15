@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: service-meta
+  # Unique per service so six service-meta objects can coexist while the base
+  # is built. Never applied (local-config), so this namespace is never created.
+  namespace: meta-api-gateway
+  annotations:
+    config.kubernetes.io/local-config: "true"
+data:
+  name: api-gateway
+  image: eaicsp/api-gateway
+  port: "8000"
+  healthPath: /health
+  dependsOn: "platform:8005"

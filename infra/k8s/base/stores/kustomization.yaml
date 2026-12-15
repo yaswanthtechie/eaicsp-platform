@@ -1,0 +1,19 @@
+# Single-replica data stores for LOCAL AND DEMO USE ONLY.
+# This is not the production data layer: no replication, no backups, no TLS,
+# small volumes on the kind node's disk. See infra/k8s/README.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: eaicsp
+resources:
+  - postgres.yaml
+  - redis.yaml
+  - kafka.yaml
+  - clickhouse.yaml
+  - minio.yaml
+  - minio-buckets-job.yaml
+  - mlflow.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: eaicsp
+      app.kubernetes.io/component: data-store
+    includeSelectors: false

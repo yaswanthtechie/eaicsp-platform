@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: eaicsp
+  name: fastapi-service            # replaced from service-meta
+  labels:
+    app.kubernetes.io/name: fastapi-service
+    app.kubernetes.io/part-of: eaicsp
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: fastapi-service
+  ports:
+    - name: http
+      port: 8000                   # replaced from service-meta
+      targetPort: http

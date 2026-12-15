@@ -1,0 +1,7 @@
+# kind cluster for local EAICSP work. One node keeps memory use close to the
+# docker compose stack. Created by scripts/k8s_up.py.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: eaicsp
+nodes:
+  - role: control-plane

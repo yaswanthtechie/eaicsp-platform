@@ -1,0 +1,77 @@
+# Reusable template for one FastAPI service (R16-A1).
+#
+# A service uses it as a Kustomize *component* and supplies one local-only
+# ConfigMap named "service-meta" (see any folder under base/services/). The
+# replacements below copy name, port and dependency list from that ConfigMap
+# into the Deployment and Service. service-meta itself is never applied to the
+# cluster: the config.kubernetes.io/local-config annotation drops it.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - deployment.yaml
+  - service.yaml
+
+replacements:
+  # Image repository (tag is set by the overlay with `images:`).
+  - source:
+      kind: ConfigMap
+      name: service-meta
+      fieldPath: data.image
+    targets:
+      - select: {kind: Deployment, name: fastapi-service}
+        fieldPaths:
+          - spec.template.spec.containers.[name=app].image
+  # Port the container listens on. The Service uses the same port, so in-cluster
+  # URLs match docker compose (http://platform:8005 etc.).
+  - source:
+      kind: ConfigMap
+      name: service-meta
+      fieldPath: data.port
+    targets:
+      - select: {kind: Deployment, name: fastapi-service}
+        fieldPaths:
+          - spec.template.spec.containers.[name=app].ports.[name=http].containerPort
+        options: {create: true}
+      - select: {kind: Service, name: fastapi-service}
+        fieldPaths:
+          - spec.ports.[name=http].port
+  # Health path used by startup, readiness and liveness probes.
+  - source:
+      kind: ConfigMap
+      name: service-meta
+      fieldPath: data.healthPath
+    targets:
+      - select: {kind: Deployment, name: fastapi-service}
+        fieldPaths:
+          - spec.template.spec.containers.[name=app].startupProbe.httpGet.path
+          - spec.template.spec.containers.[name=app].readinessProbe.httpGet.path
+          - spec.template.spec.containers.[name=app].livenessProbe.httpGet.path
+  # host:port pairs the init container waits for before the app starts.
+  - source:
+      kind: ConfigMap
+      name: service-meta
+      fieldPath: data.dependsOn
+    targets:
+      - select: {kind: Deployment, name: fastapi-service}
+        fieldPaths:
+          - spec.template.spec.initContainers.[name=wait-for-deps].env.[name=DEPENDS_ON].value
+  # Name of the service. Keep this LAST: it renames the targets, so any
+  # replacement after it would no longer find "fastapi-service".
+  - source:
+      kind: ConfigMap
+      name: service-meta
+      fieldPath: data.name
+    targets:
+      - select: {kind: Deployment, name: fastapi-service}
+        fieldPaths:
+          - metadata.name
+          - metadata.labels.[app.kubernetes.io/name]
+          - spec.selector.matchLabels.[app.kubernetes.io/name]
+          - spec.template.metadata.labels.[app.kubernetes.io/name]
+          - spec.template.spec.containers.[name=app].envFrom.0.configMapRef.name
+      - select: {kind: Service, name: fastapi-service}
+        fieldPaths:
+          - metadata.name
+          - metadata.labels.[app.kubernetes.io/name]
+          - spec.selector.[app.kubernetes.io/name]

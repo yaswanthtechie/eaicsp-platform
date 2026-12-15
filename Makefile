@@ -6,6 +6,7 @@ STORES = postgres kafka redis clickhouse mongodb minio influxdb mlflow
 APP_SERVICES = platform compliance inventory logistics supplier-portal api-gateway airflow-webserver airflow-scheduler airflow-worker airflow-triggerer
 PYTHON ?= python
 
+.PHONY: k8s-up k8s-down k8s-smoke k8s-secrets
 .PHONY: up down up-low-memory down-low-memory buckets seed e2e demo-anomaly logs ps reset reset-data e2e-alerts contract-monitor demo-client-data
 
 # Start infrastructure, create buckets, then start applications.
@@ -28,6 +29,23 @@ buckets:
 	$(COMPOSE) run --rm minio-init
 	$(COMPOSE) run --rm minio-init-models
 	$(COMPOSE) run --rm minio-init-reports
+
+# R16-A1: local Kubernetes on kind (see infra/k8s/README.md).
+# Needs docker, kind and kubectl. Uses the same .env as docker compose.
+k8s-up:
+	"$(PYTHON)" infra/k8s/scripts/k8s_up.py
+
+# Deletes the kind cluster and its volumes. Docker compose is not touched.
+k8s-down:
+	"$(PYTHON)" infra/k8s/scripts/k8s_down.py
+
+# Calls every service's /health through port-forward, prints PASS/FAIL.
+k8s-smoke:
+	"$(PYTHON)" infra/k8s/scripts/smoke_check.py
+
+# Re-create the eaicsp-secrets Secret after editing .env.
+k8s-secrets:
+	"$(PYTHON)" infra/k8s/scripts/setup_secrets.py
 
 # Generate shared seed data, then run any service-owned loaders.
 seed:
