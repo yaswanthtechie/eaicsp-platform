@@ -19,19 +19,18 @@ from xgboost import XGBRegressor
 from src.common import fit_with_early_stopping
 from src.config import (
     RANDOM_SEED,
+    U2_EPOCHS,
     U2_HORIZON,
     U2_INTERVAL_BUCKETS,
     U2_LOOKBACK,
     U2_MODEL_NAMES,
+    U2_PATIENCE,
     U2_PRODUCT_CLASSES,
     U2_PROPHET_YEARLY_SEASONALITY,
     U2_XGB_PARAMS,
-    U2_EPOCHS,
-    U2_PATIENCE,
 )
 from src.global_data import load_global_data, read_global_csv
 from src.global_model import GlobalDemandLSTM
-from src.rolling_backtest import make_folds
 from src.r16_u2_ensemble import (
     assign_product_classes,
     calculate_class_weights,
@@ -40,6 +39,7 @@ from src.r16_u2_ensemble import (
     conformal_quantile,
     interval_coverage,
 )
+from src.rolling_backtest import make_folds
 
 ROOT = Path(__file__).resolve().parents[4]
 DATA_PATH = Path(os.getenv(
@@ -356,7 +356,7 @@ def forecast_fold(
         ):
             try:
                 forecasts[name] = function(history)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - isolate unavailable models; log before fallback.
                 logger.warning("%s %s unavailable: %s", sku, name, exc)
                 forecasts[name] = None
 
@@ -364,7 +364,7 @@ def forecast_fold(
             forecasts["lstm"] = fixed_origin_lstm_forecast(
                 frame, data, model, sku, origin
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - isolate unavailable models; log before fallback.
             logger.warning("%s lstm unavailable: %s", sku, exc)
             forecasts["lstm"] = None
 
@@ -503,7 +503,7 @@ def calibrate_intervals(frame):
                 )
 
             class_calibration[f"{lower}-{upper}"] = {
-                "sample_count": int(len(residuals)),
+                "sample_count": len(residuals),
                 "radius_80": conformal_quantile(residuals, 0.80),
                 "radius_95": conformal_quantile(residuals, 0.95),
             }
@@ -565,7 +565,7 @@ def build_summary(frame, best_choices):
                 ),
                 "coverage_80": np.nan,
                 "coverage_95": np.nan,
-                "observations": int(len(valid)),
+                "observations": len(valid),
             }
 
             if model_name == "ensemble":
@@ -606,7 +606,7 @@ def select_prophet_yearly_seasonality(frame, fold1, fold):
         )
         try:
             prediction = prophet_forecast(history, yearly_seasonality=True)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - exclude an unavailable candidate from selection.
             logger.warning("%s Prophet yearly-seasonality candidate unavailable: %s", sku, exc)
             prediction = np.full(HORIZON, np.nan)
 
@@ -674,7 +674,7 @@ def run_backtest():
     calibration = calibrate_intervals(fold2)
 
     # Fold 3: final untouched evaluation.
-    fold3, thresholds3 = forecast_fold(
+    fold3, _thresholds3 = forecast_fold(
         frame,
         folds[2],
         yearly_seasonality=yearly,

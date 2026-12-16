@@ -100,8 +100,10 @@ def test_signature_matches_what_serving_loads():
         [
             sys.executable,
             "-c",
-            "import json; from src.register_production_model import SIGNATURE; "
-            "print(json.dumps(SIGNATURE.to_dict()))",
+            (
+                "import json; from src.register_production_model import SIGNATURE; "
+                "print(json.dumps(SIGNATURE.to_dict()))"
+            ),
         ],
         cwd=prophet_dir,
         capture_output=True,

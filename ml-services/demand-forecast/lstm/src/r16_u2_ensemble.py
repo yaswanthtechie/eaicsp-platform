@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from src.config import U2_MODEL_NAMES, U2_PRODUCT_CLASSES
+
 MODEL_NAMES = U2_MODEL_NAMES
 PRODUCT_CLASSES = U2_PRODUCT_CLASSES
 
