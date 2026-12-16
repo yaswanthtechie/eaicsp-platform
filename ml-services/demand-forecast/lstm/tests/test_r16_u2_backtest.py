@@ -53,3 +53,32 @@ def test_prophet_seasonality_selection_compares_same_valid_rows(monkeypatch):
     assert result["fold_1_wape_false"] == 100.0
     assert result["fold_1_wape_true"] == 0.0
     assert selected.loc[selected["sku_id"] == "B", "prophet"].isna().all()
+
+
+def test_interval_calibration_uses_horizon_buckets():
+    rows = []
+    for product_class in backtest.PRODUCT_CLASSES:
+        for horizon_day, residual in ((1, 1.0), (8, 2.0), (15, 3.0)):
+            rows.append(
+                {
+                    "product_class": product_class,
+                    "horizon_day": horizon_day,
+                    "actual": residual,
+                    "ensemble": 0.0,
+                }
+            )
+    calibration = backtest.calibrate_intervals(pd.DataFrame(rows))
+
+    assert calibration["low_stable"]["1-7"]["radius_80"] == 1.0
+    assert calibration["low_stable"]["8-14"]["radius_80"] == 2.0
+    assert calibration["low_stable"]["15-28"]["radius_80"] == 3.0
+
+    predictions = pd.DataFrame(
+        {
+            "product_class": ["low_stable"] * 3,
+            "horizon_day": [1, 8, 15],
+            "ensemble": [10.0] * 3,
+        }
+    )
+    intervals = backtest.add_intervals(predictions, calibration)
+    assert intervals["lower_80"].tolist() == [9.0, 8.0, 7.0]

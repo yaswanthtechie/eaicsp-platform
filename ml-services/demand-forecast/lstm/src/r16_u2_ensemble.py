@@ -37,10 +37,14 @@ def assign_product_classes(
         raise ValueError("No training history exists before the cutoff.")
 
     stats = data.groupby("sku_id")["sales"].agg(["mean", "std", "count"])
+    zero_skus = stats.index[stats["mean"] == 0]
     stats = stats.loc[stats["mean"] > 0].copy()
 
     if stats.empty:
-        raise ValueError("No SKU has positive mean sales.")
+        return (
+            {str(sku): "low_stable" for sku in zero_skus},
+            {"volume_median": 0.0, "cv_median": 0.0},
+        )
 
     stats["cv"] = stats["std"].fillna(0.0) / stats["mean"]
     volume_threshold = float(stats["mean"].median())
@@ -51,6 +55,8 @@ def assign_product_classes(
         volume = "high" if row["mean"] >= volume_threshold else "low"
         variability = "variable" if row["cv"] >= cv_threshold else "stable"
         classes[str(sku)] = f"{volume}_{variability}"
+    for sku in zero_skus:
+        classes[str(sku)] = "low_stable"
 
     thresholds = {
         "volume_median": volume_threshold,
@@ -68,7 +74,7 @@ def calculate_class_weights(
     for model, wape in model_wapes.items():
         if model not in MODEL_NAMES:
             continue
-        value = float(wape)
+        value = max(float(wape), 1e-6)
         if math.isfinite(value) and value > 0:
             valid[model] = 1.0 / value
 

@@ -20,6 +20,7 @@ from src.common import fit_with_early_stopping
 from src.config import (
     RANDOM_SEED,
     U2_HORIZON,
+    U2_INTERVAL_BUCKETS,
     U2_LOOKBACK,
     U2_MODEL_NAMES,
     U2_PRODUCT_CLASSES,
@@ -377,6 +378,7 @@ def forecast_fold(
                 "sku_id": sku,
                 "product_class": product_class,
                 "date": day.date().isoformat(),
+                "horizon_day": index + 1,
                 "actual": float(actual[index]),
                 "seasonal_naive": float(forecasts["seasonal_naive"][index]),
             }
@@ -471,24 +473,41 @@ def apply_best_single(frame, choices):
     result["best_single"] = selected_predictions
     return result
 
+def horizon_bucket(day):
+    day = int(day)
+    for lower, upper in U2_INTERVAL_BUCKETS:
+        if lower <= day <= upper:
+            return f"{lower}-{upper}"
+    raise ValueError(f"Forecast day {day} is outside configured horizon buckets.")
+
+
 def calibrate_intervals(frame):
     calibration = {}
 
     for product_class in PRODUCT_CLASSES:
-        subset = frame.loc[frame["product_class"] == product_class]
-        residuals = np.abs(
-            subset["actual"].to_numpy(dtype=float)
-            - subset["ensemble"].to_numpy(dtype=float)
-        )
+        class_calibration = {}
+        for lower, upper in U2_INTERVAL_BUCKETS:
+            subset = frame.loc[
+                (frame["product_class"] == product_class)
+                & frame["horizon_day"].between(lower, upper)
+            ]
+            residuals = np.abs(
+                subset["actual"].to_numpy(dtype=float)
+                - subset["ensemble"].to_numpy(dtype=float)
+            )
 
-        if len(residuals) == 0:
-            raise RuntimeError(f"No calibration residuals for {product_class}.")
+            if len(residuals) == 0:
+                raise RuntimeError(
+                    f"No calibration residuals for {product_class}, "
+                    f"horizon {lower}-{upper}."
+                )
 
-        calibration[product_class] = {
-            "sample_count": int(len(residuals)),
-            "radius_80": conformal_quantile(residuals, 0.80),
-            "radius_95": conformal_quantile(residuals, 0.95),
-        }
+            class_calibration[f"{lower}-{upper}"] = {
+                "sample_count": int(len(residuals)),
+                "radius_80": conformal_quantile(residuals, 0.80),
+                "radius_95": conformal_quantile(residuals, 0.95),
+            }
+        calibration[product_class] = class_calibration
 
     return calibration
 
@@ -499,7 +518,9 @@ def add_intervals(frame, calibration):
     lower80, upper80, lower95, upper95 = [], [], [], []
 
     for _, row in result.iterrows():
-        radii = calibration[row["product_class"]]
+        radii = calibration[row["product_class"]][
+            horizon_bucket(row["horizon_day"])
+        ]
         point = float(row["ensemble"])
 
         radius80 = float(radii["radius_80"])

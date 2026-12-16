@@ -1209,38 +1209,46 @@ Weights are derived from inverse class-specific WAPE and normalized per class.
 
 ### Fold 2: Conformal calibration
 
-| Product class | Samples | 80% radius | 95% radius |
-|---|---:|---:|---:|
-| low_stable | 28 | 15.0107 | 17.4639 |
-| low_variable | 112 | 9.1386 | 17.4543 |
-| high_stable | 140 | 19.7622 | 34.5776 |
-| high_variable | 56 | 18.5356 | 34.8893 |
+| Product class | Horizon days | Samples | 80% radius | 95% radius |
+|---|---:|---:|---:|---:|
+| low_stable | 1-7 | 7 | 12.8939 | 12.8939 |
+| low_stable | 8-14 | 7 | 15.2181 | 15.2181 |
+| low_stable | 15-28 | 14 | 15.9127 | 17.4639 |
+| low_variable | 1-7 | 28 | 9.0983 | 11.4403 |
+| low_variable | 8-14 | 28 | 11.6770 | 22.2417 |
+| low_variable | 15-28 | 56 | 9.6864 | 18.8394 |
+| high_stable | 1-7 | 35 | 16.5112 | 57.7472 |
+| high_stable | 8-14 | 35 | 18.3729 | 44.5252 |
+| high_stable | 15-28 | 70 | 20.2800 | 39.3819 |
+| high_variable | 1-7 | 14 | 11.9093 | 16.3492 |
+| high_variable | 8-14 | 14 | 18.9865 | 21.7111 |
+| high_variable | 15-28 | 28 | 26.5601 | 51.7733 |
 
 The calibrated radii are applied to ensemble point forecasts to produce lower and upper prediction bounds.
 
 ### Fold 3: Final evaluation
 
-| Scope | Model | WAPE | 80% coverage | 95% coverage | Observations |
+| Scope | Model | WAPE | 80% coverage (SKUs) | 95% coverage (SKUs) | Observations |
 |---|---|---:|---:|---:|---:|
-| Overall | Ensemble | **11.2623%** | 84.34% | 96.43% | 364 |
+| Overall | Ensemble | **11.2623%** | 84.62% (13) | 96.70% (13) | 364 |
 | Overall | Best single | 12.4421% | — | — | 364 |
 | Overall | Seasonal naive | 15.4393% | — | — | 364 |
-| low_stable | Ensemble | 14.1364% | 94.64% | 96.43% | 56 |
+| low_stable | Ensemble | 14.1364% | 94.64% (2) | 96.43% (2) | 56 |
 | low_stable | Best single | 16.0459% | — | — | 56 |
 | low_stable | Seasonal naive | 15.7654% | — | — | 56 |
-| low_variable | Ensemble | 11.3966% | 80.36% | 96.43% | 112 |
+| low_variable | Ensemble | 11.3966% | 83.04% (4) | 98.21% (4) | 112 |
 | low_variable | Best single | 12.4389% | — | — | 112 |
 | low_variable | Seasonal naive | 14.7441% | — | — | 112 |
-| high_stable | Ensemble | 10.1807% | 85.00% | 97.14% | 140 |
+| high_stable | Ensemble | 10.1807% | 81.43% (5) | 97.86% (5) | 140 |
 | high_stable | Best single | 11.2502% | — | — | 140 |
 | high_stable | Seasonal naive | 13.9524% | — | — | 140 |
-| high_variable | Ensemble | 13.7308% | 80.36% | 94.64% | 56 |
+| high_variable | Ensemble | 13.7308% | 85.71% (2) | 91.07% (2) | 56 |
 | high_variable | Best single | 15.1258% | — | — | 56 |
 | high_variable | Seasonal naive | 21.6876% | — | — | 56 |
 
-**Result:** The ensemble achieved lower overall WAPE than both the Fold-1-selected best-single comparator and seasonal naive. The reported interval coverage was 84.34% for the nominal 80% interval and 96.43% for the nominal 95% interval.
+**Result:** The ensemble achieved lower overall WAPE than both the Fold-1-selected best-single comparator and seasonal naive. With radii calibrated per horizon bucket, interval coverage was 84.62% for the nominal 80% interval and 96.70% for the nominal 95% interval.
 
-The Prophet yearly-seasonality setting was chosen on Fold 1: WAPE was 12.8325% with yearly seasonality disabled and 46.7973% with it enabled, so the disabled setting is used in all folds. The selection and both values are recorded in `output/r16_u2_class_weights.json` under `prophet_config_selection`. This rerun selected the same setting, so the Fold 2 calibration and Fold 3 results in the tables above are unchanged.
+The Prophet yearly-seasonality setting was chosen on Fold 1: WAPE was 12.8325% with yearly seasonality disabled and 46.7973% with it enabled, so the disabled setting is used in all folds. The selection and both values are recorded in `output/r16_u2_class_weights.json` under `prophet_config_selection`.
 
 U1 Fold 3 seasonal-naive WAPE is 6.29%, while U2 Fold 3 seasonal-naive WAPE is 15.44%. U1 measures an aggregate series, whereas U2 measures per-SKU forecasts aggregated across the 13 SKU evaluation set.
 
@@ -1253,13 +1261,13 @@ The following files are generated separately for U2 under `output/`:
 - `r16_u2_per_sku_backtest.csv` — per-SKU and per-model backtest predictions.
 - `r16_u2_backtest_summary.csv` — aggregate and class-level evaluation metrics.
 - `r16_u2_class_weights.json` — class-specific WAPE and ensemble weights.
-- `r16_u2_intervals.json` — conformal calibration and interval information.
+- `r16_u2_intervals.json` — conformal calibration radii by product class and horizon bucket.
 
 ### Test evidence
 
 | Validation | Result |
 |---|---|
-| U2 helper tests | 8 passed |
+| U2 focused tests | 17 passed |
 | Full LSTM test suite | 69 passed |
 | Python compilation | Passed |
 | U2 backtest execution | Completed |

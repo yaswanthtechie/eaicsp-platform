@@ -1,3 +1,7 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -87,3 +91,22 @@ def test_register_calls_register_model_without_alias_or_stage(monkeypatch, tmp_p
     )
 
     assert sum(call[0] == "register_model" for call in calls) == 1
+    assert ("register_model", "runs:/run-1/model", "demand_forecast") in calls
+
+
+def test_signature_matches_what_serving_loads():
+    prophet_dir = Path(__file__).resolve().parents[2] / "prophet"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import json; from src.register_production_model import SIGNATURE; "
+            "print(json.dumps(SIGNATURE.to_dict()))",
+        ],
+        cwd=prophet_dir,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    serving = json.loads(result.stdout.strip().splitlines()[-1])
+    assert SIGNATURE.to_dict() == serving

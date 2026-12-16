@@ -1,5 +1,6 @@
 """MLflow registration for the R16-U2 class-weighted demand ensemble."""
 
+import importlib.util
 import os
 from pathlib import Path
 from typing import Any
@@ -10,10 +11,25 @@ from mlflow.models import ModelSignature
 from mlflow.types import ColSpec, Schema
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROPHET_SRC = PROJECT_ROOT.parent / "prophet" / "src"
 OUTPUT_DIR = PROJECT_ROOT / "output"
 
 MLFLOW_EXPERIMENT = "demand_forecast_r16_u2"
-REGISTERED_MODEL_NAME = "demand_forecast_r16_u2"
+
+
+def _load_prophet_module(name: str):
+    module_path = PROPHET_SRC / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"prophet_{name}", module_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load Prophet module: {module_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+REGISTERED_MODEL_NAME = _load_prophet_module(
+    "multi_horizon_config"
+).REGISTERED_MODEL_NAME
 
 SIGNATURE = ModelSignature(
     inputs=Schema([

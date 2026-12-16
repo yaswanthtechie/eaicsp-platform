@@ -64,6 +64,38 @@ def test_rows_after_cutoff_do_not_change_product_class():
     assert moved["A"] != "low_stable"
 
 
+def test_zero_sales_skus_are_low_stable():
+    frame = pd.DataFrame(
+        {
+            "date": pd.to_datetime(
+                ["2026-01-01", "2026-01-02", "2026-01-01", "2026-01-02"]
+            ),
+            "sku_id": ["ZERO", "ZERO", "ACTIVE", "ACTIVE"],
+            "sales": [0, 0, 10, 12],
+        }
+    )
+
+    classes, _ = assign_product_classes(frame, "2026-01-02")
+
+    assert classes["ZERO"] == "low_stable"
+    assert "ACTIVE" in classes
+
+
+def test_all_zero_sales_skus_are_low_stable():
+    frame = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2026-01-01", "2026-01-02"]),
+            "sku_id": ["ZERO", "ZERO"],
+            "sales": [0, 0],
+        }
+    )
+
+    classes, thresholds = assign_product_classes(frame, "2026-01-02")
+
+    assert classes == {"ZERO": "low_stable"}
+    assert thresholds == {"volume_median": 0.0, "cv_median": 0.0}
+
+
 def test_class_weights_sum_to_one():
     weights = calculate_class_weights(
         {"prophet": 5.0, "xgboost": 4.0, "lstm": 6.0}
@@ -71,6 +103,15 @@ def test_class_weights_sum_to_one():
 
     assert sum(weights.values()) == pytest.approx(1.0)
     assert weights["xgboost"] > weights["prophet"]
+
+
+def test_perfect_model_receives_weight_instead_of_being_dropped():
+    weights = calculate_class_weights(
+        {"prophet": 0.0, "xgboost": 5.0, "lstm": 6.0}
+    )
+
+    assert weights["prophet"] > 0.999
+    assert sum(weights.values()) == pytest.approx(1.0)
 
 
 def test_all_four_classes_receive_independent_weights():
