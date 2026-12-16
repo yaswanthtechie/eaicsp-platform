@@ -128,8 +128,7 @@ def combine_available_forecasts(
 
     total_weight = sum(weight for _, weight in available.values())
     combined = sum(
-        values * (weight / total_weight)
-        for values, weight in available.values()
+        values * (weight / total_weight) for values, weight in available.values()
     )
     return np.maximum(combined, 0.0)
 
@@ -185,9 +184,7 @@ def interval_coverage(
     if y.ndim != 1 or y.shape != lo.shape or y.shape != hi.shape:
         raise ValueError("Actual, lower and upper arrays must have equal 1D shapes.")
     if len(y) == 0 or not (
-        np.isfinite(y).all()
-        and np.isfinite(lo).all()
-        and np.isfinite(hi).all()
+        np.isfinite(y).all() and np.isfinite(lo).all() and np.isfinite(hi).all()
     ):
         raise ValueError("Interval inputs must be non-empty and finite.")
     if np.any(lo > hi):
@@ -206,7 +203,9 @@ def calculate_wape(
     p = np.asarray(predicted, dtype=float)
 
     if y.ndim != 1 or y.shape != p.shape or len(y) == 0:
-        raise ValueError("Actual and predicted arrays must have equal non-empty shapes.")
+        raise ValueError(
+            "Actual and predicted arrays must have equal non-empty shapes."
+        )
     if not np.isfinite(y).all() or not np.isfinite(p).all():
         raise ValueError("Actual and predicted values must be finite.")
 

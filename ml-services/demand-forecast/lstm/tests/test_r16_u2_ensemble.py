@@ -18,8 +18,14 @@ def test_product_classes_use_only_history_before_cutoff():
     frame = pd.DataFrame(
         {
             "date": pd.to_datetime(
-                ["2026-01-01", "2026-01-02", "2026-01-03",
-                 "2026-01-01", "2026-01-02", "2026-01-03"]
+                [
+                    "2026-01-01",
+                    "2026-01-02",
+                    "2026-01-03",
+                    "2026-01-01",
+                    "2026-01-02",
+                    "2026-01-03",
+                ]
             ),
             "sku_id": ["A", "A", "A", "B", "B", "B"],
             "sales": [10, 12, 11, 100, 120, 110],
@@ -97,18 +103,14 @@ def test_all_zero_sales_skus_are_low_stable():
 
 
 def test_class_weights_sum_to_one():
-    weights = calculate_class_weights(
-        {"prophet": 5.0, "xgboost": 4.0, "lstm": 6.0}
-    )
+    weights = calculate_class_weights({"prophet": 5.0, "xgboost": 4.0, "lstm": 6.0})
 
     assert sum(weights.values()) == pytest.approx(1.0)
     assert weights["xgboost"] > weights["prophet"]
 
 
 def test_perfect_model_receives_weight_instead_of_being_dropped():
-    weights = calculate_class_weights(
-        {"prophet": 0.0, "xgboost": 5.0, "lstm": 6.0}
-    )
+    weights = calculate_class_weights({"prophet": 0.0, "xgboost": 5.0, "lstm": 6.0})
 
     assert weights["prophet"] > 0.999
     assert sum(weights.values()) == pytest.approx(1.0)

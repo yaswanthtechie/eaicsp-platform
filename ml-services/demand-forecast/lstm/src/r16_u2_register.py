@@ -32,24 +32,30 @@ REGISTERED_MODEL_NAME = _load_prophet_module(
 ).REGISTERED_MODEL_NAME
 
 SIGNATURE = ModelSignature(
-    inputs=Schema([
-        ColSpec("string", "sku_id"),
-        ColSpec("string", "warehouse_id"),
-        ColSpec("long", "horizon"),
-    ]),
-    outputs=Schema([
-        ColSpec("string", "date"),
-        ColSpec("double", "predicted"),
-        ColSpec("double", "lower_bound"),
-        ColSpec("double", "upper_bound"),
-    ]),
+    inputs=Schema(
+        [
+            ColSpec("string", "sku_id"),
+            ColSpec("string", "warehouse_id"),
+            ColSpec("long", "horizon"),
+        ]
+    ),
+    outputs=Schema(
+        [
+            ColSpec("string", "date"),
+            ColSpec("double", "predicted"),
+            ColSpec("double", "lower_bound"),
+            ColSpec("double", "upper_bound"),
+        ]
+    ),
 )
 
 
 def r16_u2_artifacts() -> dict[str, Path]:
     artifacts = sorted(path for path in OUTPUT_DIR.glob("r16_u2_*") if path.is_file())
     if not artifacts:
-        raise FileNotFoundError("No R16-U2 output artifacts found in " + str(OUTPUT_DIR))
+        raise FileNotFoundError(
+            "No R16-U2 output artifacts found in " + str(OUTPUT_DIR)
+        )
     return {path.name: path for path in artifacts}
 
 

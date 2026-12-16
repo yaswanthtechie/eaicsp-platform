@@ -42,14 +42,21 @@ from src.r16_u2_ensemble import (
 from src.rolling_backtest import make_folds
 
 ROOT = Path(__file__).resolve().parents[4]
-DATA_PATH = Path(os.getenv(
-    "R16_DATA_PATH",
-    str(ROOT / "ml-services/demand-forecast/lstm/data/global_sku_demand_synthetic.csv"),
-))
+DATA_PATH = Path(
+    os.getenv(
+        "R16_DATA_PATH",
+        str(
+            ROOT
+            / "ml-services/demand-forecast/lstm/data/global_sku_demand_synthetic.csv"
+        ),
+    )
+)
 OUTPUT_DIR = Path(__file__).resolve().parents[1] / "output"
 FESTIVAL_CALENDAR = (
     Path(__file__).resolve().parents[3]
-    / "anomaly-detection" / "config" / "festival_calendar.yaml"
+    / "anomaly-detection"
+    / "config"
+    / "festival_calendar.yaml"
 )
 
 logger = logging.getLogger(__name__)
@@ -97,13 +104,13 @@ def get_eligible_skus(frame, origin, test_end):
 
 
 def prophet_forecast(history, yearly_seasonality=U2_PROPHET_YEARLY_SEASONALITY):
-    train = pd.DataFrame({
-        "ds": history.index,
-        "y": history.to_numpy(dtype=float),
-    })
-    train["is_holiday"] = (
-        train["ds"].dt.normalize().isin(FESTIVAL_DAYS).astype(int)
+    train = pd.DataFrame(
+        {
+            "ds": history.index,
+            "y": history.to_numpy(dtype=float),
+        }
     )
+    train["is_holiday"] = train["ds"].dt.normalize().isin(FESTIVAL_DAYS).astype(int)
 
     model = Prophet(
         weekly_seasonality=True,
@@ -119,9 +126,7 @@ def prophet_forecast(history, yearly_seasonality=U2_PROPHET_YEARLY_SEASONALITY):
         freq="D",
     )
     future = pd.DataFrame({"ds": dates})
-    future["is_holiday"] = (
-        future["ds"].dt.normalize().isin(FESTIVAL_DAYS).astype(int)
-    )
+    future["is_holiday"] = future["ds"].dt.normalize().isin(FESTIVAL_DAYS).astype(int)
 
     return np.maximum(model.predict(future)["yhat"].to_numpy(), 0.0)
 
@@ -147,9 +152,16 @@ def xgb_feature_row(dates, values, next_date):
 
 
 XGB_COLUMNS = [
-    "lag_1", "lag_7", "lag_30",
-    "rolling_mean_7", "rolling_mean_30", "rolling_std_7",
-    "day_of_week", "month", "quarter", "year",
+    "lag_1",
+    "lag_7",
+    "lag_30",
+    "rolling_mean_7",
+    "rolling_mean_30",
+    "rolling_std_7",
+    "day_of_week",
+    "month",
+    "quarter",
+    "year",
 ]
 
 
@@ -175,9 +187,7 @@ def xgb_forecast(history):
     predictions = []
     for _ in range(HORIZON):
         next_date = pd.Timestamp(dates[-1]) + pd.Timedelta(days=1)
-        row = pd.DataFrame([
-            xgb_feature_row(dates, values, next_date)
-        ])[XGB_COLUMNS]
+        row = pd.DataFrame([xgb_feature_row(dates, values, next_date)])[XGB_COLUMNS]
 
         prediction = max(0.0, float(model.predict(row)[0]))
         predictions.append(prediction)
@@ -244,9 +254,11 @@ def train_lstm(data):
 
 
 def fixed_origin_lstm_forecast(frame, data, model, sku, origin):
-    history = frame.loc[
-        (frame["sku_id"] == sku) & (frame["date"] <= origin)
-    ].sort_values("date").tail(LOOKBACK)
+    history = (
+        frame.loc[(frame["sku_id"] == sku) & (frame["date"] <= origin)]
+        .sort_values("date")
+        .tail(LOOKBACK)
+    )
 
     if len(history) != LOOKBACK:
         raise ValueError(f"{sku}: insufficient LSTM input history.")
@@ -254,12 +266,14 @@ def fixed_origin_lstm_forecast(frame, data, model, sku, origin):
     scaled_sales = data.scaler.transform(history[["sales"]]).ravel()
     dow = history["day_of_week"].to_numpy(dtype=float)
 
-    features = np.column_stack([
-        scaled_sales,
-        history["promotion"].to_numpy(dtype=float),
-        np.sin(2 * np.pi * dow / 7.0),
-        np.cos(2 * np.pi * dow / 7.0),
-    ]).astype(np.float32)
+    features = np.column_stack(
+        [
+            scaled_sales,
+            history["promotion"].to_numpy(dtype=float),
+            np.sin(2 * np.pi * dow / 7.0),
+            np.cos(2 * np.pi * dow / 7.0),
+        ]
+    ).astype(np.float32)
 
     category = str(history["category"].iloc[-1])
     warehouse = str(history["warehouse_id"].iloc[-1])
@@ -271,16 +285,19 @@ def fixed_origin_lstm_forecast(frame, data, model, sku, origin):
     device = torch.device("cpu")
 
     with torch.no_grad():
-        prediction = model(
-            torch.tensor(features, dtype=torch.float32).unsqueeze(0).to(device),
-            torch.tensor([sku_id], dtype=torch.long).to(device),
-            torch.tensor([category_id], dtype=torch.long).to(device),
-            torch.tensor([warehouse_id], dtype=torch.long).to(device),
-        ).cpu().numpy().reshape(-1, 1)
+        prediction = (
+            model(
+                torch.tensor(features, dtype=torch.float32).unsqueeze(0).to(device),
+                torch.tensor([sku_id], dtype=torch.long).to(device),
+                torch.tensor([category_id], dtype=torch.long).to(device),
+                torch.tensor([warehouse_id], dtype=torch.long).to(device),
+            )
+            .cpu()
+            .numpy()
+            .reshape(-1, 1)
+        )
 
-    return np.maximum(
-        data.scaler.inverse_transform(prediction).ravel(), 0.0
-    )
+    return np.maximum(data.scaler.inverse_transform(prediction).ravel(), 0.0)
 
 
 def forecast_fold(
@@ -311,22 +328,15 @@ def forecast_fold(
     classes, thresholds = assign_product_classes(frame, train_end)
     model = train_lstm(data)
 
-    dates = pd.date_range(
-        origin + pd.Timedelta(days=1), periods=HORIZON, freq="D"
-    )
+    dates = pd.date_range(origin + pd.Timedelta(days=1), periods=HORIZON, freq="D")
 
     rows = []
 
     for sku in eligible:
         sku_frame = frame.loc[frame["sku_id"] == sku]
-        history_frame = sku_frame.loc[
-            sku_frame["date"] <= origin
-        ].sort_values("date")
+        history_frame = sku_frame.loc[sku_frame["date"] <= origin].sort_values("date")
 
-        history = (
-            history_frame.set_index("date")["sales"]
-            .asfreq("D")
-        )
+        history = history_frame.set_index("date")["sales"].asfreq("D")
 
         actual_frame = sku_frame.loc[
             (sku_frame["date"] > origin) & (sku_frame["date"] <= test_end)
@@ -387,8 +397,7 @@ def forecast_fold(
                 prediction = forecasts.get(name)
                 row[name] = (
                     float(prediction[index])
-                    if prediction is not None
-                    and np.isfinite(prediction[index])
+                    if prediction is not None and np.isfinite(prediction[index])
                     else np.nan
                 )
 
@@ -423,16 +432,13 @@ def apply_ensemble(frame, weights):
         product_weights = weights[row["product_class"]]
         predictions = {
             name: (
-                np.asarray([row[name]], dtype=float)
-                if pd.notna(row[name]) else None
+                np.asarray([row[name]], dtype=float) if pd.notna(row[name]) else None
             )
             for name in MODEL_NAMES
         }
 
         ensembles.append(
-            float(combine_available_forecasts(
-                predictions, product_weights
-            )[0])
+            float(combine_available_forecasts(predictions, product_weights)[0])
         )
 
     result["ensemble"] = ensembles
@@ -448,9 +454,7 @@ def choose_best_single(scores):
             raise RuntimeError(
                 f"No base model available for {product_class} in weight fold."
             )
-        choices[product_class] = sorted(
-            available, key=available.get
-        )
+        choices[product_class] = sorted(available, key=available.get)
 
     return choices
 
@@ -472,6 +476,7 @@ def apply_best_single(frame, choices):
 
     result["best_single"] = selected_predictions
     return result
+
 
 def horizon_bucket(day):
     day = int(day)
@@ -518,9 +523,7 @@ def add_intervals(frame, calibration):
     lower80, upper80, lower95, upper95 = [], [], [], []
 
     for _, row in result.iterrows():
-        radii = calibration[row["product_class"]][
-            horizon_bucket(row["horizon_day"])
-        ]
+        radii = calibration[row["product_class"]][horizon_bucket(row["horizon_day"])]
         point = float(row["ensemble"])
 
         radius80 = float(radii["radius_80"])
@@ -536,6 +539,7 @@ def add_intervals(frame, calibration):
     result["lower_95"] = lower95
     result["upper_95"] = upper95
     return result
+
 
 def build_summary(frame, best_choices):
     rows = []
@@ -596,10 +600,7 @@ def select_prophet_yearly_seasonality(frame, fold1, fold):
 
     for sku, sku_rows in fold1.groupby("sku_id", sort=True):
         history = (
-            frame.loc[
-                (frame["sku_id"] == sku)
-                & (frame["date"] <= origin)
-            ]
+            frame.loc[(frame["sku_id"] == sku) & (frame["date"] <= origin)]
             .sort_values("date")
             .set_index("date")["sales"]
             .asfreq("D")
@@ -607,7 +608,9 @@ def select_prophet_yearly_seasonality(frame, fold1, fold):
         try:
             prediction = prophet_forecast(history, yearly_seasonality=True)
         except Exception as exc:  # noqa: BLE001 - exclude an unavailable candidate from selection.
-            logger.warning("%s Prophet yearly-seasonality candidate unavailable: %s", sku, exc)
+            logger.warning(
+                "%s Prophet yearly-seasonality candidate unavailable: %s", sku, exc
+            )
             prediction = np.full(HORIZON, np.nan)
 
         true_frame.loc[sku_rows.index, "prophet"] = prediction
@@ -642,6 +645,7 @@ def select_prophet_yearly_seasonality(frame, fold1, fold):
         "selected_by": "fold_1",
     }
 
+
 def run_backtest():
     if not DATA_PATH.exists():
         raise FileNotFoundError(f"Dataset not found: {DATA_PATH}")
@@ -653,9 +657,7 @@ def run_backtest():
 
     # Fold 1: derive class-specific model weights.
     fold1, thresholds1 = forecast_fold(frame, folds[0])
-    fold1, prophet_selection = select_prophet_yearly_seasonality(
-        frame, fold1, folds[0]
-    )
+    fold1, prophet_selection = select_prophet_yearly_seasonality(frame, fold1, folds[0])
     scores = class_model_scores(fold1)
     weights = {
         product_class: calculate_class_weights(scores[product_class])
@@ -684,14 +686,20 @@ def run_backtest():
     fold3 = add_intervals(fold3, calibration)
 
     # Persist only U2-specific outputs.
-    details = pd.concat([
-        fold1,
-        fold2,
-        fold3,
-    ], ignore_index=True, sort=False)
-    forecast_model_counts = details.groupby(["fold", "sku_id"])[
-        list(MODEL_NAMES)
-    ].agg(lambda values: values.notna().any()).sum(axis=1)
+    details = pd.concat(
+        [
+            fold1,
+            fold2,
+            fold3,
+        ],
+        ignore_index=True,
+        sort=False,
+    )
+    forecast_model_counts = (
+        details.groupby(["fold", "sku_id"])[list(MODEL_NAMES)]
+        .agg(lambda values: values.notna().any())
+        .sum(axis=1)
+    )
     fewer_than_three_models = int((forecast_model_counts < len(MODEL_NAMES)).sum())
 
     details_path = OUTPUT_DIR / "r16_u2_per_sku_backtest.csv"
@@ -714,13 +722,10 @@ def run_backtest():
         "class_weights": weights,
         "best_single_by_class": best_choices,
         "weight_sum_by_class": {
-            key: float(sum(value.values()))
-            for key, value in weights.items()
+            key: float(sum(value.values())) for key, value in weights.items()
         },
     }
-    weights_path.write_text(
-        json.dumps(weights_payload, indent=2), encoding="utf-8"
-    )
+    weights_path.write_text(json.dumps(weights_payload, indent=2), encoding="utf-8")
 
     intervals_payload = {
         "method": "absolute_residual_split_conformal",
@@ -730,9 +735,7 @@ def run_backtest():
         "intervals_by_class": calibration,
         "test_fold": 3,
     }
-    intervals_path.write_text(
-        json.dumps(intervals_payload, indent=2), encoding="utf-8"
-    )
+    intervals_path.write_text(json.dumps(intervals_payload, indent=2), encoding="utf-8")
 
     print("\nFold 1 class-specific WAPE:")
     print(json.dumps(scores, indent=2))

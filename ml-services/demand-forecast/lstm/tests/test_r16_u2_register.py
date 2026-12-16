@@ -21,15 +21,18 @@ def test_r16_u2_signature():
         return names
 
     assert [column.name for column in SIGNATURE.inputs] == [
-        "sku_id", "warehouse_id", "horizon"
+        "sku_id",
+        "warehouse_id",
+        "horizon",
     ]
     assert type_names(SIGNATURE.inputs) == ["string", "string", "long"]
     assert [column.name for column in SIGNATURE.outputs] == [
-        "date", "predicted", "lower_bound", "upper_bound"
+        "date",
+        "predicted",
+        "lower_bound",
+        "upper_bound",
     ]
-    assert type_names(SIGNATURE.outputs) == [
-        "string", "double", "double", "double"
-    ]
+    assert type_names(SIGNATURE.outputs) == ["string", "double", "double", "double"]
 
 
 def test_register_calls_register_model_without_alias_or_stage(monkeypatch, tmp_path):
@@ -53,23 +56,38 @@ def test_register_calls_register_model_without_alias_or_stage(monkeypatch, tmp_p
         def __exit__(self, exc_type, exc, traceback):
             return False
 
-    monkeypatch.setattr(register.mlflow, "set_tracking_uri", lambda uri: calls.append(("tracking_uri", uri)))
-    monkeypatch.setattr(register.mlflow, "set_experiment", lambda name: calls.append(("experiment", name)))
+    monkeypatch.setattr(
+        register.mlflow,
+        "set_tracking_uri",
+        lambda uri: calls.append(("tracking_uri", uri)),
+    )
+    monkeypatch.setattr(
+        register.mlflow,
+        "set_experiment",
+        lambda name: calls.append(("experiment", name)),
+    )
     monkeypatch.setattr(register.mlflow, "start_run", lambda **kwargs: _Run())
-    monkeypatch.setattr(register.mlflow, "log_params", lambda value: calls.append(("params", value)))
-    monkeypatch.setattr(register.mlflow, "log_metrics", lambda value: calls.append(("metrics", value)))
-    monkeypatch.setattr(register.mlflow, "log_artifact", lambda path: calls.append(("artifact", path)))
+    monkeypatch.setattr(
+        register.mlflow, "log_params", lambda value: calls.append(("params", value))
+    )
+    monkeypatch.setattr(
+        register.mlflow, "log_metrics", lambda value: calls.append(("metrics", value))
+    )
+    monkeypatch.setattr(
+        register.mlflow, "log_artifact", lambda path: calls.append(("artifact", path))
+    )
     monkeypatch.setattr(
         register.mlflow,
         "pyfunc",
-        SimpleNamespace(log_model=lambda **kwargs: SimpleNamespace(model_uri="runs:/run-1/model")),
+        SimpleNamespace(
+            log_model=lambda **kwargs: SimpleNamespace(model_uri="runs:/run-1/model")
+        ),
     )
     monkeypatch.setattr(
         register.mlflow,
         "register_model",
         lambda uri, name: (
-            calls.append(("register_model", uri, name))
-            or SimpleNamespace(version="1")
+            calls.append(("register_model", uri, name)) or SimpleNamespace(version="1")
         ),
     )
 
