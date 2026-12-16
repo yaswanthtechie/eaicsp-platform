@@ -2,6 +2,12 @@
   "method": "inverse_class_specific_wape",
   "weight_source_fold": 1,
   "training_cutoff": "2026-06-10",
+  "prophet_config_selection": {
+    "yearly_seasonality": false,
+    "fold_1_wape_false": 12.832514181998466,
+    "fold_1_wape_true": 46.797291552579026,
+    "selected_by": "fold_1"
+  },
   "class_thresholds": {
     "volume_median": 68.0320545971704,
     "cv_median": 0.19894621988711572

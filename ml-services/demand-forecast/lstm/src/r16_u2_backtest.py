@@ -282,7 +282,11 @@ def fixed_origin_lstm_forecast(frame, data, model, sku, origin):
     )
 
 
-def forecast_fold(frame, fold):
+def forecast_fold(
+    frame,
+    fold,
+    yearly_seasonality=U2_PROPHET_YEARLY_SEASONALITY,
+):
     fold_number, train_end, origin, test_end = fold
 
     print(
@@ -340,7 +344,13 @@ def forecast_fold(frame, fold):
         }
 
         for name, function in (
-            ("prophet", prophet_forecast),
+            (
+                "prophet",
+                lambda history: prophet_forecast(
+                    history,
+                    yearly_seasonality=yearly_seasonality,
+                ),
+            ),
             ("xgboost", xgb_forecast),
         ):
             try:
@@ -577,17 +587,23 @@ def select_prophet_yearly_seasonality(frame, fold1, fold):
             prediction = prophet_forecast(history, yearly_seasonality=True)
         except Exception as exc:
             logger.warning("%s Prophet yearly-seasonality candidate unavailable: %s", sku, exc)
-            continue
+            prediction = np.full(HORIZON, np.nan)
 
         true_frame.loc[sku_rows.index, "prophet"] = prediction
 
+    both = fold1["prophet"].notna() & true_frame["prophet"].notna()
+    if not both.any():
+        raise RuntimeError(
+            "No Fold 1 rows have valid Prophet predictions for both seasonality settings."
+        )
+
     false_wape = calculate_wape(
-        fold1["actual"].to_numpy(dtype=float),
-        fold1["prophet"].to_numpy(dtype=float),
+        fold1.loc[both, "actual"].to_numpy(dtype=float),
+        fold1.loc[both, "prophet"].to_numpy(dtype=float),
     )
     true_wape = calculate_wape(
-        true_frame["actual"].to_numpy(dtype=float),
-        true_frame["prophet"].to_numpy(dtype=float),
+        true_frame.loc[both, "actual"].to_numpy(dtype=float),
+        true_frame.loc[both, "prophet"].to_numpy(dtype=float),
     )
 
     if true_wape < false_wape:
@@ -627,12 +643,21 @@ def run_backtest():
     best_choices = choose_best_single(scores)
 
     # Fold 2: calibrate intervals from chronological ensemble residuals.
-    fold2, thresholds2 = forecast_fold(frame, folds[1])
+    yearly = prophet_selection["yearly_seasonality"]
+    fold2, thresholds2 = forecast_fold(
+        frame,
+        folds[1],
+        yearly_seasonality=yearly,
+    )
     fold2 = apply_ensemble(fold2, weights)
     calibration = calibrate_intervals(fold2)
 
     # Fold 3: final untouched evaluation.
-    fold3, thresholds3 = forecast_fold(frame, folds[2])
+    fold3, thresholds3 = forecast_fold(
+        frame,
+        folds[2],
+        yearly_seasonality=yearly,
+    )
     fold3 = apply_ensemble(fold3, weights)
     fold3 = apply_best_single(fold3, best_choices)
     fold3 = add_intervals(fold3, calibration)
@@ -643,6 +668,10 @@ def run_backtest():
         fold2,
         fold3,
     ], ignore_index=True, sort=False)
+    forecast_model_counts = details.groupby(["fold", "sku_id"])[
+        list(MODEL_NAMES)
+    ].agg(lambda values: values.notna().any()).sum(axis=1)
+    fewer_than_three_models = int((forecast_model_counts < len(MODEL_NAMES)).sum())
 
     details_path = OUTPUT_DIR / "r16_u2_per_sku_backtest.csv"
     summary_path = OUTPUT_DIR / "r16_u2_backtest_summary.csv"
@@ -698,6 +727,10 @@ def run_backtest():
     print("\nSaved U2 artifacts:")
     for path in (details_path, summary_path, weights_path, intervals_path):
         print(path)
+    print(
+        f"\nSKU forecasts with fewer than three available models: "
+        f"{fewer_than_three_models}"
+    )
 
 
 if __name__ == "__main__":
