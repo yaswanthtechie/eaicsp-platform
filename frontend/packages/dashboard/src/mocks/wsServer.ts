@@ -3,7 +3,17 @@ import type { AnalyticsEventEnvelope, InventoryItem, InventoryUpdate } from "../
 import type { IncidentEvent } from "../types/incident";
 
 
-export const analyticsEvents: Omit<AnalyticsEventEnvelope, "event_id" | "occurred_at">[] = [
+type AnalyticsEventFixture = Pick<
+  AnalyticsEventEnvelope,
+  | "event_type"
+  | "event_version"
+  | "producer"
+  | "severity"
+  | "trace_id"
+  | "payload"
+>;
+
+export const analyticsEvents: AnalyticsEventFixture[] = [
   {
     event_type: "inventory.stock.low",
     event_version: "1.0",

@@ -1,5 +1,5 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import type { WebSocketMessage } from "../types/forecast";
 import type { IncidentEvent } from "../types/incident";
@@ -133,6 +133,12 @@ const testIncident: IncidentEvent = {
   },
 };
 
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
 describe("App live data reset on logout", () => {
   beforeEach(() => {
     vi.resetModules();
@@ -182,6 +188,15 @@ describe("App live data reset on logout", () => {
 
     mocks.getAuthSession.mockImplementation(() => currentSession);
 
+    const animationFrameCallbacks: FrameRequestCallback[] = [];
+
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(
+      (callback) => {
+        animationFrameCallbacks.push(callback);
+        return animationFrameCallbacks.length;
+      },
+    );
+
     const { default: App } = await import("../App");
 
     render(
@@ -204,15 +219,17 @@ describe("App live data reset on logout", () => {
 
     expect(mocks.onMessage).toBeDefined();
 
-    await act(async () => {
+    animationFrameCallbacks.length = 0;
+
+    act(() => {
       mocks.onMessage?.(testAlert);
       mocks.onMessage?.(testIncident);
     });
 
+    expect(animationFrameCallbacks.length).toBeGreaterThan(0);
+
     await act(async () => {
-      await new Promise<void>((resolve) => {
-        window.requestAnimationFrame(() => resolve());
-      });
+      animationFrameCallbacks.forEach((callback) => callback(0));
     });
 
     expect(

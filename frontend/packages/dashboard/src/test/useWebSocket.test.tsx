@@ -415,6 +415,35 @@ describe("useWebSocket", () => {
     expect(onMessage).not.toHaveBeenCalled();
   });
 
+  it("drops a malformed message and processes the next valid message", () => {
+    const onMessage = vi.fn();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    renderHook(() =>
+      useWebSocket({ url: "ws://localhost:8080", onMessage }),
+    );
+
+    const malformedEvent = {
+      ...stockLowEvent,
+      producer: undefined,
+    };
+
+    act(() => {
+      sockets[0].onmessage?.({
+        data: JSON.stringify(malformedEvent),
+      });
+
+      sockets[0].onmessage?.({
+        data: JSON.stringify(stockLowEvent),
+      });
+    });
+
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(onMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: stockLowEvent.event_id }),
+    );
+  });
+
   it("accepts an incident event with a valid UUID v4", () => {
     const onMessage = vi.fn();
 
