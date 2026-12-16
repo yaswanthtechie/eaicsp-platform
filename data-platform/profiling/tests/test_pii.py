@@ -7,6 +7,8 @@ import pandas as pd
 import pytest
 
 from src import pii
+from src.pii import verhoeff_valid
+# Pick any 11-digit prefix starting with 2-9, then find the check digit 0-9 where verhoeff_valid(prefix + str(d)) is True
 
 FIXTURE_CSV = Path(__file__).parent / "fixtures" / "pii" / "synthetic_pii.csv"
 
@@ -49,9 +51,13 @@ def test_mask_determinism_and_salt_sensitivity(monkeypatch):
 
 def test_mask_preserves_format():
     assert re.fullmatch(r"[0-9a-f]+@masked-[0-9a-f]+\.example", pii.mask("a@b.com", "email"))
-    assert re.fullmatch(r"[6-9]\d{9}", pii.mask("+91 9876543210", "phone"))
+    assert re.fullmatch(r"\+91 [6-9]\d{9}", pii.mask("+91 9876543210", "phone"))
+    assert re.fullmatch(r"0[6-9]\d{9}", pii.mask("09876543210", "phone"))
+    assert re.fullmatch(r"[6-9]\d{9}", pii.mask("9876543210", "phone"))
     assert re.fullmatch(r"[A-Z]{5}\d{4}[A-Z]", pii.mask("ABCDE1234F", "pan"))
-    assert re.fullmatch(r"[2-9]\d{3}-\d{4}-\d{4}", pii.mask("placeholder", "aadhaar"))
+    assert re.fullmatch(r"[2-9]\d{3}-\d{4}-\d{4}", pii.mask("2000-0000-0000", "aadhaar"))
+    assert re.fullmatch(r"[2-9]\d{3} \d{4} \d{4}", pii.mask("2000 0000 0000", "aadhaar"))
+    assert re.fullmatch(r"[2-9]\d{11}", pii.mask("200000000000", "aadhaar"))
     assert re.fullmatch(r"\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]{3}", pii.mask("29ABCDE1234F1Z5", "gstin"))
 
 
@@ -65,8 +71,9 @@ def test_no_raw_values_leak_into_reports_logs_or_stdout(tmp_path, caplog, capsys
     caplog.set_level(logging.DEBUG)
     pii.scan_file(FIXTURE_CSV, out_dir=tmp_path)
 
-    json_text = (tmp_path / "pii_scan_report.json").read_text(encoding="utf-8")
-    md_text = (tmp_path / "pii_scan_report.md").read_text(encoding="utf-8")
+    stem = FIXTURE_CSV.stem
+    json_text = (tmp_path / f"{stem}_pii_scan_report.json").read_text(encoding="utf-8")
+    md_text = (tmp_path / f"{stem}_pii_scan_report.md").read_text(encoding="utf-8")
     captured = capsys.readouterr()
     combined = "\n".join([json_text, md_text, caplog.text, captured.out, captured.err])
 
@@ -101,3 +108,35 @@ def test_original_file_unchanged_after_mask_and_refuses_overwrite(tmp_path):
 
     with pytest.raises(ValueError, match="Refusing to overwrite"):
         pii.mask_file(FIXTURE_CSV, FIXTURE_CSV)
+
+
+def test_free_text_without_names_not_flagged():
+    df = pd.DataFrame({
+        "description": [
+            "called the warehouse team about delay",
+            "Contact for dispatch is in office",
+            "standard pallet transfer completed on time",
+        ]
+    })
+    report = pii.scan_dataframe(df)
+    assert "description" not in report["columns"]
+
+
+def test_row_share_counts_rows_not_total_matches():
+    df = pd.DataFrame({
+        "notes": [
+            "a@example.com, b@example.com, c@example.com",
+            "no pii here",
+        ]
+    })
+    report = pii.scan_dataframe(df)
+    email_entry = report["columns"]["notes"][0]
+    assert email_entry["type"] == "email"
+    assert email_entry["count"] == 3
+    assert email_entry["row_share"] == 0.5
+
+
+def test_non_verhoeff_invoice_code_not_flagged_as_aadhaar():
+    df = pd.DataFrame({"notes": ["Invoice 900012345678 processed"]})
+    report = pii.scan_dataframe(df)
+    assert "notes" not in report["columns"]

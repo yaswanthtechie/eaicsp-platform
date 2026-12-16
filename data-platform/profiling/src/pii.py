@@ -29,8 +29,8 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # 1. Allowlist (runs BEFORE any detector)
 # ---------------------------------------------------------------------------
-PO_RE = re.compile(r"^PO-[A-Z0-9-]+$")
-SHP_RE = re.compile(r"^SHP-[A-Z0-9-]+$")
+PO_RE = re.compile(r"^PO-\d{4}-\d{6}$")
+SHP_RE = re.compile(r"^SHP-\d{4}-\d{6}$")
 PRODUCT_CODE_RE = re.compile(r"^(?:PRD|ITEM|ORD)-[A-Z0-9-]+$")
 
 ALLOWLIST_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -67,8 +67,7 @@ _TITLE_NAME_RE = re.compile(
     r"\b(?:Mr|Ms|Mrs|Dr)\.?\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})\b"
 )
 _CONTEXT_NAME_RE = re.compile(
-    r"\b(?:contact|called|spoke\s+to|attn|manager|owner|escalate\s+to)[:\s-]+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})\b",
-    re.IGNORECASE,
+    r"\b(?i:contact|called|spoke\s+to|attn|manager|owner|escalate\s+to)[:\s-]+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})\b"
 )
 
 # Verhoeff checksum tables for Aadhaar validation
@@ -121,7 +120,7 @@ def detect_in_value(
     value: str,
     *,
     check_names: bool = False,
-    verify_aadhaar_checksum: bool = False,
+    verify_aadhaar_checksum: bool = True,
 ) -> list[tuple[str, str]]:
     """Return list of (kind, matched_text) found in a single cell value."""
     if is_allowlisted(value):
@@ -205,9 +204,11 @@ def mask(value: str, kind: str) -> str:
         return f"{local}@masked-{domain}.example"
 
     if kind == "phone":
+        prefix_match = re.match(r"^(\+91[\s-]?|0)", value.strip())
+        prefix = prefix_match.group(1) if prefix_match else ""
         first_digit = str(6 + (digest[0] % 4))  # stays 6-9
         rest = _digits_from_bytes(digest, 1, 9)
-        return f"{first_digit}{rest}"
+        return f"{prefix}{first_digit}{rest}"
 
     if kind == "pan":
         return (
@@ -220,7 +221,11 @@ def mask(value: str, kind: str) -> str:
         first_digit = str(2 + (digest[0] % 8))  # stays 2-9
         rest = _digits_from_bytes(digest, 1, 11)
         raw = f"{first_digit}{rest}"
-        return f"{raw[:4]}-{raw[4:8]}-{raw[8:]}"
+        if "-" in value:
+            return f"{raw[:4]}-{raw[4:8]}-{raw[8:]}"
+        if " " in value:
+            return f"{raw[:4]} {raw[4:8]} {raw[8:]}"
+        return raw
 
     if kind == "gstin":
         state = _digits_from_bytes(digest, 0, 2)
@@ -263,25 +268,30 @@ def scan_dataframe(df: pd.DataFrame, *, include_examples: bool = True) -> dict[s
         series = df[col]
         check_names = _is_free_text_column(col, series)
         type_counts: dict[str, int] = {}
+        type_row_counts: dict[str, int] = {}
         type_examples: dict[str, list[str]] = {}
 
         for raw_val in series.dropna().astype(str):
             findings = detect_in_value(raw_val, check_names=check_names)
+            seen_in_row: set[str] = set()
             for kind, match_str in findings:
                 type_counts[kind] = type_counts.get(kind, 0) + 1
+                seen_in_row.add(kind)
                 if include_examples:
                     examples = type_examples.setdefault(kind, [])
                     if len(examples) < 3:
                         masked_example = mask(match_str, kind)
                         if masked_example not in examples:
                             examples.append(masked_example)
+            for kind in seen_in_row:
+                type_row_counts[kind] = type_row_counts.get(kind, 0) + 1
 
         if type_counts:
             columns_report[col] = [
                 {
                     "type": kind,
                     "count": count,
-                    "row_share": round(count / total_rows, 4) if total_rows > 0 else 0.0,
+                    "row_share": round(type_row_counts[kind] / total_rows, 4) if total_rows > 0 else 0.0,
                     "masked_examples": type_examples.get(kind, []),
                 }
                 for kind, count in sorted(type_counts.items())
@@ -325,10 +335,11 @@ def scan_file(path: str | Path, out_dir: str | Path | None = None) -> dict[str, 
     if out_dir is not None:
         out_path = Path(out_dir)
         out_path.mkdir(parents=True, exist_ok=True)
-        (out_path / "pii_scan_report.json").write_text(
+        stem = input_path.stem
+        (out_path / f"{stem}_pii_scan_report.json").write_text(
             json.dumps(report, indent=2), encoding="utf-8"
         )
-        (out_path / "pii_scan_report.md").write_text(
+        (out_path / f"{stem}_pii_scan_report.md").write_text(
             _render_markdown(report), encoding="utf-8"
         )
         logger.info(
