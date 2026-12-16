@@ -149,6 +149,9 @@ class Settings(BaseSettings):
     GRAPHQL_MAX_COMPLEXITY: int = Field(default=100, gt=0)
     GRAPHQL_IDE_ENABLED: bool = Field(default=False)
 
+    # Lot & Expiry Tracking (R16-B10)
+    NEAR_EXPIRY_DAYS: int = Field(default=30, gt=0)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore",

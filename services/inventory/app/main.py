@@ -20,6 +20,9 @@ from app.routes.goods_receipts import (
 from app.routes.inventory import (
     router as inventory_router,
 )
+from app.routes.lots import (
+    router as lots_router,
+)
 from app.routes.optimization import (
     router as optimization_router,
 )
@@ -141,6 +144,11 @@ app.include_router(
 
 app.include_router(
     cycle_counting_router,
+    prefix="/api/v1/inventory",
+)
+
+app.include_router(
+    lots_router,
     prefix="/api/v1/inventory",
 )
 

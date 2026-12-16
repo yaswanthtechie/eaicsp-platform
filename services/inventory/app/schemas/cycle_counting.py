@@ -17,6 +17,8 @@ class StockLedgerEntryResponse(BaseModel):
     quantity_after: int
     reason: str
     reference: Optional[str] = None
+    lot_id: Optional[str] = None
+    lot_number: Optional[str] = None
     changed_by: str
     timestamp: datetime
 

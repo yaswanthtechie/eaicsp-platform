@@ -395,6 +395,97 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/reports/near-expiry:
+    get:
+      tags:
+      - Reports
+      summary: Get near-expiry stock lots report (R16-B10)
+      description: Returns paginated stock lots expiring within `days` (defaults to
+        NEAR_EXPIRY_DAYS from config) and records a single `inventory.stock.expiring`
+        outbox event per lot entering the near-expiry window.
+      operationId: near_expiry_report_api_v1_inventory_reports_near_expiry_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: days
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            maximum: 3650
+            minimum: 1
+          - type: 'null'
+          description: Near-expiry lookahead window in days (defaults to config NEAR_EXPIRY_DAYS)
+          title: Days
+        description: Near-expiry lookahead window in days (defaults to config NEAR_EXPIRY_DAYS)
+      - name: sku_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^SKU-\d{6}$
+          - type: 'null'
+          description: Optional canonical SKU ID filter
+          title: Sku Id
+        description: Optional canonical SKU ID filter
+      - name: warehouse_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^WH-[A-Z]{3}-\d{2}$
+          - type: 'null'
+          description: Optional canonical warehouse ID filter
+          title: Warehouse Id
+        description: Optional canonical warehouse ID filter
+      - name: include_expired
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: Also include lots already past expiry_date
+          default: false
+          title: Include Expired
+        description: Also include lots already past expiry_date
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Paginated near-expiry lots report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NearExpiryReportResponse'
+        '400':
+          description: Invalid days filter
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient permissions
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/inventory/optimization/recommendations:
     get:
       tags:
@@ -734,6 +825,82 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/StockAdjustmentResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/lots:
+    get:
+      tags:
+      - Lots
+      summary: List stock lots in FEFO order (R16-B10)
+      description: Returns paginated stock lots filtered optionally by sku_id and
+        warehouse_id, ordered earliest expiry first then oldest receipt.
+      operationId: list_lots_route_api_v1_inventory_lots_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: sku_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^SKU-\d{6}$
+          - type: 'null'
+          description: Optional canonical SKU ID filter (e.g. SKU-000123)
+          title: Sku Id
+        description: Optional canonical SKU ID filter (e.g. SKU-000123)
+      - name: warehouse_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^WH-[A-Z]{3}-\d{2}$
+          - type: 'null'
+          description: Optional canonical warehouse ID filter (e.g. WH-BLR-01)
+          title: Warehouse Id
+        description: Optional canonical warehouse ID filter (e.g. WH-BLR-01)
+      - name: include_empty
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: Include depleted lots with quantity_on_hand == 0
+          default: false
+          title: Include Empty
+        description: Include depleted lots with quantity_on_hand == 0
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Paginated list of stock lots
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockLotListResponse'
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient permissions
         '422':
           description: Validation Error
           content:
@@ -2025,6 +2192,22 @@ components:
           - type: 'null'
           title: Unit Cost
           description: Unit cost at receipt
+        lot_number:
+          anyOf:
+          - type: string
+            maxLength: 64
+          - type: 'null'
+          title: Lot Number
+          description: Supplier/warehouse lot or batch number (required when product
+            tracks expiry)
+        expiry_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Expiry Date
+          description: Lot expiry date in YYYY-MM-DD format (required when product
+            tracks expiry; cannot be in the past)
       type: object
       required:
       - sku_id
@@ -2048,6 +2231,25 @@ components:
           - type: 'null'
           title: Unit Cost
           description: Unit cost
+        lot_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Lot Id
+          description: Assigned internal stock lot identifier
+        lot_number:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Lot Number
+          description: Lot / batch number recorded at receipt
+        expiry_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Expiry Date
+          description: Lot expiry date (null for non-perishable items)
       type: object
       required:
       - sku_id
@@ -2385,6 +2587,109 @@ components:
       - supplier_quantity
       - transfers
       title: MultiEchelonResponse
+    NearExpiryLotItem:
+      properties:
+        lot_id:
+          type: string
+          title: Lot Id
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        lot_number:
+          type: string
+          title: Lot Number
+        expiry_date:
+          type: string
+          format: date
+          title: Expiry Date
+        days_until_expiry:
+          type: integer
+          title: Days Until Expiry
+        quantity_on_hand:
+          type: integer
+          minimum: 0.0
+          title: Quantity On Hand
+        quantity_reserved:
+          type: integer
+          minimum: 0.0
+          title: Quantity Reserved
+        available_quantity:
+          type: integer
+          minimum: 0.0
+          title: Available Quantity
+        received_at:
+          type: string
+          format: date-time
+          title: Received At
+      type: object
+      required:
+      - lot_id
+      - sku_id
+      - warehouse_id
+      - lot_number
+      - expiry_date
+      - days_until_expiry
+      - quantity_on_hand
+      - quantity_reserved
+      - available_quantity
+      - received_at
+      title: NearExpiryLotItem
+    NearExpiryReportResponse:
+      properties:
+        days_window:
+          type: integer
+          minimum: 1.0
+          title: Days Window
+        as_of_date:
+          type: string
+          format: date
+          title: As Of Date
+        items:
+          items:
+            $ref: '#/components/schemas/NearExpiryLotItem'
+          type: array
+          title: Items
+        total:
+          type: integer
+          minimum: 0.0
+          title: Total
+        limit:
+          type: integer
+          minimum: 1.0
+          title: Limit
+        offset:
+          type: integer
+          minimum: 0.0
+          title: Offset
+      type: object
+      required:
+      - days_window
+      - as_of_date
+      - items
+      - total
+      - limit
+      - offset
+      title: NearExpiryReportResponse
+      example:
+        as_of_date: '2026-12-16'
+        days_window: 30
+        items:
+        - available_quantity: 40
+          days_until_expiry: 20
+          expiry_date: '2027-01-05'
+          lot_id: LOT-202612160001
+          lot_number: BATCH-2026-A1
+          quantity_on_hand: 45
+          quantity_reserved: 5
+          received_at: '2026-12-16T10:00:00Z'
+          sku_id: SKU-000123
+          warehouse_id: WH-BLR-01
+        limit: 50
+        offset: 0
+        total: 1
     OptimizationRecommendationsResponse:
       properties:
         generated_at:
@@ -3277,6 +3582,16 @@ components:
           - type: string
           - type: 'null'
           title: Reference
+        lot_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Lot Id
+        lot_number:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Lot Number
         changed_by:
           type: string
           title: Changed By
@@ -3327,6 +3642,112 @@ components:
       - limit
       - offset
       title: StockLedgerListResponse
+    StockLotListResponse:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/StockLotResponse'
+          type: array
+          title: Items
+        total:
+          type: integer
+          minimum: 0.0
+          title: Total
+        limit:
+          type: integer
+          minimum: 1.0
+          title: Limit
+        offset:
+          type: integer
+          minimum: 0.0
+          title: Offset
+      type: object
+      required:
+      - items
+      - total
+      - limit
+      - offset
+      title: StockLotListResponse
+      example:
+        items:
+        - available_quantity: 40
+          expiry_date: '2027-01-15'
+          lot_id: LOT-202612160001
+          lot_number: BATCH-2026-A1
+          quantity_on_hand: 50
+          quantity_reserved: 10
+          received_at: '2026-12-16T10:00:00Z'
+          sku_id: SKU-000123
+          warehouse_id: WH-BLR-01
+        limit: 50
+        offset: 0
+        total: 1
+    StockLotResponse:
+      properties:
+        lot_id:
+          type: string
+          title: Lot Id
+          description: Unique internal lot identifier
+        sku_id:
+          type: string
+          title: Sku Id
+          description: Canonical SKU identifier (e.g. SKU-000123)
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+          description: Canonical warehouse identifier (e.g. WH-BLR-01)
+        lot_number:
+          type: string
+          title: Lot Number
+          description: Supplier or warehouse batch/lot number
+        expiry_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Expiry Date
+          description: Expiry date in YYYY-MM-DD (null for non-perishables)
+        quantity_on_hand:
+          type: integer
+          minimum: 0.0
+          title: Quantity On Hand
+          description: Physical units in this lot
+        quantity_reserved:
+          type: integer
+          minimum: 0.0
+          title: Quantity Reserved
+          description: Units reserved in this lot
+        available_quantity:
+          type: integer
+          minimum: 0.0
+          title: Available Quantity
+          description: Unreserved units in this lot
+        received_at:
+          type: string
+          format: date-time
+          title: Received At
+          description: Timestamp when lot was first received
+      type: object
+      required:
+      - lot_id
+      - sku_id
+      - warehouse_id
+      - lot_number
+      - quantity_on_hand
+      - quantity_reserved
+      - available_quantity
+      - received_at
+      title: StockLotResponse
+      example:
+        available_quantity: 40
+        expiry_date: '2027-01-15'
+        lot_id: LOT-202612160001
+        lot_number: BATCH-2026-A1
+        quantity_on_hand: 50
+        quantity_reserved: 10
+        received_at: '2026-12-16T10:00:00Z'
+        sku_id: SKU-000123
+        warehouse_id: WH-BLR-01
     SupplierPerformanceResponse:
       properties:
         supplier_id:

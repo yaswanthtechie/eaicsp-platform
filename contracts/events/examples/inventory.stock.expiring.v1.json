@@ -1,0 +1,18 @@
+{
+  "event_id": "d8f0a2b4-c6e8-4d1f-9a2b-4c6e8f0a2b4d",
+  "event_type": "inventory.stock.expiring",
+  "event_version": 1,
+  "occurred_at": "2026-12-16T10:00:00Z",
+  "producer": "inventory-service",
+  "payload": {
+    "lot_id": "LOT-202612160001",
+    "lot_number": "BATCH-2026-A1",
+    "sku_id": "SKU-000123",
+    "warehouse_id": "WH-BLR-01",
+    "expiry_date": "2027-01-05",
+    "days_until_expiry": 20,
+    "quantity_on_hand": 45,
+    "quantity_reserved": 5,
+    "window_days": 30
+  }
+}

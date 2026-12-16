@@ -66,6 +66,17 @@ class StockLedger(Base):
         nullable=True,
     )
 
+    lot_id: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        index=True,
+    )
+
+    lot_number: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
+
     changed_by: Mapped[str] = mapped_column(
         String(128),
         nullable=False,

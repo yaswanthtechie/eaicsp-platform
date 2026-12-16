@@ -11,6 +11,12 @@ from app.services.inventory_service import (
     check_and_record_low_stock,
     generate_draft_po_if_required,
 )
+from app.services.lot_service import (
+    InsufficientLotStockError,
+    allocate_lots_for_reservation,
+    confirm_lot_allocations,
+    release_lot_allocations,
+)
 from app.services.stock_ledger_service import apply_stock_change
 from app.services.valuation_service import consume_cost_layers
 
@@ -112,6 +118,7 @@ def _expire_stale_reservations_for_locked_inventory(
         ):
             reservation.status = "EXPIRED"
             reservation.updated_at = now
+            release_lot_allocations(db=db, reservation_id=reservation.reservation_id)
             expired_qty += int(reservation.quantity)
 
     if expired_qty > 0:
@@ -210,6 +217,19 @@ def reserve_stock(
             updated_at=now,
         )
         db.add(reservation)
+        db.flush()
+
+        try:
+            allocate_lots_for_reservation(
+                db=db,
+                inventory=inventory,
+                reservation_id=reservation.reservation_id,
+                quantity=quantity,
+                as_of_date=now.date(),
+            )
+        except InsufficientLotStockError as exc:
+            raise InsufficientAvailableStockError(str(exc)) from exc
+
         if commit:
             db.commit()
             db.refresh(reservation)
@@ -259,6 +279,7 @@ def release_reservation(
         inventory.reserved_quantity = max(
             0, int(inventory.reserved_quantity) - int(reservation.quantity)
         )
+        release_lot_allocations(db=db, reservation_id=reservation.reservation_id)
         reservation.status = "RELEASED"
         reservation.updated_at = datetime.now(UTC)
 
@@ -320,6 +341,7 @@ def confirm_reservation(
                     f"expired reservation quantity ({qty})"
                 )
             inventory.reserved_quantity = int(inventory.reserved_quantity) - qty
+            release_lot_allocations(db=db, reservation_id=reservation.reservation_id)
             reservation.status = "EXPIRED"
             reservation.updated_at = now
             db.commit()
@@ -362,13 +384,20 @@ def confirm_reservation(
             )
 
         old_quantity = int(inventory.quantity_on_hand)
-        apply_stock_change(
+        handled_by_lots = confirm_lot_allocations(
             db=db,
             inventory=inventory,
-            delta=-qty,
-            reason="reservation_confirm",
-            reference=reservation_id,
+            reservation_id=reservation_id,
+            timestamp=now,
         )
+        if not handled_by_lots:
+            apply_stock_change(
+                db=db,
+                inventory=inventory,
+                delta=-qty,
+                reason="reservation_confirm",
+                reference=reservation_id,
+            )
         inventory.reserved_quantity = int(inventory.reserved_quantity) - qty
         inventory.version += 1
 

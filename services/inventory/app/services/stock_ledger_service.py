@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.models.inventory import Inventory
 from app.models.stock_ledger import StockLedger
+from app.models.stock_lot import StockLot
 
 
 def apply_stock_change(
@@ -16,9 +17,10 @@ def apply_stock_change(
     reference: str | None = None,
     changed_by: str = "system",
     timestamp: datetime | None = None,
+    lot: StockLot | None = None,
 ) -> StockLedger:
     """
-    Single entry point for all inventory.quantity_on_hand mutations.
+    Single entry point for all inventory.quantity_on_hand and stock_lots.quantity_on_hand mutations.
     Updates quantity_on_hand and appends an immutable StockLedger row in the same transaction.
     """
     quantity_before = int(inventory.quantity_on_hand)
@@ -29,6 +31,21 @@ def apply_stock_change(
             f"{inventory.warehouse_id} (before={quantity_before}, delta={delta})"
         )
 
+    if lot is not None:
+        lot_after = int(lot.quantity_on_hand) + int(delta)
+        if lot_after < 0:
+            raise ValueError(
+                f"Lot stock cannot go below zero for lot {lot.lot_number} "
+                f"({inventory.sku_id}/{inventory.warehouse_id})"
+            )
+        if lot_after < int(lot.quantity_reserved or 0):
+            raise ValueError(
+                f"Lot quantity_on_hand ({lot_after}) cannot be less than "
+                f"quantity_reserved ({lot.quantity_reserved}) for lot {lot.lot_number}"
+            )
+        lot.quantity_on_hand = lot_after
+        lot.updated_at = timestamp or datetime.now(UTC)
+
     inventory.quantity_on_hand = quantity_after
     entry = StockLedger(
         sku_id=inventory.sku_id,
@@ -38,6 +55,8 @@ def apply_stock_change(
         quantity_after=quantity_after,
         reason=reason,
         reference=reference,
+        lot_id=lot.lot_id if lot is not None else None,
+        lot_number=lot.lot_number if lot is not None else None,
         changed_by=changed_by,
         timestamp=timestamp or datetime.now(UTC),
     )

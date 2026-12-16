@@ -78,6 +78,10 @@ from app.services.inventory_service import (
     update_inventory,
     what_if_simulation,
 )
+from app.services.lot_service import (
+    InsufficientLotStockError,
+    consume_lots_fefo,
+)
 from app.services.master_data_service import (
     list_products,
     list_warehouses,
@@ -858,12 +862,26 @@ def decrement_inventory_route(
             )
 
         old_quantity = int(item.quantity_on_hand)
-        apply_stock_change(
-            db=db,
-            inventory=item,
-            delta=-quantity,
-            reason="decrement",
-        )
+        try:
+            consumed_lots = consume_lots_fefo(
+                db=db,
+                inventory=item,
+                quantity=quantity,
+                reason="decrement",
+            )
+        except InsufficientLotStockError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=str(exc),
+            ) from exc
+
+        if consumed_lots is None:
+            apply_stock_change(
+                db=db,
+                inventory=item,
+                delta=-quantity,
+                reason="decrement",
+            )
 
         # Every stock change is a new version. Optimistic locking (a PUT
         # based on a pre-sale read must get 409) and the cache's version

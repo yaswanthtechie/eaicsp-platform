@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://eaicsp.platform/contracts/events/inventory.stock.expiring.v1.json",
+  "title": "InventoryStockExpiringEvent",
+  "description": "Event emitted once per lot by Inventory Service when a stock lot enters the configured near-expiry window.",
+  "type": "object",
+  "required": [
+    "event_id",
+    "event_type",
+    "event_version",
+    "occurred_at",
+    "producer",
+    "payload"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique UUID v4 for idempotency tracking."
+    },
+    "event_type": {
+      "type": "string",
+      "const": "inventory.stock.expiring",
+      "description": "Event type identifier."
+    },
+    "event_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Schema version number (integer 1)."
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC ISO-8601 timestamp when near-expiry threshold crossing was detected."
+    },
+    "producer": {
+      "type": "string",
+      "const": "inventory-service",
+      "description": "Originating service."
+    },
+    "trace_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Optional distributed tracing correlation identifier."
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "lot_id",
+        "lot_number",
+        "sku_id",
+        "warehouse_id",
+        "expiry_date",
+        "days_until_expiry",
+        "quantity_on_hand",
+        "quantity_reserved",
+        "window_days"
+      ],
+      "properties": {
+        "lot_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique internal lot identifier."
+        },
+        "lot_number": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Supplier/warehouse batch or lot number."
+        },
+        "sku_id": {
+          "type": "string",
+          "pattern": "^SKU-\\d{6}$",
+          "description": "Canonical Product / SKU ID (e.g. SKU-000123)."
+        },
+        "warehouse_id": {
+          "type": "string",
+          "pattern": "^WH-[A-Z]{3}-\\d{2}$",
+          "description": "Canonical Warehouse ID (e.g. WH-BLR-01)."
+        },
+        "expiry_date": {
+          "type": "string",
+          "format": "date",
+          "description": "Lot expiry date in YYYY-MM-DD format."
+        },
+        "days_until_expiry": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of calendar days remaining until expiry_date."
+        },
+        "quantity_on_hand": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Current physical units remaining in the lot."
+        },
+        "quantity_reserved": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Units currently reserved in the lot."
+        },
+        "window_days": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Near-expiry threshold window in days."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

@@ -11,6 +11,7 @@ from app.services.goods_receipt_service import (
     record_goods_receipt,
 )
 from app.services.idempotency_service import caller_scope, execute_idempotent
+from app.services.lot_service import LotValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +84,12 @@ def create_goods_receipt(
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+    except LotValidationError as exc:
+        raise HTTPException(
+            status_code=422,
             detail=str(exc),
         ) from exc
 
