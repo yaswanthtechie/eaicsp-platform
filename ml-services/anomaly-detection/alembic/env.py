@@ -10,6 +10,7 @@ from alembic import context
 # Ensure ml-services/anomaly-detection is on the Python path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from src import feedback_store  # noqa: F401 - adds its tables to the metadata
 from src.config import INCIDENT_DB_SCHEMA
 from src.sales_incident_store import database_url, metadata
 

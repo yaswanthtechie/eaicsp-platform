@@ -2934,6 +2934,83 @@ SKU alerts (event starts) over the 5 files: **2002 without the pass, 1157 with i
 - A feed that stops entirely (no rows to the end of the data) is not a gap for this pass; that needs a freshness check.
 - A SKU whose problem outlasts a systemic incident gets an `anomaly.incident` event on its first uncovered day (with all its days counted), but no `anomaly.sales.detected` event, because that one is only sent on the first day of a run.
 
+# Round 16 - Feedback labels and per-class threshold tuning (#493)
+
+Planners label stored anomalies as real or not, and those labels tune the sales thresholds per product class so that fewer false alarms go out.
+
+## The anomaly id
+
+An anomaly is one stored anomaly day. Its id is `ANM-<12 hex of the incident id>-<YYYYMMDD>`, for example `ANM-3fa91c07d2b4-20261118`. `GET /api/v1/anomalies` and the incident detail now return it as `anomaly_id`. It needs no new column and stays the same when a run is repeated.
+
+## Endpoints
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/api/v1/anomalies/{anomaly_id}/feedback` | Set or change the label (`true_issue`, `expected`, `false_alarm`), optional `note`, `labelled_by`. `201` the first time, then `200` |
+| GET | `/api/v1/anomalies/{anomaly_id}/feedback` | Current label and every earlier version |
+| GET | `/api/v1/anomalies/feedback/summary` | Counts by label and precision per detector and product class |
+
+    curl -H "X-API-Key: $GATEWAY_BFF_SERVICE_API_KEY" -H "Content-Type: application/json" \
+      -d '{"label": "false_alarm", "note": "stock count day", "labelled_by": "planner-1"}' \
+      "http://localhost:8010/api/v1/anomalies/ANM-3fa91c07d2b4-20261118/feedback"
+
+- **Who may label**: only the services in `ANOMALY_FEEDBACK_ALLOWED_SERVICES` (default `gateway-bff`). Reading follows the query API's list. `labelled_by` is what the caller sends: the key identifies the service, not the person.
+- **One current label, full history**: tables `anomaly.feedback` and `anomaly.feedback_history` (migration 004, `python -m alembic upgrade head`). Sending the same label, note and `labelled_by` again adds nothing. There is no foreign key to the incident tables, so rebuilding incidents keeps the labels.
+- **Precision** = `true_issue` / all labels of the group. `expected` (a real movement that needed no alert) counts against it; set `FEEDBACK_EXPECTED_COUNTS_AGAINST_PRECISION = False` to leave it out.
+- **Personal data**: `labelled_by` is a person's name or id. It is kept in the history and returned by the GET endpoint, and must stay out of logs, events and MLflow. Nothing logs it today; keep it that way.
+- **Product class**: the column `ANOMALY_PRODUCT_CLASS_COLUMN` (default `category`; `abc_class` or `xyz_class` work the same) of `ANOMALY_PRODUCT_CLASS_FILE`, a CSV with `sku_id`, `product_code` or `sku`. The client product master works for `category`. The summary shows `unknown` for a SKU without a class.
+- A read-only user for the query API (`ANOMALY_API_DATABASE_URL`) needs `SELECT` on the two new tables. Labels are written with `ANOMALY_FEEDBACK_DATABASE_URL`, else `ANOMALY_DATABASE_URL`.
+
+## Tuning (`src/threshold_tuning.py`)
+
+    python -m src.threshold_tuning_job tune --input <sales file or folder> --product-classes <products.csv> --dry-run
+    python -m src.threshold_tuning_job tune --input <sales file or folder> --product-classes <products.csv> --activate
+    python -m src.threshold_tuning_job list
+    python -m src.threshold_tuning_job activate <version>
+    python -m src.threshold_tuning_job restore
+
+Give `tune` the sales history that covers the labelled days, with at least 8 weeks before them. It scores the labelled days again with the configured detector at the default thresholds (each day with earlier days only), then for every class and direction:
+
+- picks the threshold with the **highest precision** that still flags at least `TUNING_RECALL_FLOOR` (90%) of the labelled true issues: `z_spike` for spikes, the drop share for drops;
+- tries **only stricter** thresholds (`z_spike` from 5.0 up to below 7.0, the drop share from 0.20 down to above 0.10), because labels exist only for days that were flagged;
+- keeps the default with fewer than `TUNING_MIN_LABELS` (20) labels for that class and direction, with no true issue, or with nothing to gain. A tie keeps the threshold nearest the default.
+
+A label whose day is not flagged in this input is counted as unmatched and not used.
+
+## Versions, switching on and restoring
+
+Each tuning run is logged to MLflow (experiment `sales-anomaly-threshold-tuning`, the set in `thresholds.json`) and registered as a version of `sales-anomaly-thresholds`. Saving changes nothing by itself:
+
+1. the version must be **active** (`--activate` or `activate <version>`), and
+2. `ANOMALY_TUNED_THRESHOLDS_ENABLED=true` for the batch job.
+
+    python -m src.sales_anomaly_batch --input <sales.csv> --last-days 7 --product-classes <products.csv>
+
+`restore` steps back one activation at a time (every activation is kept in a history, so switching between versions cannot trap it) until the defaults are back. With the setting off the job behaves exactly as before. If MLflow cannot be read, the last set seen is used (`output/tuned_thresholds.json`); without one, the defaults. A set made with another detector version (v1/v2) is not used.
+
+Tuned thresholds only remove SKU flags; severities are unchanged and the systemic pass still sees the default flags. When the first day of an incident is filtered out, the ledger keeps the default first day too, so switching or restoring thresholds does not announce the same incident twice (the ledger records that day as `replaced`, and a run counts it as already published).
+
+## Check the gain on synthetic data
+
+    python -m src.threshold_tuning_eval            # seed 7, 120 SKUs; --seed and --skus change it
+
+It builds synthetic series with false alarms just above the default threshold and true issues well above it, tunes on the labels of the first half of the anomaly days only, and measures precision on the later half, which tuning never saw. With seed 7: alerts 120 -> 60, precision on the later days 0.54 -> 1.00, all 36 true issues still flagged (seed 11: 0.49 -> 1.00). The synthetic classes are cleanly separated, so real labels will gain less. The same steps by hand: `tune --dry-run` on a staging file prints the per-class result before anything is saved.
+
+## Tests
+
+`tests/test_feedback.py` (SQLite, fake caller), `tests/test_threshold_tuning.py` (synthetic sales and labels, a temporary MLflow store) and `tests/test_feedback_postgres.py` (marked `integration`).
+
+## Not done / limits
+
+- The 20 labels and 90% recall are design values, not calibrated on real labels.
+- The `tune` report measures precision on the labels used for tuning, so it is optimistic for new data; `src/threshold_tuning_eval.py` shows the gain on later days on synthetic data, not on real labels.
+- Only sales thresholds are tuned. Shipment delay and systemic anomalies can be labelled and are summarised, but have no product class. Stock shrinkage and IoT anomalies are not stored as incidents, so they cannot be labelled.
+- A day the tuned thresholds filter out is not stored, so it gets no new labels. Tuning always starts from the default flags, so earlier labels still count.
+- Restoring can publish alerts that the tuned set held back, if they are inside `--last-days`.
+- There is no labelling screen yet (a separate frontend issue), and the gateway route is #485.
+
+---
+
 # Future Improvements
 
 Potential future enhancements include:

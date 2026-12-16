@@ -5,6 +5,12 @@ Query API for anomaly and incident history (R16-K5).
     GET /api/v1/incidents                  filters, open first, paginated
     GET /api/v1/incidents/{incident_id}    one incident with its anomalies
 
+Feedback labels (R16-K7, src/feedback_store.py):
+
+    POST /api/v1/anomalies/{anomaly_id}/feedback   set or change the label
+    GET  /api/v1/anomalies/{anomaly_id}/feedback   current label and history
+    GET  /api/v1/anomalies/feedback/summary        counts and precision
+
 Every route needs a service API key (src/query_auth.py); /health and the
 existing routes are not changed. The logic is in src/incident_queries.py; this
 module only checks the parameters and shapes the answers. Contract:
@@ -16,13 +22,19 @@ import re
 from datetime import date
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import config, incident_queries
-from .query_auth import verify_service_caller
+from . import config, feedback_store, incident_queries, product_classes
+from .anomaly_ids import parse_anomaly_id
+from .query_auth import feedback_services, verify_service_caller
 from .query_schemas import (
     AnomalyPage,
+    Detector,
+    FeedbackDetail,
+    FeedbackRequest,
+    FeedbackSaved,
+    FeedbackSummary,
     IncidentDetail,
     IncidentPage,
     IncidentState,
@@ -89,12 +101,12 @@ def _unavailable():
 
 
 def _read(function, engine, **kwargs):
-    """Run a read; a database problem is a 503, never a stack trace."""
+    """Run a read or write; a database problem is a 503, never a stack trace."""
 
     try:
         return function(engine, **kwargs)
     except SQLAlchemyError:
-        log.exception("Reading the anomaly history failed.")
+        log.exception("The anomaly database call failed.")
         raise _unavailable() from None
 
 
@@ -202,5 +214,137 @@ def get_incident(incident_id: str, engine: ReadEngine):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found"
         )
+
+    return found
+
+
+# ---------------------------------------------------------------------
+# feedback labels (R16-K7)
+# ---------------------------------------------------------------------
+
+
+def write_engine():
+    """The engine for writing labels (a dependency, so tests can replace it)."""
+
+    try:
+        return feedback_store.get_write_engine()
+    except IncidentDatabaseNotConfigured:
+        log.error("The feedback database is not configured.")
+        raise _unavailable() from None
+
+
+WriteEngine = Annotated[Any, Depends(write_engine)]
+Caller = Annotated[dict, Depends(verify_service_caller)]
+
+_NO_ANOMALY: dict[int | str, dict[str, Any]] = {
+    404: {"description": "No anomaly with this id"}
+}
+
+
+def _anomaly_not_found():
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail="Anomaly not found"
+    )
+
+
+@router.get(
+    "/anomalies/feedback/summary",
+    response_model=FeedbackSummary,
+    operation_id="getFeedbackSummary",
+)
+def feedback_summary(
+    *,
+    detector: Annotated[Detector | None, Query(description="Detector.")] = None,
+    product_class: Annotated[
+        str | None,
+        Query(min_length=1, max_length=64, description="Product class."),
+    ] = None,
+    engine: ReadEngine,
+):
+    """Current labels counted per detector and product class, with precision."""
+
+    try:
+        classes = product_classes.load_classes()
+    except (OSError, ValueError):
+        log.exception("The product class file cannot be read.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Product classes are unavailable",
+        ) from None
+
+    labels = _read(feedback_store.current_labels, engine)
+
+    return {
+        "class_column": product_classes.class_column(),
+        "items": feedback_store.summarize(labels, classes, detector, product_class),
+    }
+
+
+@router.post(
+    "/anomalies/{anomaly_id}/feedback",
+    response_model=FeedbackSaved,
+    status_code=status.HTTP_200_OK,
+    operation_id="setAnomalyFeedback",
+    responses={201: {"description": "First label of this anomaly"}, **_NO_ANOMALY},
+)
+def set_feedback(
+    anomaly_id: str,
+    body: FeedbackRequest,
+    response: Response,
+    caller: Caller,
+    engine: WriteEngine,
+):
+    """Set or change the label of one anomaly; every change is kept."""
+
+    if caller.get("service") not in feedback_services():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Service is not authorized to label anomalies",
+        )
+
+    # An id that cannot exist is the same as an unknown one.
+    if parse_anomaly_id(anomaly_id) is None:
+        raise _anomaly_not_found()
+
+    saved = _read(
+        feedback_store.save_feedback,
+        engine,
+        anomaly_id=anomaly_id,
+        label=body.label,
+        note=body.note,
+        labelled_by=body.labelled_by,
+        service=caller.get("service"),
+    )
+
+    if saved is None:
+        raise _anomaly_not_found()
+
+    if saved["created"]:
+        response.status_code = status.HTTP_201_CREATED
+
+    return {
+        "anomaly_id": anomaly_id,
+        "changed": saved["changed"],
+        "current": saved["current"],
+    }
+
+
+@router.get(
+    "/anomalies/{anomaly_id}/feedback",
+    response_model=FeedbackDetail,
+    operation_id="getAnomalyFeedback",
+    responses=_NO_ANOMALY,
+)
+def get_feedback(anomaly_id: str, engine: ReadEngine):
+    """The current label of one anomaly and its history, newest first."""
+
+    found = (
+        _read(feedback_store.get_feedback, engine, anomaly_id=anomaly_id)
+        if parse_anomaly_id(anomaly_id) is not None
+        else None
+    )
+
+    if found is None:
+        raise _anomaly_not_found()
 
     return found

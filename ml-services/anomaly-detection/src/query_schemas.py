@@ -4,7 +4,9 @@ contracts/openapi/anomaly-detection.yaml."""
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from . import config
 
 Severity = Literal["low", "medium", "high"]
 IncidentType = Literal["spike", "drop", "shipment_delay", "systemic"]
@@ -36,6 +38,7 @@ class AnomalyItem(Subject):
     has its id in systemic_incident_id; a day of a systemic incident has
     member_count, classification and reason."""
 
+    anomaly_id: str
     incident_id: str
     day: date
     severity: Severity
@@ -74,6 +77,7 @@ class IncidentPage(BaseModel):
 
 
 class IncidentDay(BaseModel):
+    anomaly_id: str
     day: date
     severity: Severity
     systemic_incident_id: str | None = None
@@ -84,3 +88,87 @@ class IncidentDay(BaseModel):
 
 class IncidentDetail(IncidentItem):
     anomalies: list[IncidentDay]
+
+
+# ---------------------------------------------------------------------
+# feedback labels (R16-K7)
+# ---------------------------------------------------------------------
+
+FeedbackLabel = Literal["true_issue", "expected", "false_alarm"]
+Detector = Literal["sales", "shipment_delay", "systemic"]
+
+
+class FeedbackRequest(BaseModel):
+    """A planner's label for one anomaly."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: FeedbackLabel
+    note: str | None = Field(default=None, max_length=config.FEEDBACK_NOTE_MAX_LENGTH)
+    labelled_by: str = Field(
+        min_length=1, max_length=config.FEEDBACK_LABELLED_BY_MAX_LENGTH
+    )
+
+    @field_validator("note", "labelled_by")
+    @classmethod
+    def _text(cls, value):
+        if value is None:
+            return None
+
+        # Postgres cannot store a NUL character.
+        if "\x00" in value:
+            raise ValueError("must not contain a NUL character")
+
+        return value.strip()
+
+    @field_validator("labelled_by")
+    @classmethod
+    def _not_blank(cls, value):
+        if not value:
+            raise ValueError("must not be blank")
+
+        return value
+
+    @field_validator("note")
+    @classmethod
+    def _empty_note_is_none(cls, value):
+        return value or None
+
+
+class FeedbackVersion(BaseModel):
+    label: FeedbackLabel
+    note: str | None = None
+    labelled_by: str
+    revision: int
+    labelled_at: datetime
+
+
+class FeedbackSaved(BaseModel):
+    anomaly_id: str
+    changed: bool
+    current: FeedbackVersion
+
+
+class FeedbackDetail(BaseModel):
+    anomaly_id: str
+    current: FeedbackVersion | None
+    history: list[FeedbackVersion]
+
+
+class LabelCounts(BaseModel):
+    true_issue: int
+    expected: int
+    false_alarm: int
+
+
+class FeedbackSummaryItem(BaseModel):
+    detector: Detector
+    product_class: str | None = None
+    counts: LabelCounts
+    total: int
+    precision: float | None = None
+
+
+class FeedbackSummary(BaseModel):
+    class_column: str
+    items: list[FeedbackSummaryItem]

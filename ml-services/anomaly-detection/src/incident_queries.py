@@ -21,6 +21,7 @@ from datetime import UTC
 import sqlalchemy as sa
 
 from . import config
+from .anomaly_ids import make_anomaly_id
 from .sales_incident_store import (
     IncidentDatabaseNotConfigured,
     incident_days,
@@ -254,6 +255,7 @@ def list_anomalies(
     return {
         "items": [
             {
+                "anomaly_id": make_anomaly_id(row["incident_id"], row["day"]),
                 "incident_id": row["incident_id"],
                 "type": row["type"],
                 "scope": _scope(row),
@@ -368,6 +370,7 @@ def get_incident(engine, incident_id):
     detail = _incident(row)
     detail["anomalies"] = [
         {
+            "anomaly_id": make_anomaly_id(incident_id, day["day"]),
             "day": day["day"],
             "severity": day["severity"],
             "systemic_incident_id": day["systemic_incident_id"],

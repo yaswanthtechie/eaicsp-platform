@@ -72,7 +72,14 @@ from pathlib import Path
 import pandas as pd
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import sales_incident_store, sales_incidents, systemic_anomaly
+from . import (
+    config,
+    product_classes,
+    sales_incident_store,
+    sales_incidents,
+    systemic_anomaly,
+    threshold_registry,
+)
 from .sales_anomaly_cause import (
     CAUSE_COLUMNS,
     CAUSES,
@@ -98,6 +105,7 @@ from .sales_anomaly_tracking import (
 )
 from .sales_anomaly_versions import detect, detector_version, tracking_params
 from .sales_incident_events import EVENT_TYPE as INCIDENT_EVENT_TYPE
+from .threshold_tuning import apply_thresholds
 
 log = logging.getLogger("sales_anomaly_batch")
 
@@ -115,6 +123,9 @@ class PublishedLedger:
     skipped:   older than --last-days on a run, never to be published.
     suppressed: covered by a systemic incident (R16-K6), never published as an
                alert of its own.
+    replaced:  the default first day of an incident that was announced on a
+               later first day because tuned thresholds filtered it out
+               (R16-K7); counted as already published.
     pending:   event_id reserved, delivery not confirmed (job died or the
                broker failed); the next run re-sends it with the same event_id.
 
@@ -128,6 +139,7 @@ class PublishedLedger:
         self._seen = set()
         self._skipped = set()
         self._suppressed = set()
+        self._replaced = set()
         self._pending = {}
 
         if self._path.exists():
@@ -145,25 +157,38 @@ class PublishedLedger:
                             self._skipped.add(key)
                         elif status == "suppressed":
                             self._suppressed.add(key)
+                        elif status == "replaced":
+                            self._replaced.add(key)
                         else:
                             self._seen.add(key)
                     except (ValueError, KeyError, TypeError, AttributeError):
                         continue
 
-        for key in self._seen | self._skipped | self._suppressed:
+        for key in self._seen | self._skipped | self._suppressed | self._replaced:
             self._pending.pop(key, None)
 
         self._file = open(self._path, "a", encoding="utf-8")  # noqa: SIM115 - closed in close()
 
     def __contains__(self, key):
-        return key in self._seen or key in self._skipped or key in self._suppressed
+        return (
+            key in self._seen
+            or key in self._skipped
+            or key in self._suppressed
+            or key in self._replaced
+        )
 
     def __len__(self):
         """Number of confirmed (published) anomalies."""
         return len(self._seen)
 
     def is_empty(self):
-        return not (self._seen or self._skipped or self._suppressed or self._pending)
+        return not (
+            self._seen
+            or self._skipped
+            or self._suppressed
+            or self._replaced
+            or self._pending
+        )
 
     def was_skipped(self, key):
         return key in self._skipped
@@ -194,6 +219,13 @@ class PublishedLedger:
         self._skipped.add(key)
         self._pending.pop(key, None)
         self._write({"key": key, "status": "skipped"})
+
+    def replace(self, key):
+        """Record a default first day that a later first day stands in for."""
+
+        self._replaced.add(key)
+        self._pending.pop(key, None)
+        self._write({"key": key, "status": "replaced"})
 
     def suppress(self, key):
         """Record an anomaly a systemic incident covers: never published."""
@@ -358,6 +390,10 @@ def _log_to_mlflow(args, summary):
         "drift_alert": "not checked" if drift is None else str(drift.alert).lower(),
     }
 
+    if summary.get("tuned_version") is not None:
+        tags["tuned_thresholds_version"] = str(summary["tuned_version"])
+        metrics["tuned_out_days"] = summary["tuned_out"]
+
     if drift is not None:
         metrics.update(drift.metrics())
 
@@ -450,6 +486,7 @@ def run(
     categories=None,
     systemic=True,
     systemic_settings=None,
+    tuned=None,
 ):
     """
     Detect anomalies in sales and publish the new ones.
@@ -491,9 +528,17 @@ def run(
     none is suppressed (summary["systemic"]["covered"] still counts them). The
     pass can fail without stopping anything: the SKU alerts then go out as
     before. summary["systemic_results"] has every systemic anomaly found.
+
+    tuned (R16-K7) is (thresholds, {product: class}): the SKU alerts of each
+    class are judged with its tuned thresholds, which only ever remove flags.
+    The systemic pass still sees the default flags.
     """
 
     scores, _ = detect(sales)
+    default_scores = scores
+
+    if tuned is not None:
+        scores = apply_thresholds(scores, *tuned)
 
     if on_hand is not None:
         scores = add_incident_cause(attach_cause(scores, on_hand))
@@ -515,7 +560,7 @@ def run(
     if systemic:
         try:
             systemic_found = systemic_anomaly.detect_systemic(
-                sales, scores, categories, systemic_settings
+                sales, default_scores, categories, systemic_settings
             )
         except Exception as error:
             log.exception("Systemic pass failed; the SKU alerts go on as before.")
@@ -573,6 +618,9 @@ def run(
         "skipped_ids": 0,
         "suppressed": 0,
         "already_suppressed": 0,
+        "tuned_out": int(
+            default_scores["is_anomaly"].astype(bool).sum() - len(anomalies)
+        ),
         "systemic": systemic_summary,
         "systemic_tracking": systemic_tracking,
         "systemic_results": systemic_found,
@@ -643,6 +691,17 @@ def run(
             continue
 
         key = anomaly_key(row.product, row.warehouse, row.date)
+        # With tuned thresholds the first flagged day can move; the incident
+        # keeps the key of its default first day too, so it is announced once,
+        # also after the thresholds are restored.
+        default_key = key
+        default_start = getattr(row, "default_start", None)
+
+        if default_start is not None and not pd.isna(default_start):
+            default_key = anomaly_key(row.product, row.warehouse, default_start)
+
+        if key not in ledger and default_key != key and default_key in ledger:
+            key = default_key
 
         if key in ledger:
             if ledger.was_skipped(key):
@@ -690,6 +749,9 @@ def run(
             publisher.publish(event)
             ledger.add(key, event["event_id"])
 
+            if default_key != key:
+                ledger.replace(default_key)
+
         summary["new"] += 1
 
         cause = event["payload"].get("cause")
@@ -698,6 +760,60 @@ def run(
             summary["causes"][cause] += 1
 
     return summary
+
+
+def tuned_enabled(environ=None):
+    value = (os.environ if environ is None else environ).get(
+        config.TUNED_THRESHOLDS_ENABLED_ENV, ""
+    )
+
+    return value.strip().lower() == "true"
+
+
+def load_tuned(product_file=None):
+    """
+    The active tuned thresholds for this run, as (version, (thresholds,
+    classes)), or (None, None) for the defaults: when not enabled, nothing is
+    active, the set was made for another detector version, or the product
+    classes cannot be read. Never raises.
+    """
+
+    if not tuned_enabled():
+        return None, None
+
+    version, thresholds = threshold_registry.load_for_run()
+
+    if thresholds is None:
+        return None, None
+
+    try:
+        made_for = thresholds["detector_version"]
+        column = thresholds["class_column"]
+        path = product_file or product_classes.class_file()
+
+        if made_for != detector_version():
+            log.warning(
+                "Tuned thresholds version %s is for detector %s: not used.",
+                version,
+                made_for,
+            )
+            return None, None
+
+        if path is None:
+            log.warning(
+                "Tuned thresholds are enabled but no product class file is set: "
+                "the defaults are used."
+            )
+            return None, None
+
+        classes = product_classes.load_classes(path, column)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        log.warning("Tuned thresholds not used, defaults apply: %s", error)
+        return None, None
+
+    log.info("Using tuned thresholds version %s.", version)
+
+    return version, (thresholds, classes)
 
 
 def _incident_line(tracking, dry_run, error=None):
@@ -812,6 +928,13 @@ def main(argv=None):
         "--systemic-out",
         default=None,
         help="Write every systemic anomaly found to this CSV.",
+    )
+    parser.add_argument(
+        "--product-classes",
+        default=None,
+        help="Product file with the class column the tuned thresholds use "
+        "(default: ANOMALY_PRODUCT_CLASS_FILE). Only read when "
+        "ANOMALY_TUNED_THRESHOLDS_ENABLED=true.",
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--no-kafka", action="store_true")
@@ -935,6 +1058,8 @@ def main(argv=None):
         except Exception as error:  # noqa: BLE001 - a bad reference only skips the drift check
             log.warning("Drift check skipped: cannot read --reference: %s", error)
 
+    tuned_version, tuned = load_tuned(args.product_classes)
+
     try:
         summary = run(
             read_sales(args.input),
@@ -948,6 +1073,7 @@ def main(argv=None):
             incident_publisher=FanOutPublisher(incident_publishers),
             categories=categories,
             systemic=not args.no_systemic,
+            tuned=tuned,
         )
     finally:
         ledger.close()
@@ -964,6 +1090,8 @@ def main(argv=None):
     if args.systemic_out:
         Path(args.systemic_out).parent.mkdir(parents=True, exist_ok=True)
         summary["systemic_results"].to_csv(args.systemic_out, index=False)
+
+    summary["tuned_version"] = tuned_version
 
     if not args.dry_run:
         _log_to_mlflow(args, summary)
@@ -987,6 +1115,12 @@ def main(argv=None):
             summary.get("incident_error"),
         )
         + _systemic_line(summary)
+        + (
+            f"  tuned thresholds v{tuned_version}: {summary['tuned_out']} days "
+            "not flagged"
+            if tuned is not None
+            else ""
+        )
         + (
             "  causes: " + ", ".join(f"{n} {c}" for n, c in summary["causes"].items())
             if summary["causes"]

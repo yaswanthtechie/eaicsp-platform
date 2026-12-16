@@ -795,12 +795,14 @@ def test_every_new_route_has_the_key_dependency():
 
     routes = [r for r in query_routes.router.routes if r.path.startswith("/api/v1")]
 
-    assert {r.path for r in routes} == {
-        "/api/v1/anomalies",
-        "/api/v1/incidents",
-        "/api/v1/incidents/{incident_id}",
+    assert {(r.path, *r.methods) for r in routes} == {
+        ("/api/v1/anomalies", "GET"),
+        ("/api/v1/incidents", "GET"),
+        ("/api/v1/incidents/{incident_id}", "GET"),
+        ("/api/v1/anomalies/feedback/summary", "GET"),
+        ("/api/v1/anomalies/{anomaly_id}/feedback", "GET"),
+        ("/api/v1/anomalies/{anomaly_id}/feedback", "POST"),
     }
-    assert all(r.methods == {"GET"} for r in routes)
     # One dependency on the router itself: no route can be added without it.
     assert [d.dependency for d in query_routes.router.dependencies] == [
         query_auth.verify_service_caller
@@ -850,12 +852,14 @@ def ok_schema(spec, path):
     ]["schema"]
 
 
-def test_the_contract_lists_exactly_the_three_endpoints(spec):
+def test_the_contract_lists_exactly_the_served_endpoints(spec):
 
     assert set(spec["paths"]) == {
         "/api/v1/anomalies",
         "/api/v1/incidents",
         "/api/v1/incidents/{incident_id}",
+        "/api/v1/anomalies/feedback/summary",
+        "/api/v1/anomalies/{anomaly_id}/feedback",
     }
     assert spec["security"] == [{"ServiceApiKey": []}]
     assert spec["components"]["securitySchemes"]["ServiceApiKey"]["name"] == "X-API-Key"
@@ -865,10 +869,16 @@ def test_the_contract_parameters_match_the_implementation(spec):
 
     served = app.openapi()["paths"]
 
-    for path, item in spec["paths"].items():
+    operations = [
+        (path, method, operation)
+        for path, item in spec["paths"].items()
+        for method, operation in item.items()
+    ]
+
+    for path, method, operation in operations:
         contract_params = set()
 
-        for p in item["get"]["parameters"]:
+        for p in operation.get("parameters", []):
             if "$ref" in p:
                 p = spec["components"]["parameters"][p["$ref"].rsplit("/", 1)[1]]
 
@@ -877,7 +887,7 @@ def test_the_contract_parameters_match_the_implementation(spec):
         # The key header is described by the security scheme, not as a parameter.
         served_params = {
             (p["name"], p["in"])
-            for p in served[path]["get"]["parameters"]
+            for p in served[path][method].get("parameters", [])
             if p["name"].lower() != "x-api-key"
         }
 
@@ -887,7 +897,13 @@ def test_the_contract_parameters_match_the_implementation(spec):
 def test_every_endpoint_has_an_example_and_every_example_matches_its_schema(spec):
 
     for path, item in spec["paths"].items():
-        for status, response in item["get"]["responses"].items():
+        responses = [
+            entry
+            for operation in item.values()
+            for entry in operation["responses"].items()
+        ]
+
+        for status, response in responses:
             if "$ref" in response:
                 response = spec["components"]["responses"][
                     response["$ref"].rsplit("/", 1)[1]
