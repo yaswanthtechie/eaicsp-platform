@@ -20,11 +20,17 @@ from app.routes.goods_receipts import (
 from app.routes.inventory import (
     router as inventory_router,
 )
+from app.routes.metrics import (
+    router as metrics_router,
+)
 from app.routes.optimization import (
     router as optimization_router,
 )
 from app.routes.purchase_orders import (
     router as purchase_order_router,
+)
+from app.routes.reconciliation import (
+    router as reconciliation_router,
 )
 from app.routes.reports import (
     router as reports_router,
@@ -118,6 +124,8 @@ def health_check():
     return {"status": "ok", "service": "inventory-service"}
 
 
+app.include_router(metrics_router)
+
 # Specific routers must be registered before
 # the inventory catch-all routes.
 app.include_router(
@@ -141,6 +149,11 @@ app.include_router(
 
 app.include_router(
     cycle_counting_router,
+    prefix="/api/v1/inventory",
+)
+
+app.include_router(
+    reconciliation_router,
     prefix="/api/v1/inventory",
 )
 

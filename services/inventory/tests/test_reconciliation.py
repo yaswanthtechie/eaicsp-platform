@@ -1,0 +1,517 @@
+import json
+from datetime import UTC, datetime, timedelta
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, event, inspect, text
+
+from app.cli import main as cli_main
+from app.core.auth import verify_token
+from app.core.config import settings
+from app.main import app
+from app.models.goods_receipt import GoodsReceipt, GoodsReceiptItem
+from app.models.inventory import Inventory
+from app.models.outbox import Outbox
+from app.models.purchase_order import PurchaseOrder
+from app.models.reconciliation import ReconciliationRun
+from app.models.stock_ledger import StockAdjustment, StockLedger
+from app.models.stock_reservation import StockReservation
+from app.services.reconciliation_service import run_reconciliation
+from app.services.stock_ledger_service import apply_stock_change
+from tests.conftest import TestingSessionLocal, _as_user, test_engine
+
+
+def _seed_inv(
+    db_session,
+    *,
+    sku_id: str = "SKU-000901",
+    warehouse_id: str = "WH-BLR-01",
+    qty: int = 0,
+    reserved: int = 0,
+) -> Inventory:
+    inv = Inventory(
+        sku_id=sku_id,
+        warehouse_id=warehouse_id,
+        product_name=f"Widget {sku_id}",
+        category="Hardware",
+        quantity_on_hand=qty,
+        reserved_quantity=reserved,
+        lead_time_days=5,
+        safety_stock=10,
+        version=1,
+    )
+    db_session.add(inv)
+    db_session.commit()
+    db_session.refresh(inv)
+    return inv
+
+
+def test_migration_014_creates_reconciliation_runs_table(tmp_path):
+    db_file = tmp_path / "reconcile_mig.db"
+    db_url = f"sqlite:///{db_file}"
+    cfg = Config("alembic.ini")
+    cfg.set_main_option("sqlalchemy.url", db_url)
+    command.upgrade(cfg, "head")
+
+    engine = create_engine(db_url)
+    inspector = inspect(engine)
+    assert "reconciliation_runs" in set(inspector.get_table_names())
+    cols = {c["name"] for c in inspector.get_columns("reconciliation_runs")}
+    assert {
+        "run_id",
+        "mode",
+        "status",
+        "started_at",
+        "finished_at",
+        "duration_ms",
+        "skus_checked",
+        "mismatch_count",
+        "stuck_outbox_count",
+        "missing_ledger_count",
+        "orphan_ledger_count",
+        "repaired_count",
+        "summary_json",
+    }.issubset(cols)
+
+
+def test_clean_data_gives_zero_mismatches(db_session):
+    inv = _seed_inv(db_session, sku_id="SKU-000901", qty=0)
+    db_session.add(
+        PurchaseOrder(
+            po_id="PO-2026-000901",
+            sku_id="SKU-000901",
+            warehouse_id="WH-BLR-01",
+            supplier_id="SUP-00045",
+            quantity=50,
+            unit_cost=10.0,
+            expected_cost=500.0,
+            status="received",
+            approval_status="approved",
+        )
+    )
+    receipt = GoodsReceipt(
+        receipt_id="GR-2026-000901",
+        po_id="PO-2026-000901",
+        supplier_id="SUP-00045",
+        warehouse_id="WH-BLR-01",
+        received_by="1",
+        status="received",
+    )
+    gr_item = GoodsReceiptItem(
+        receipt_id="GR-2026-000901",
+        sku_id="SKU-000901",
+        quantity_received=50,
+        unit_cost=10.0,
+    )
+    db_session.add_all([receipt, gr_item])
+    apply_stock_change(
+        db=db_session,
+        inventory=inv,
+        delta=50,
+        reason="goods_receipt",
+        reference="GR-2026-000901",
+    )
+    apply_stock_change(
+        db=db_session,
+        inventory=inv,
+        delta=-10,
+        reason="decrement",
+    )
+    db_session.commit()
+
+    summary = run_reconciliation(db=db_session, apply=False, triggered_by="pytest")
+    assert summary.status == "COMPLETED"
+    assert summary.mode == "dry_run"
+    assert summary.skus_checked == 1
+    assert summary.mismatch_count == 0
+    assert summary.stuck_outbox_count == 0
+    assert summary.missing_ledger_count == 0
+    assert summary.orphan_ledger_count == 0
+    assert summary.repaired_count == 0
+    assert summary.mismatches == []
+
+
+def test_planted_drift_dry_run_and_idempotent_apply_repair(db_session):
+    inv = _seed_inv(db_session, sku_id="SKU-000902", qty=0)
+    last_entry = apply_stock_change(
+        db=db_session,
+        inventory=inv,
+        delta=50,
+        reason="decrement",  # clean non-referenced movement
+    )
+    db_session.commit()
+
+    # Plant drift directly in DB, bypassing apply_stock_change
+    db_session.execute(
+        text(
+            "UPDATE inventory SET quantity_on_hand = 42, reserved_quantity = 3 "
+            "WHERE sku_id = 'SKU-000902' AND warehouse_id = 'WH-BLR-01'"
+        )
+    )
+    db_session.commit()
+
+    # 1. Dry run detects mismatch with exact difference and last ledger entry, writes nothing
+    ledger_count_before = db_session.query(StockLedger).count()
+    dry = run_reconciliation(db=db_session, apply=False, triggered_by="pytest")
+    assert dry.mismatch_count == 1
+    assert dry.repaired_count == 0
+    m = dry.mismatches[0]
+    assert m["sku_id"] == "SKU-000902"
+    assert m["warehouse_id"] == "WH-BLR-01"
+    assert m["inventory_on_hand"] == 42
+    assert m["ledger_sum"] == 50
+    assert m["difference"] == -8
+    assert m["inventory_reserved"] == 3
+    assert m["active_reservations_sum"] == 0
+    assert m["reserved_difference"] == 3
+    assert m["last_ledger_entry"]["id"] == last_entry.id
+
+    db_session.expire_all()
+    assert db_session.query(StockLedger).count() == ledger_count_before
+    inv_after_dry = db_session.query(Inventory).filter_by(sku_id="SKU-000902").one()
+    assert inv_after_dry.quantity_on_hand == 42
+    assert inv_after_dry.reserved_quantity == 3
+
+    # 2. Apply repairs it by appending one correcting 'reconciliation' ledger row and aligning Inventory
+    repaired = run_reconciliation(db=db_session, apply=True, triggered_by="pytest")
+    assert repaired.mode == "apply"
+    assert repaired.mismatch_count == 1
+    assert repaired.repaired_count == 1
+
+    db_session.expire_all()
+    assert db_session.query(StockLedger).count() == ledger_count_before + 1
+    rec_entry = (
+        db_session.query(StockLedger)
+        .filter_by(sku_id="SKU-000902", reason="reconciliation")
+        .one()
+    )
+    assert rec_entry.reference == repaired.run_id
+    assert rec_entry.change == -8
+    assert rec_entry.quantity_before == 50
+    assert rec_entry.quantity_after == 42
+
+    # Original ledger entry was never edited or deleted
+    orig = db_session.query(StockLedger).filter_by(id=last_entry.id).one()
+    assert orig.change == 50
+
+    inv_after_repair = db_session.query(Inventory).filter_by(sku_id="SKU-000902").one()
+    assert inv_after_repair.quantity_on_hand == 42
+    assert inv_after_repair.reserved_quantity == 0
+
+    # 3. Rerun right after repair finds zero mismatches; running repair twice changes nothing
+    rerun = run_reconciliation(db=db_session, apply=True, triggered_by="pytest")
+    assert rerun.mismatch_count == 0
+    assert rerun.repaired_count == 0
+    assert db_session.query(StockLedger).count() == ledger_count_before + 1
+
+
+def test_stuck_outbox_missing_and_orphan_ledger_detection(db_session):
+    inv = _seed_inv(db_session, sku_id="SKU-000903", qty=0)
+    now = datetime.now(UTC).replace(tzinfo=None)
+
+    # Stuck outbox (old PENDING and old FAILED) vs healthy (fresh PENDING and old PUBLISHED)
+    db_session.add_all(
+        [
+            Outbox(
+                id="outbox-stuck-pending",
+                event_type="inventory.stock.low",
+                aggregate_type="inventory",
+                aggregate_id="SKU-000903:WH-BLR-01",
+                payload=json.dumps({"ok": 1}),
+                status="PENDING",
+                created_at=now - timedelta(seconds=600),
+            ),
+            Outbox(
+                id="outbox-stuck-failed",
+                event_type="inventory.po.approved",
+                aggregate_type="purchase_order",
+                aggregate_id="PO-2026-000903",
+                payload=json.dumps({"ok": 1}),
+                status="FAILED",
+                retry_count=3,
+                created_at=now - timedelta(seconds=500),
+            ),
+            Outbox(
+                id="outbox-fresh-pending",
+                event_type="inventory.stock.low",
+                aggregate_type="inventory",
+                aggregate_id="SKU-000903:WH-BLR-01",
+                payload=json.dumps({"ok": 1}),
+                status="PENDING",
+                created_at=now - timedelta(seconds=10),
+            ),
+            Outbox(
+                id="outbox-old-published",
+                event_type="inventory.stock.low",
+                aggregate_type="inventory",
+                aggregate_id="SKU-000903:WH-BLR-01",
+                payload=json.dumps({"ok": 1}),
+                status="PUBLISHED",
+                created_at=now - timedelta(seconds=900),
+                published_at=now - timedelta(seconds=895),
+            ),
+        ]
+    )
+
+    # Missing ledger entries:
+    # 1) GoodsReceipt with no ledger row
+    db_session.add(
+        GoodsReceipt(
+            receipt_id="GR-2026-000903",
+            po_id="PO-2026-000903",
+            supplier_id="SUP-00045",
+            warehouse_id="WH-BLR-01",
+            received_by="1",
+            status="received",
+        )
+    )
+    db_session.add(
+        GoodsReceiptItem(
+            receipt_id="GR-2026-000903",
+            sku_id="SKU-000903",
+            quantity_received=15,
+            unit_cost=10.0,
+        )
+    )
+    # 2) APPROVED StockAdjustment with no ledger row
+    db_session.add(
+        StockAdjustment(
+            adjustment_id="ADJ-MISSING-001",
+            sku_id="SKU-000903",
+            warehouse_id="WH-BLR-01",
+            system_quantity=10,
+            counted_quantity=14,
+            variance=4,
+            variance_percent=40.0,
+            reason="count_variance",
+            status="APPROVED",
+            requires_approval=True,
+            requested_by="1",
+            ledger_entry_id=None,
+        )
+    )
+    # 3) COMMITTED StockReservation with no ledger row
+    db_session.add(
+        StockReservation(
+            reservation_id="res-missing-ledger-1",
+            sku_id="SKU-000903",
+            warehouse_id="WH-BLR-01",
+            quantity=5,
+            status="COMMITTED",
+        )
+    )
+
+    # Orphan ledger entries:
+    # 1) goods_receipt pointing to nonexistent GR
+    apply_stock_change(
+        db=db_session,
+        inventory=inv,
+        delta=20,
+        reason="goods_receipt",
+        reference="GR-2026-999999",
+    )
+    # 2) reservation_confirm pointing to nonexistent reservation
+    apply_stock_change(
+        db=db_session,
+        inventory=inv,
+        delta=-5,
+        reason="reservation_confirm",
+        reference="nonexistent-res-999",
+    )
+    # 3) ledger entry for SKU with no Inventory row
+    db_session.add(
+        StockLedger(
+            sku_id="SKU-000999",
+            warehouse_id="WH-BLR-01",
+            change=7,
+            quantity_before=0,
+            quantity_after=7,
+            reason="decrement",
+            changed_by="system",
+            timestamp=now,
+        )
+    )
+    db_session.commit()
+
+    summary = run_reconciliation(
+        db=db_session,
+        apply=False,
+        triggered_by="pytest",
+        stuck_outbox_seconds=300,
+    )
+    assert {r["id"] for r in summary.stuck_outbox} == {
+        "outbox-stuck-pending",
+        "outbox-stuck-failed",
+    }
+    assert {
+        (m["record_type"], m["record_id"]) for m in summary.missing_ledger_entries
+    } == {
+        ("goods_receipt", "GR-2026-000903"),
+        ("stock_adjustment", "ADJ-MISSING-001"),
+        ("stock_reservation", "res-missing-ledger-1"),
+    }
+    assert {
+        (o["missing_target"], o["reference"]) for o in summary.orphan_ledger_entries
+    } == {
+        ("goods_receipt", "GR-2026-999999"),
+        ("stock_reservation", "nonexistent-res-999"),
+        ("inventory", None),
+    }
+
+
+def test_reconciliation_routes_auth_precedence_and_metrics(client, db_session):
+    route_paths = [
+        getattr(route, "path", "") for route in app.routes if hasattr(route, "path")
+    ]
+    latest_idx = route_paths.index("/api/v1/inventory/reconciliation/latest")
+    run_idx = route_paths.index("/api/v1/inventory/reconciliation/run")
+    catchall_idx = route_paths.index("/api/v1/inventory/{sku_id}/{warehouse_id}")
+    assert latest_idx < catchall_idx
+    assert run_idx < catchall_idx
+
+    # No run yet -> 404
+    not_found = client.get("/api/v1/inventory/reconciliation/latest")
+    assert not_found.status_code == 404
+
+    inv = _seed_inv(db_session, sku_id="SKU-000904", qty=0)
+    apply_stock_change(db=db_session, inventory=inv, delta=30, reason="decrement")
+    db_session.commit()
+    db_session.execute(
+        text(
+            "UPDATE inventory SET quantity_on_hand = 25 "
+            "WHERE sku_id = 'SKU-000904' AND warehouse_id = 'WH-BLR-01'"
+        )
+    )
+    db_session.commit()
+
+    # Dry run via API (warehouse_manager has inventory:write)
+    dry_resp = client.post("/api/v1/inventory/reconciliation/run")
+    assert dry_resp.status_code == 200
+    dry_data = dry_resp.json()
+    assert dry_data["mode"] == "dry_run"
+    assert dry_data["mismatch_count"] == 1
+    assert dry_data["repaired_count"] == 0
+
+    # Analyst (inventory:read only) can read latest, cannot trigger run
+    app.dependency_overrides[verify_token] = _as_user("analyst")
+    latest_resp = client.get("/api/v1/inventory/reconciliation/latest")
+    assert latest_resp.status_code == 200
+    assert latest_resp.json()["run_id"] == dry_data["run_id"]
+
+    forbidden_run = client.post("/api/v1/inventory/reconciliation/run")
+    assert forbidden_run.status_code == 403
+
+    # Restore warehouse_manager and apply repair via API
+    app.dependency_overrides[verify_token] = _as_user("warehouse_manager")
+    apply_resp = client.post(
+        "/api/v1/inventory/reconciliation/run",
+        params={"apply": True},
+    )
+    assert apply_resp.status_code == 200
+    assert apply_resp.json()["mode"] == "apply"
+    assert apply_resp.json()["repaired_count"] == 1
+
+    # Prometheus /metrics exposes required gauges
+    metrics_resp = client.get("/metrics")
+    assert metrics_resp.status_code == 200
+    body = metrics_resp.text
+    assert "inventory_reconciliation_mismatches 1.0" in body
+    assert "inventory_reconciliation_stuck_outbox_rows 0.0" in body
+    assert "inventory_reconciliation_last_run_duration_seconds " in body
+    assert "inventory_reconciliation_last_run_timestamp_seconds " in body
+
+    # Rerun reflects 0 mismatches on /metrics
+    clean_resp = client.post("/api/v1/inventory/reconciliation/run")
+    assert clean_resp.status_code == 200
+    assert clean_resp.json()["mismatch_count"] == 0
+    metrics_resp2 = client.get("/metrics")
+    assert "inventory_reconciliation_mismatches 0.0" in metrics_resp2.text
+
+
+def test_cli_reconcile_dry_run_and_apply(db_session, monkeypatch, capsys):
+    inv = _seed_inv(db_session, sku_id="SKU-000905", qty=0)
+    apply_stock_change(db=db_session, inventory=inv, delta=20, reason="decrement")
+    db_session.commit()
+    db_session.execute(
+        text(
+            "UPDATE inventory SET quantity_on_hand = 18 "
+            "WHERE sku_id = 'SKU-000905' AND warehouse_id = 'WH-BLR-01'"
+        )
+    )
+    db_session.commit()
+
+    monkeypatch.setattr(
+        "app.services.reconciliation_service.SessionLocal", TestingSessionLocal
+    )
+
+    rc_dry = cli_main(["reconcile"])
+    assert rc_dry == 0
+    out_dry = capsys.readouterr().out
+    assert "dry_run" in out_dry
+    assert "mismatches=1" in out_dry
+    assert "repaired=0" in out_dry
+
+    rc_apply = cli_main(["reconcile", "--apply"])
+    assert rc_apply == 0
+    out_apply = capsys.readouterr().out
+    assert "apply" in out_apply
+    assert "repaired=1" in out_apply
+
+    latest = (
+        db_session.query(ReconciliationRun)
+        .order_by(ReconciliationRun.started_at.desc())
+        .first()
+    )
+    assert latest is not None
+    assert latest.triggered_by == "cli"
+
+
+def test_reconciliation_uses_set_based_queries_and_meets_time_limit(db_session):
+    items = [
+        Inventory(
+            sku_id=f"SKU-{idx:06d}",
+            warehouse_id="WH-BLR-01",
+            product_name=f"Scale SKU {idx}",
+            category="Hardware",
+            quantity_on_hand=100,
+            lead_time_days=5,
+            safety_stock=10,
+            version=1,
+        )
+        for idx in range(1, 201)
+    ]
+    ledgers = [
+        StockLedger(
+            sku_id=f"SKU-{idx:06d}",
+            warehouse_id="WH-BLR-01",
+            change=100,
+            quantity_before=0,
+            quantity_after=100,
+            reason="decrement",
+            changed_by="system",
+            timestamp=datetime.now(UTC),
+        )
+        for idx in range(1, 201)
+    ]
+    db_session.add_all(items)
+    db_session.add_all(ledgers)
+    db_session.commit()
+
+    select_queries: list[str] = []
+
+    def _capture(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            select_queries.append(statement)
+
+    event.listen(test_engine, "before_cursor_execute", _capture)
+    try:
+        summary = run_reconciliation(db=db_session, apply=False, triggered_by="bench")
+    finally:
+        event.remove(test_engine, "before_cursor_execute", _capture)
+
+    assert summary.skus_checked == 200
+    assert summary.mismatch_count == 0
+    assert summary.within_time_limit is True
+    assert (summary.duration_ms / 1000.0) <= settings.RECONCILE_MAX_DURATION_SECONDS
+    # Constant number of set-based SQL queries regardless of SKU count (never 1 per SKU)
+    assert len(select_queries) <= 15

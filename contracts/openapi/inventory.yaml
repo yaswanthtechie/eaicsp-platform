@@ -18,6 +18,17 @@ paths:
           content:
             application/json:
               schema: {}
+  /metrics:
+    get:
+      tags:
+      - Observability
+      summary: Prometheus metrics scrape endpoint
+      description: Exposes inventory reconciliation Prometheus gauges in text exposition
+        format.
+      operationId: get_metrics_metrics_get
+      responses:
+        '200':
+          description: Successful Response
   /api/v1/inventory/purchase-orders/draft:
     post:
       tags:
@@ -734,6 +745,90 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/StockAdjustmentResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/reconciliation/latest:
+    get:
+      tags:
+      - Reconciliation
+      summary: Get latest stock-ledger reconciliation run (R16-B11)
+      description: Returns the most recent stock-ledger reconciliation run summary,
+        mismatches, stuck outbox rows, missing ledger records, and orphan ledger entries.
+      operationId: latest_reconciliation_route_api_v1_inventory_reconciliation_latest_get
+      responses:
+        '200':
+          description: Latest reconciliation run summary and mismatches
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconciliationRunResponse'
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient permissions
+        '404':
+          description: No reconciliation runs recorded yet
+      security:
+      - HTTPBearer: []
+  /api/v1/inventory/reconciliation/run:
+    post:
+      tags:
+      - Reconciliation
+      summary: Trigger stock-ledger reconciliation (dry-run by default) (R16-B11)
+      description: Runs set-based stock reconciliation across Inventory, StockLedger,
+        StockReservation, GoodsReceipt, StockAdjustment, and Outbox. Dry run by default;
+        pass apply=true to repair.
+      operationId: run_reconciliation_route_api_v1_inventory_reconciliation_run_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: apply
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: Set true to apply correcting ledger entries and update Inventory;
+            false for dry run.
+          default: false
+          title: Apply
+        description: Set true to apply correcting ledger entries and update Inventory;
+          false for dry run.
+      - name: stuck_outbox_seconds
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            exclusiveMinimum: 0
+          - type: 'null'
+          description: Optional override for stuck outbox threshold in seconds.
+          title: Stuck Outbox Seconds
+        description: Optional override for stuck outbox threshold in seconds.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/ReconciliationRunRequest'
+              - type: 'null'
+              title: Body
+      responses:
+        '200':
+          description: Completed reconciliation run summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconciliationRunResponse'
+        '400':
+          description: Invalid reconciliation parameter
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient permissions
         '422':
           description: Validation Error
           content:
@@ -2314,6 +2409,45 @@ components:
       - report
       - total_inventory_value
       title: InventoryValueReportResponse
+    LastLedgerEntrySummary:
+      properties:
+        id:
+          type: integer
+          title: Id
+        change:
+          type: integer
+          title: Change
+        quantity_before:
+          type: integer
+          title: Quantity Before
+        quantity_after:
+          type: integer
+          title: Quantity After
+        reason:
+          type: string
+          title: Reason
+        reference:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reference
+        changed_by:
+          type: string
+          title: Changed By
+        timestamp:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Timestamp
+      type: object
+      required:
+      - id
+      - change
+      - quantity_before
+      - quantity_after
+      - reason
+      - changed_by
+      title: LastLedgerEntrySummary
     LowStockResponse:
       properties:
         sku_id:
@@ -2343,6 +2477,31 @@ components:
       - reorder_point
       - urgency_days
       title: LowStockResponse
+    MissingLedgerItem:
+      properties:
+        record_type:
+          type: string
+          title: Record Type
+        record_id:
+          type: string
+          title: Record Id
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        expected_delta:
+          type: integer
+          title: Expected Delta
+      type: object
+      required:
+      - record_type
+      - record_id
+      - sku_id
+      - warehouse_id
+      - expected_delta
+      title: MissingLedgerItem
     MultiEchelonResponse:
       properties:
         status:
@@ -2409,6 +2568,45 @@ components:
       - recommendations
       - total_recommended_spend
       title: OptimizationRecommendationsResponse
+    OrphanLedgerItem:
+      properties:
+        ledger_id:
+          type: integer
+          title: Ledger Id
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        change:
+          type: integer
+          title: Change
+        reason:
+          type: string
+          title: Reason
+        reference:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reference
+        missing_target:
+          type: string
+          title: Missing Target
+        timestamp:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Timestamp
+      type: object
+      required:
+      - ledger_id
+      - sku_id
+      - warehouse_id
+      - change
+      - reason
+      - missing_target
+      title: OrphanLedgerItem
     ProductListResponse:
       properties:
         items:
@@ -2722,6 +2920,197 @@ components:
       - estimated_unit_cost
       - estimated_total_cost
       title: RecommendationLineItem
+    ReconciliationMismatchItem:
+      properties:
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        inventory_on_hand:
+          type: integer
+          title: Inventory On Hand
+        ledger_sum:
+          type: integer
+          title: Ledger Sum
+        difference:
+          type: integer
+          title: Difference
+        inventory_reserved:
+          type: integer
+          title: Inventory Reserved
+        active_reservations_sum:
+          type: integer
+          title: Active Reservations Sum
+        reserved_difference:
+          type: integer
+          title: Reserved Difference
+        inventory_missing:
+          type: boolean
+          title: Inventory Missing
+          default: false
+        last_ledger_entry:
+          anyOf:
+          - $ref: '#/components/schemas/LastLedgerEntrySummary'
+          - type: 'null'
+      type: object
+      required:
+      - sku_id
+      - warehouse_id
+      - inventory_on_hand
+      - ledger_sum
+      - difference
+      - inventory_reserved
+      - active_reservations_sum
+      - reserved_difference
+      title: ReconciliationMismatchItem
+    ReconciliationRunRequest:
+      properties:
+        apply:
+          type: boolean
+          title: Apply
+          description: False for dry run (default); True to write correcting ledger
+            entries and update Inventory.
+          default: false
+        stuck_outbox_seconds:
+          anyOf:
+          - type: integer
+            exclusiveMinimum: 0.0
+          - type: 'null'
+          title: Stuck Outbox Seconds
+          description: Optional override for stuck outbox threshold in seconds.
+      additionalProperties: false
+      type: object
+      title: ReconciliationRunRequest
+    ReconciliationRunResponse:
+      properties:
+        run_id:
+          type: string
+          title: Run Id
+        mode:
+          type: string
+          title: Mode
+        status:
+          type: string
+          title: Status
+        started_at:
+          type: string
+          format: date-time
+          title: Started At
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finished At
+        duration_ms:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Duration Ms
+        skus_checked:
+          type: integer
+          minimum: 0.0
+          title: Skus Checked
+        mismatch_count:
+          type: integer
+          minimum: 0.0
+          title: Mismatch Count
+        stuck_outbox_count:
+          type: integer
+          minimum: 0.0
+          title: Stuck Outbox Count
+        missing_ledger_count:
+          type: integer
+          minimum: 0.0
+          title: Missing Ledger Count
+        orphan_ledger_count:
+          type: integer
+          minimum: 0.0
+          title: Orphan Ledger Count
+        repaired_count:
+          type: integer
+          minimum: 0.0
+          title: Repaired Count
+        triggered_by:
+          type: string
+          title: Triggered By
+        within_time_limit:
+          type: boolean
+          title: Within Time Limit
+          default: true
+        mismatches:
+          items:
+            $ref: '#/components/schemas/ReconciliationMismatchItem'
+          type: array
+          title: Mismatches
+        stuck_outbox:
+          items:
+            $ref: '#/components/schemas/StuckOutboxItem'
+          type: array
+          title: Stuck Outbox
+        missing_ledger_entries:
+          items:
+            $ref: '#/components/schemas/MissingLedgerItem'
+          type: array
+          title: Missing Ledger Entries
+        orphan_ledger_entries:
+          items:
+            $ref: '#/components/schemas/OrphanLedgerItem'
+          type: array
+          title: Orphan Ledger Entries
+      type: object
+      required:
+      - run_id
+      - mode
+      - status
+      - started_at
+      - skus_checked
+      - mismatch_count
+      - stuck_outbox_count
+      - missing_ledger_count
+      - orphan_ledger_count
+      - repaired_count
+      - triggered_by
+      title: ReconciliationRunResponse
+      example:
+        duration_ms: 15.0
+        finished_at: '2026-12-17T10:00:00.015000Z'
+        mismatch_count: 1
+        mismatches:
+        - active_reservations_sum: 0
+          difference: -5
+          inventory_missing: false
+          inventory_on_hand: 45
+          inventory_reserved: 0
+          last_ledger_entry:
+            change: 50
+            changed_by: '1'
+            id: 12
+            quantity_after: 50
+            quantity_before: 0
+            reason: goods_receipt
+            reference: GR-2026-000001
+            timestamp: '2026-12-17T09:50:00Z'
+          ledger_sum: 50
+          reserved_difference: 0
+          sku_id: SKU-000123
+          warehouse_id: WH-BLR-01
+        missing_ledger_count: 0
+        missing_ledger_entries: []
+        mode: dry_run
+        orphan_ledger_count: 0
+        orphan_ledger_entries: []
+        repaired_count: 0
+        run_id: REC-A1B2C3D4E5F6
+        skus_checked: 1
+        started_at: '2026-12-17T10:00:00Z'
+        status: COMPLETED
+        stuck_outbox: []
+        stuck_outbox_count: 0
+        triggered_by: warehouse_manager@example.com
+        within_time_limit: true
     ReorderCheckResponse:
       properties:
         sku_id:
@@ -3327,6 +3716,44 @@ components:
       - limit
       - offset
       title: StockLedgerListResponse
+    StuckOutboxItem:
+      properties:
+        id:
+          type: string
+          title: Id
+        event_type:
+          type: string
+          title: Event Type
+        aggregate_type:
+          type: string
+          title: Aggregate Type
+        aggregate_id:
+          type: string
+          title: Aggregate Id
+        status:
+          type: string
+          title: Status
+        retry_count:
+          type: integer
+          title: Retry Count
+        created_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created At
+        age_seconds:
+          type: integer
+          title: Age Seconds
+      type: object
+      required:
+      - id
+      - event_type
+      - aggregate_type
+      - aggregate_id
+      - status
+      - retry_count
+      - age_seconds
+      title: StuckOutboxItem
     SupplierPerformanceResponse:
       properties:
         supplier_id:

@@ -74,3 +74,61 @@ def get_stock_ledger(
         "limit": limit,
         "offset": offset,
     }
+
+
+def record_reconciliation_entry(
+    *,
+    db: Session,
+    sku_id: str,
+    warehouse_id: str,
+    inventory: Inventory | None,
+    ledger_sum: int,
+    target_on_hand: int,
+    target_reserved: int | None,
+    run_id: str,
+    changed_by: str = "reconciliation",
+    timestamp: datetime | None = None,
+) -> StockLedger | None:
+    """
+    Append a correcting StockLedger row (reason='reconciliation') and align
+    Inventory.quantity_on_hand / reserved_quantity in the same transaction
+    without ever editing or deleting existing ledger rows.
+    """
+    if target_on_hand < 0:
+        raise ValueError(
+            f"Target on-hand stock cannot be negative for {sku_id}/{warehouse_id}"
+        )
+
+    now = timestamp or datetime.now(UTC)
+    delta = int(target_on_hand) - int(ledger_sum)
+    entry: StockLedger | None = None
+
+    if delta != 0:
+        entry = StockLedger(
+            sku_id=sku_id,
+            warehouse_id=warehouse_id,
+            change=delta,
+            quantity_before=int(ledger_sum),
+            quantity_after=int(target_on_hand),
+            reason="reconciliation",
+            reference=run_id,
+            changed_by=changed_by,
+            timestamp=now,
+        )
+        db.add(entry)
+        db.flush()
+
+    if inventory is not None:
+        changed_inv = False
+        if int(inventory.quantity_on_hand) != int(target_on_hand):
+            inventory.quantity_on_hand = int(target_on_hand)
+            changed_inv = True
+        if target_reserved is not None and int(inventory.reserved_quantity or 0) != int(
+            target_reserved
+        ):
+            inventory.reserved_quantity = int(target_reserved)
+            changed_inv = True
+        if delta != 0 or changed_inv:
+            inventory.version = int(inventory.version or 0) + 1
+
+    return entry
