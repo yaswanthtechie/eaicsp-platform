@@ -16,7 +16,7 @@ type AnalyticsEventFixture = Pick<
 export const analyticsEvents: AnalyticsEventFixture[] = [
   {
     event_type: "inventory.stock.low",
-    event_version: "1.0",
+    event_version: 1,
     producer: "inventory-service",
     severity: "warning",
     trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
@@ -33,7 +33,7 @@ export const analyticsEvents: AnalyticsEventFixture[] = [
   },
   {
     event_type: "inventory.stock.low",
-    event_version: "1.0",
+    event_version: 1,
     producer: "inventory-service",
     severity: "critical",
     payload: {
@@ -48,7 +48,7 @@ export const analyticsEvents: AnalyticsEventFixture[] = [
   },
   {
     event_type: "iot.anomaly.detected",
-    event_version: "1.0",
+    event_version: 1,
     producer: "anomaly-detection-service",
     severity: "critical",
     trace_id: null,
@@ -417,3 +417,4 @@ export function startMockWebSocketServer() {
 
   console.log("Mock WebSocket server started");
 }
+

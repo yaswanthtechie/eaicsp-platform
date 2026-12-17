@@ -2,6 +2,9 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWebSocket } from "../hooks/useWebSocket";
 import { getAuthSession, refreshAuthSession, type AuthSession } from "../api/auth";
+import { zAnalyticsEventEnvelope, zAnomalyIncidentEvent } from "../api/websocketSchemas";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const authMocks = vi.hoisted(() => ({
   session: null as AuthSession | null,
@@ -21,12 +24,48 @@ interface MockSocket {
 }
 
 describe("useWebSocket", () => {
+
+  describe("anomaly.incident contract compatibility", () => {
+    const contract = JSON.parse(
+      readFileSync(
+        resolve(
+          process.cwd(),
+          "../../../contracts/events/anomaly.incident.v1.json",
+        ),
+        "utf8",
+      ),
+    ) as { examples: unknown[] };
+
+    const example = JSON.parse(
+      readFileSync(
+        resolve(
+          process.cwd(),
+          "../../../contracts/events/examples/anomaly.incident.v1.json",
+        ),
+        "utf8",
+      ),
+    ) as unknown;
+
+    it("accepts the separate anomaly.incident example fixture", () => {
+      expect(zAnomalyIncidentEvent.safeParse(example).success).toBe(true);
+    });
+
+    it.each(contract.examples)(
+      "accepts an example embedded in the event contract",
+      (contractExample) => {
+        expect(
+          zAnomalyIncidentEvent.safeParse(contractExample).success,
+        ).toBe(true);
+      },
+    );
+  });
+
   let sockets: MockSocket[];
 
   const stockLowEvent = {
     event_id: "b9c51ff8-45e0-40e1-95eb-3fa5bf237075",
     event_type: "inventory.stock.low",
-    event_version: "1.0",
+    event_version: 1,
     occurred_at: "2026-10-15T10:14:22.481203+00:00",
     producer: "inventory-service",
     payload: {
@@ -57,6 +96,39 @@ describe("useWebSocket", () => {
       anomaly_count: 1,
     },
   };
+
+  it("accepts unknown state and severity values", () => {
+    const futureEvent = {
+      ...incidentEvent,
+      payload: {
+        ...incidentEvent.payload,
+        state: "acknowledged",
+        severity: "critical",
+      },
+    };
+
+    expect(zAnomalyIncidentEvent.safeParse(futureEvent).success).toBe(true);
+  });
+
+  describe("analytics event version validation", () => {
+    it("accepts numeric event_version 1", () => {
+      expect(
+        zAnalyticsEventEnvelope.safeParse(stockLowEvent).success,
+      ).toBe(true);
+    });
+
+    it.each(["1", "1.0"])(
+      "rejects string event_version %s",
+      (version) => {
+        expect(
+          zAnalyticsEventEnvelope.safeParse({
+            ...stockLowEvent,
+            event_version: version,
+          }).success,
+        ).toBe(false);
+      },
+    );
+  });
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -663,3 +735,4 @@ describe("useWebSocket", () => {
     expect(result.current.failed).toBe(false);
   });
 });
+

@@ -2434,6 +2434,41 @@ export type RejectStockAdjustmentRouteApiV1InventoryAdjustmentsAdjustmentIdRejec
 
 export type RejectStockAdjustmentRouteApiV1InventoryAdjustmentsAdjustmentIdRejectPostResponse = RejectStockAdjustmentRouteApiV1InventoryAdjustmentsAdjustmentIdRejectPostResponses[keyof RejectStockAdjustmentRouteApiV1InventoryAdjustmentsAdjustmentIdRejectPostResponses];
 
+export type HandleHttpGetApiV1InventoryGraphqlGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/inventory/graphql';
+};
+
+export type HandleHttpGetApiV1InventoryGraphqlGetErrors = {
+    /**
+     * Not found if GraphiQL or query via GET are not enabled.
+     */
+    404: unknown;
+};
+
+export type HandleHttpGetApiV1InventoryGraphqlGetResponses = {
+    /**
+     * The GraphiQL integrated development environment.
+     */
+    200: unknown;
+};
+
+export type HandleHttpPostApiV1InventoryGraphqlPostData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/inventory/graphql';
+};
+
+export type HandleHttpPostApiV1InventoryGraphqlPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
 export type GetAllInventoryRouteApiV1InventoryGetData = {
     body?: never;
     path?: never;

@@ -10,7 +10,74 @@ export type WarehouseId = string;
 
 export type IncidentId = string;
 
+/**
+ * One anomaly day: the 12 hex characters of its incident id and the day. Stable when a detection run is repeated.
+ *
+ */
+export type AnomalyId = string;
+
 export type Severity = 'low' | 'medium' | 'high';
+
+/**
+ * true_issue: a real problem worth the alert. expected: a real movement that needed no alert (for example a planned promotion). false_alarm: nothing unusual happened.
+ *
+ */
+export type FeedbackLabel = 'true_issue' | 'expected' | 'false_alarm';
+
+export type Detector = 'sales' | 'shipment_delay' | 'systemic';
+
+export type FeedbackRequest = {
+    label: FeedbackLabel;
+    note?: string | null;
+    /**
+     * Who labelled it; not blank
+     */
+    labelled_by: string;
+};
+
+export type FeedbackVersion = {
+    label: FeedbackLabel;
+    note: string | null;
+    labelled_by: string;
+    revision: number;
+    labelled_at: string;
+};
+
+export type FeedbackSaved = {
+    anomaly_id: AnomalyId;
+    /**
+     * False when the anomaly already had exactly this label
+     */
+    changed: boolean;
+    current: FeedbackVersion;
+};
+
+export type FeedbackDetail = {
+    anomaly_id: AnomalyId;
+    current: FeedbackVersion | null;
+    /**
+     * Every version, newest first
+     */
+    history: Array<FeedbackVersion>;
+};
+
+export type FeedbackSummary = {
+    /**
+     * The product file column used as the class
+     */
+    class_column: string;
+    items: Array<{
+        detector: Detector;
+        product_class: string | null;
+        counts: {
+            true_issue: number;
+            expected: number;
+            false_alarm: number;
+        };
+        total: number;
+        precision: number | null;
+    }>;
+};
 
 /**
  * spike or drop: sales far above or below expected for one SKU at one warehouse. shipment_delay: a carrier or a lane delivering later than its normal pattern. systemic: a whole warehouse or category whose SKUs moved together (R16-K6).
@@ -62,6 +129,7 @@ export type Subject = {
 };
 
 export type Anomaly = Subject & {
+    anomaly_id?: AnomalyId;
     incident_id: IncidentId;
     /**
      * The anomaly day (for a shipment delay, the Monday of the week)
@@ -134,6 +202,7 @@ export type IncidentPage = {
 };
 
 export type IncidentDay = {
+    anomaly_id?: AnomalyId;
     day: string;
     severity: Severity;
     /**
@@ -164,6 +233,12 @@ export type ValidationError = {
         [key: string]: unknown;
     }>;
 };
+
+/**
+ * Id of one anomaly day, ANM-<12 hex of the incident>-<YYYYMMDD>, as returned by GET /api/v1/anomalies
+ *
+ */
+export type AnomalyId2 = AnomalyId;
 
 /**
  * Page size
@@ -364,3 +439,137 @@ export type GetIncidentResponses = {
 };
 
 export type GetIncidentResponse = GetIncidentResponses[keyof GetIncidentResponses];
+
+export type GetAnomalyFeedbackData = {
+    body?: never;
+    path: {
+        /**
+         * Id of one anomaly day, ANM-<12 hex of the incident>-<YYYYMMDD>, as returned by GET /api/v1/anomalies
+         *
+         */
+        anomaly_id: AnomalyId;
+    };
+    query?: never;
+    url: '/api/v1/anomalies/{anomaly_id}/feedback';
+};
+
+export type GetAnomalyFeedbackErrors = {
+    /**
+     * Missing, invalid, revoked or expired service API key
+     */
+    401: Error;
+    /**
+     * Valid service API key, but the calling service may not read the history
+     */
+    403: Error;
+    /**
+     * No anomaly with this id
+     */
+    404: Error;
+    /**
+     * The authentication service or the history database is not available
+     */
+    503: Error;
+};
+
+export type GetAnomalyFeedbackError = GetAnomalyFeedbackErrors[keyof GetAnomalyFeedbackErrors];
+
+export type GetAnomalyFeedbackResponses = {
+    /**
+     * The label and its history
+     */
+    200: FeedbackDetail;
+};
+
+export type GetAnomalyFeedbackResponse = GetAnomalyFeedbackResponses[keyof GetAnomalyFeedbackResponses];
+
+export type SetAnomalyFeedbackData = {
+    body: FeedbackRequest;
+    path: {
+        /**
+         * Id of one anomaly day, ANM-<12 hex of the incident>-<YYYYMMDD>, as returned by GET /api/v1/anomalies
+         *
+         */
+        anomaly_id: AnomalyId;
+    };
+    query?: never;
+    url: '/api/v1/anomalies/{anomaly_id}/feedback';
+};
+
+export type SetAnomalyFeedbackErrors = {
+    /**
+     * Missing, invalid, revoked or expired service API key
+     */
+    401: Error;
+    /**
+     * Valid key, but the calling service may not label anomalies
+     */
+    403: Error;
+    /**
+     * No anomaly with this id
+     */
+    404: Error;
+    /**
+     * The body is not valid (unknown label or field, missing or blank labelled_by, text too long)
+     */
+    422: ValidationError;
+    /**
+     * The authentication service or the history database is not available
+     */
+    503: Error;
+};
+
+export type SetAnomalyFeedbackError = SetAnomalyFeedbackErrors[keyof SetAnomalyFeedbackErrors];
+
+export type SetAnomalyFeedbackResponses = {
+    /**
+     * The label was changed, or already was this
+     */
+    200: FeedbackSaved;
+    /**
+     * The first label of this anomaly
+     */
+    201: FeedbackSaved;
+};
+
+export type SetAnomalyFeedbackResponse = SetAnomalyFeedbackResponses[keyof SetAnomalyFeedbackResponses];
+
+export type GetFeedbackSummaryData = {
+    body?: never;
+    path?: never;
+    query?: {
+        detector?: Detector;
+        product_class?: string;
+    };
+    url: '/api/v1/anomalies/feedback/summary';
+};
+
+export type GetFeedbackSummaryErrors = {
+    /**
+     * Missing, invalid, revoked or expired service API key
+     */
+    401: Error;
+    /**
+     * Valid service API key, but the calling service may not read the history
+     */
+    403: Error;
+    /**
+     * A query parameter is not valid (unknown type, bad ID format, bad date, limit out of range, date_from after date_to)
+     */
+    422: ValidationError;
+    /**
+     * The authentication service or the history database is not available
+     */
+    503: Error;
+};
+
+export type GetFeedbackSummaryError = GetFeedbackSummaryErrors[keyof GetFeedbackSummaryErrors];
+
+export type GetFeedbackSummaryResponses = {
+    /**
+     * One row per detector and product class that has labels
+     */
+    200: FeedbackSummary;
+};
+
+export type GetFeedbackSummaryResponse = GetFeedbackSummaryResponses[keyof GetFeedbackSummaryResponses];

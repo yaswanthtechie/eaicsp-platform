@@ -8,11 +8,74 @@ export const zWarehouseId = z.string().regex(/^WH-[A-Z]{3}-[0-9]{2}$/);
 
 export const zIncidentId = z.string().regex(/^INC-[0-9a-f]{12}$/);
 
+/**
+ * One anomaly day: the 12 hex characters of its incident id and the day. Stable when a detection run is repeated.
+ *
+ */
+export const zAnomalyId = z.string().regex(/^ANM-[0-9a-f]{12}-[0-9]{8}$/);
+
 export const zSeverity = z.enum([
     'low',
     'medium',
     'high'
 ]);
+
+/**
+ * true_issue: a real problem worth the alert. expected: a real movement that needed no alert (for example a planned promotion). false_alarm: nothing unusual happened.
+ *
+ */
+export const zFeedbackLabel = z.enum([
+    'true_issue',
+    'expected',
+    'false_alarm'
+]);
+
+export const zDetector = z.enum([
+    'sales',
+    'shipment_delay',
+    'systemic'
+]);
+
+export const zFeedbackRequest = z.object({
+    label: zFeedbackLabel,
+    note: z.string().max(1000).nullish(),
+    labelled_by: z.string().min(1).max(128)
+});
+
+export const zFeedbackVersion = z.object({
+    label: zFeedbackLabel,
+    note: z.string().nullable(),
+    labelled_by: z.string(),
+    revision: z.int().gte(1),
+    labelled_at: z.iso.datetime()
+});
+
+export const zFeedbackSaved = z.object({
+    anomaly_id: zAnomalyId,
+    changed: z.boolean(),
+    current: zFeedbackVersion
+});
+
+export const zFeedbackDetail = z.object({
+    anomaly_id: zAnomalyId,
+    current: zFeedbackVersion.nullable(),
+    history: z.array(zFeedbackVersion)
+});
+
+export const zFeedbackSummary = z.object({
+    class_column: z.string(),
+    items: z.array(z.object({
+        detector: zDetector,
+        product_class: z.string().nullable(),
+        counts: z.object({
+            true_issue: z.int().gte(0),
+            expected: z.int().gte(0),
+            false_alarm: z.int().gte(0)
+        }),
+        total: z.int().gte(0),
+        precision: z.number().gte(0).lte(1).nullable()
+    }))
+});
 
 /**
  * spike or drop: sales far above or below expected for one SKU at one warehouse. shipment_delay: a carrier or a lane delivering later than its normal pattern. systemic: a whole warehouse or category whose SKUs moved together (R16-K6).
@@ -66,6 +129,7 @@ export const zSubject = z.object({
 });
 
 export const zAnomaly = zSubject.and(z.object({
+    anomaly_id: zAnomalyId.optional(),
     incident_id: zIncidentId,
     day: z.iso.date(),
     severity: zSeverity,
@@ -104,6 +168,7 @@ export const zIncidentPage = z.object({
 });
 
 export const zIncidentDay = z.object({
+    anomaly_id: zAnomalyId.optional(),
     day: z.iso.date(),
     severity: zSeverity,
     systemic_incident_id: zIncidentId.nullish(),
@@ -126,6 +191,12 @@ export const zValidationError = z.object({
         z.array(z.record(z.string(), z.unknown()))
     ])
 });
+
+/**
+ * Id of one anomaly day, ANM-<12 hex of the incident>-<YYYYMMDD>, as returned by GET /api/v1/anomalies
+ *
+ */
+export const zAnomalyId2 = zAnomalyId;
 
 /**
  * Page size
@@ -179,3 +250,33 @@ export const zGetIncidentPath = z.object({
  * The incident with its anomaly days
  */
 export const zGetIncidentResponse = zIncidentDetail;
+
+export const zGetAnomalyFeedbackPath = z.object({
+    anomaly_id: zAnomalyId
+});
+
+/**
+ * The label and its history
+ */
+export const zGetAnomalyFeedbackResponse = zFeedbackDetail;
+
+export const zSetAnomalyFeedbackBody = zFeedbackRequest;
+
+export const zSetAnomalyFeedbackPath = z.object({
+    anomaly_id: zAnomalyId
+});
+
+/**
+ * The label was changed, or already was this
+ */
+export const zSetAnomalyFeedbackResponse = zFeedbackSaved;
+
+export const zGetFeedbackSummaryQuery = z.object({
+    detector: zDetector.optional(),
+    product_class: z.string().min(1).max(64).optional()
+});
+
+/**
+ * One row per detector and product class that has labels
+ */
+export const zGetFeedbackSummaryResponse = zFeedbackSummary;

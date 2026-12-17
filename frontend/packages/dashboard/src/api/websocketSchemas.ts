@@ -1,8 +1,6 @@
 import { z } from "zod";
 import {
   zIncidentId,
-  zIncidentState,
-  zSeverity,
   zSkuId,
   zWarehouseId,
 } from "./generated/anomaly-detection/zod.gen";
@@ -11,11 +9,7 @@ const uuidV4 = z.string().regex(
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
 );
 
-const eventVersionSchema = z.union([
-  z.literal(1),
-  z.literal("1"),
-  z.literal("1.0"),
-]);
+const eventVersionSchema = z.literal(1);
 
 // Standard analytics event envelope.
 export const zAnalyticsEventEnvelope = z
@@ -58,8 +52,8 @@ const zAnomalyIncidentPayload = z
   .object({
     incident_id: zIncidentId,
     type: z.string().min(1),
-    state: zIncidentState,
-    severity: zSeverity,
+    state: z.string().min(1),
+    severity: z.string().min(1),
     first_seen: z.iso.date(),
     last_seen: z.iso.date(),
     anomaly_count: z.int().gte(1),
