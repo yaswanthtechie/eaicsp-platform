@@ -1,0 +1,80 @@
+{
+  "method": "absolute_residual_split_conformal",
+  "calibration_fold": 2,
+  "calibration_cutoff": "2026-08-05",
+  "class_thresholds": {
+    "volume_median": 58.238434163701065,
+    "cv_median": 0.20764970730277232
+  },
+  "intervals_by_class": {
+    "low_stable": {
+      "1-7": {
+        "sample_count": 7,
+        "radius_80": 12.893864524418639,
+        "radius_95": 12.893864524418639
+      },
+      "8-14": {
+        "sample_count": 7,
+        "radius_80": 15.218073761150379,
+        "radius_95": 15.218073761150379
+      },
+      "15-28": {
+        "sample_count": 14,
+        "radius_80": 15.912711014207346,
+        "radius_95": 17.46386115590088
+      }
+    },
+    "low_variable": {
+      "1-7": {
+        "sample_count": 28,
+        "radius_80": 9.098250844989337,
+        "radius_95": 11.440294260694436
+      },
+      "8-14": {
+        "sample_count": 28,
+        "radius_80": 11.677017660465111,
+        "radius_95": 22.24167915695638
+      },
+      "15-28": {
+        "sample_count": 56,
+        "radius_80": 9.68643628080875,
+        "radius_95": 18.83943733750084
+      }
+    },
+    "high_stable": {
+      "1-7": {
+        "sample_count": 35,
+        "radius_80": 16.511200532690538,
+        "radius_95": 57.747186119282674
+      },
+      "8-14": {
+        "sample_count": 35,
+        "radius_80": 18.372910730302124,
+        "radius_95": 44.52523387153062
+      },
+      "15-28": {
+        "sample_count": 70,
+        "radius_80": 20.279953884127494,
+        "radius_95": 39.38194836188973
+      }
+    },
+    "high_variable": {
+      "1-7": {
+        "sample_count": 14,
+        "radius_80": 11.909313470732016,
+        "radius_95": 16.349199243129448
+      },
+      "8-14": {
+        "sample_count": 14,
+        "radius_80": 18.986465401381125,
+        "radius_95": 21.71106214330854
+      },
+      "15-28": {
+        "sample_count": 28,
+        "radius_80": 26.560090192192064,
+        "radius_95": 51.77329402347986
+      }
+    }
+  },
+  "test_fold": 3
+}

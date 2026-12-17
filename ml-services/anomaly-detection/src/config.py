@@ -361,3 +361,28 @@ TUNING_EXPERIMENT = "sales-anomaly-threshold-tuning"
 TUNING_CACHE_FILE = (
     Path(__file__).resolve().parents[1] / "output" / "tuned_thresholds.json"
 )
+
+# Anomaly detection at client scale (R16-K8, src/scale_runner.py). Design
+# values: the numbers measured on the benchmark are in the README.
+# The context a v1 series needs to score a new day exactly: the 8 same-weekday
+# lags (56 days) plus the days an incident can reach back to (RUN_GAP_DAYS).
+SCALE_CONTEXT_DAYS = LOOKBACK_WEEKS * 7 + RUN_GAP_DAYS
+# Where the per-series state lives (one folder per detector; not committed).
+SCALE_STATE_DIR_ENV = "ANOMALY_SCALE_STATE_DIR"
+SCALE_STATE_DIR_DEFAULT = "output/scale_state"
+# Worker processes for the series. 0 means one per CPU core, at most 8.
+SCALE_WORKERS_ENV = "ANOMALY_SCALE_WORKERS"
+SCALE_WORKERS_DEFAULT = 0
+SCALE_WORKERS_MAX_AUTO = 8
+# The memory the whole run (this process plus the workers) may use, in MB. The
+# chunk size and the worker count are chosen to stay below it; a run that
+# still goes over stops after the shard that did it and can be resumed.
+SCALE_MEMORY_LIMIT_ENV = "ANOMALY_SCALE_MEMORY_LIMIT_MB"
+SCALE_MEMORY_LIMIT_MB_DEFAULT = 4096
+# Series are spread over this many shards (by a hash of product and
+# warehouse). Fixed when the state is created; more shards = less memory per
+# worker.
+SCALE_SHARDS = 64
+# Fewest and most CSV rows read at once.
+SCALE_CHUNK_ROWS_MIN = 50_000
+SCALE_CHUNK_ROWS_MAX = 1_000_000

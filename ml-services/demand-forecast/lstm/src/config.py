@@ -47,3 +47,23 @@ GLOBAL_NUM_LAYERS = 2
 GLOBAL_DROPOUT = 0.2
 GLOBAL_EPOCHS = 50
 GLOBAL_PATIENCE = 8
+
+# R16-U2 class-weighted ensemble (Uday, issue #441).
+U2_MODEL_NAMES = ("prophet", "xgboost", "lstm")
+U2_PRODUCT_CLASSES = ("low_stable", "low_variable", "high_stable", "high_variable")
+U2_CLASS_SPLIT = "median"
+U2_HORIZON = 28
+U2_LOOKBACK = 45
+U2_EPOCHS = 10
+U2_PATIENCE = 3
+U2_INTERVAL_LEVELS = (0.80, 0.95)
+U2_INTERVAL_BUCKETS = ((1, 7), (8, 14), (15, 28))
+U2_SIGNATURE_INTERVAL_LEVEL = 0.80
+U2_PROPHET_YEARLY_SEASONALITY = False
+U2_XGB_PARAMS = {
+    "n_estimators": 250,
+    "max_depth": 4,
+    "learning_rate": 0.04,
+    "subsample": 0.9,
+    "colsample_bytree": 0.9,
+}
