@@ -3009,6 +3009,84 @@ It builds synthetic series with false alarms just above the default threshold an
 - Restoring can publish alerts that the tuned set held back, if they are inside `--last-days`.
 - There is no labelling screen yet (a separate frontend issue), and the gateway route is #485.
 
+# Round 16 - Anomaly detection at client scale (#494)
+
+The client has thousands of SKUs in many warehouses and sends new data every week. `src/scale_runner.py` runs the same detectors (v1 and v2) on a load of new days only, in parallel, within a memory limit, and can resume a run that stopped halfway.
+
+## Run it
+
+    # first load, or a full re-run (throws the saved state away)
+    python -m src.scale_runner --input <sales.csv or folder> --last-days 7 --events-log output/events.jsonl --no-kafka --full
+
+    # every week: only the new days are read, scored and published
+    python -m src.scale_runner --input <the weekly file> --last-days 7 --events-log output/events.jsonl --no-kafka
+
+| Flag / setting | Meaning |
+|---|---|
+| `--state-dir`, `ANOMALY_SCALE_STATE_DIR` | where each series keeps its state (default `output/scale_state`) |
+| `--workers`, `ANOMALY_SCALE_WORKERS` | worker processes; 0 (default) = one per core, at most 8 |
+| `--memory-limit-mb`, `ANOMALY_SCALE_MEMORY_LIMIT_MB` | memory for the whole run, default 4096 (see below) |
+| `--full` | score every day again; the state is rebuilt from this input |
+| `--shards` | number of shards when the state is created (default 64) |
+| `--dry-run` | score and report; no state, ledger or event is written |
+| `--ledger`, `--last-days`, `--publish-all`, `--events-log`, `--no-kafka`, `--incidents`, `--incident-events-log`, `--results-out` | the same as `src/sales_anomaly_batch.py` |
+
+The input is the client format (`date,sku_id,warehouse_id,quantity_sold,unit_price`; the same column names as the batch job accept).
+
+## How a load works
+
+1. **Read.** The CSV is read in chunks (sized from the memory limit) and the rows are written to one staging file per shard. A series belongs to a shard by a hash of product and warehouse. Rows with a bad date, quantity or id are dropped, as in the batch job.
+2. **Only new days.** Each warehouse has a watermark, the last day loaded. Rows of that day or earlier are ignored and counted (`already loaded`), so loading a file twice changes nothing. Days between two loads that a warehouse did not send are gaps (not zero sales), as in the batch job.
+3. **Score.** A process pool scores the shards. Each series loads its saved state, adds the new days (zero where its warehouse sent rows that day, a gap otherwise), scores them and saves its state.
+4. **Publish.** The flagged days go through `sales_anomaly_batch.run()`: ledger, `--last-days`, incident events with `--incidents`.
+5. **Commit.** Only now the new state replaces the old one (one `manifest.json` renamed into place).
+
+**What a series keeps.** For v1, the last 63 days (the 56 days of the baseline plus the 7 days an incident can reach back) and how many distinct days it has had. The new days are scored together with that context by the same functions as a full run, and only the new days are kept, so a day's score and incident start are exactly those of a full run. A series with fewer than 56 days of data keeps what it has and is scored, from its first day, in the load in which it gets long enough. For v2 the state is the whole history of the series (its yearly factor and festival lifts need it): the result is exact too, but a v2 load is not cheaper than a full run.
+
+## Resume
+
+An unfinished run is kept in `<state>/run`. Run the same command again:
+
+- shards that finished are not scored again (each shard writes its result, then a stats file; the stats file means finished);
+- events go through the ledger as before (`pending` before sending, `confirmed` after), so a replay re-uses the same `event_id` and never sends a confirmed one again;
+- the state is committed after the events were sent, so a crash cannot lose an alert: the days are scored again on the resume and the ledger recognises what was already sent;
+- a run for other input or settings drops the unfinished one with a warning (nothing of it was committed).
+
+A run that goes over the memory limit stops after the shard that did it, with a message, and is resumed the same way (raise `--memory-limit-mb` or lower `--workers`).
+
+## Memory
+
+The chunk size is a quarter of the limit divided by about 500 bytes a row; the worker count is lowered until `150 MB + 4 x the biggest shard` per worker fits; and after each shard the memory of this process plus the workers is checked against the limit. These are estimates from the benchmark, not a hard cap: the operating system is not asked to enforce the limit.
+
+## Benchmark (`python -m src.scale_benchmark --workdir output/scale_benchmark`)
+
+It generates the data (`src/scale_generator.py`, client format, seed model of `data-platform/seed/demand.py`, planted spikes and drops and warehouse feed gaps, all synthetic and from `--seed`), then times a full run, one new week and the same week again. `--verify-skus N` also compares the flags of N SKUs with `src.sales_anomaly.detect` over the whole history. Measured on a 2-core, 8 GB sandbox (Linux, Python 3.13, pandas 3.0.6), 5,000 SKUs x 20 warehouses = 100,000 series:
+
+| Run | Rows | Time | Peak memory (all processes) |
+|---|---|---|---|
+| Full run, 730 days | 72,800,000 | 110 s (read 59 s, score 48 s, publish and commit 2 s) | 786 MB (limit 4,096) |
+| Same, `--memory-limit-mb 1000` | 72,800,000 | 108 s | 707 MB |
+| One new week (7 days) | 700,000 | 25 s (score 24 s) | 664 MB |
+| The same week again | 700,000 | 1.1 s, nothing scored | 649 MB |
+
+The old single-process v1 run (table under "Runtime", 3,000 series) took about 9.9 s on another machine, which is about 330 s for 100,000 series; the new full run is 110 s on this machine. The state of the 100,000 series is 58 MB. Targets I set: a full run of 73M rows in under 15 minutes and under 4 GB, and a weekly load in under 2 minutes. They are design values for a 2-core machine; the client's machine will differ, so run the benchmark there.
+
+Exactness is tested (`tests/test_scale_runner.py`: incremental loads equal one full run equal `detect()`, for v1 and v2, including feed gaps, a series that starts late and an incident that spans two loads) and checked on the benchmark data: 100 SKUs x 20 warehouses (2,000 series, 737 days, 3,252 flagged days) are identical between the incremental runs and the plain detector.
+
+## Tests
+
+`tests/test_scale_runner.py` (synthetic data): incremental equals full, parallel equals single worker (results and saved state), resume after a crash in scoring, resume after a broker failure without a duplicate event, a crash after the commit, dry run, memory limit and worker planning, bad rows and column aliases, incident tracking, the generator, the command line.
+
+## Not done / limits
+
+- **Not in this path:** the systemic pass (R16-K6), tuned thresholds (R16-K7), causes from inventory (R16-K2) and the drift check. They need the whole sales frame; use `src/sales_anomaly_batch.py` for those. `run()` refuses them when scores are passed in.
+- v2 keeps the whole history per series, so a v2 load is exact but not faster than a full run, and its state is larger (the tail of every series). It is tested on small data only; the benchmark is v1.
+- A late correction (a row for a day already loaded) is ignored. Correcting history needs `--full`.
+- Changing the detector version needs `--full`; the number of shards is fixed when the state is created.
+- The memory limit is checked, not enforced by the operating system (see above). The memory check on Windows uses the Windows API and could not be tested here.
+- The numbers above are from one 2-core sandbox, and the data has about 2 flagged days per 1,000, so the work per row on the client's data may differ.
+- The state is files in a folder, not tables in Postgres: one process at a time may use a state folder (there is no lock yet). The incident tables are as before.
+
 ---
 
 # Future Improvements
