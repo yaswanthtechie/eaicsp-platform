@@ -220,6 +220,26 @@ class PublishedLedger:
         self._pending.pop(key, None)
         self._write({"key": key, "status": "skipped"})
 
+    def skip_many(self, keys):
+        """skip() for many keys with one sync to disk."""
+
+        keys = list(keys)
+
+        if not keys:
+            return
+
+        for key in keys:
+            self._skipped.add(key)
+            self._pending.pop(key, None)
+
+        self._file.write(
+            "".join(
+                json.dumps({"key": key, "status": "skipped"}) + "\n" for key in keys
+            )
+        )
+        self._file.flush()
+        os.fsync(self._file.fileno())
+
     def replace(self, key):
         """Record a default first day that a later first day stands in for."""
 
@@ -487,6 +507,9 @@ def run(
     systemic=True,
     systemic_settings=None,
     tuned=None,
+    scores=None,
+    as_of=None,
+    data_range=None,
 ):
     """
     Detect anomalies in sales and publish the new ones.
@@ -532,10 +555,35 @@ def run(
     tuned (R16-K7) is (thresholds, {product: class}): the SKU alerts of each
     class are judged with its tuned thresholds, which only ever remove flags.
     The systemic pass still sees the default flags.
+
+    scores (R16-K8) are scores that are already computed, so detect() is not
+    called: the client-scale runner (src/scale_runner.py) scores the series in
+    parallel and passes only the flagged days. as_of is the last day scored
+    and data_range the (first, last) day of the data, as YYYY-MM-DD strings,
+    because the frame no longer holds every day. That path has no sales frame,
+    so the systemic pass, tuned thresholds, causes and the drift check are
+    not available with it.
     """
 
-    scores, _ = detect(sales)
+    if scores is None:
+        scores, _ = detect(sales)
+    else:
+        if as_of is None:
+            raise ValueError("as_of (the last day scored) is needed with scores.")
+
+        if (
+            systemic
+            or tuned is not None
+            or on_hand is not None
+            or reference is not None
+        ):
+            raise ValueError(
+                "With scores given there is no sales frame: use systemic=False and "
+                "no tuned, on_hand or reference."
+            )
+
     default_scores = scores
+    as_of = pd.Timestamp(as_of) if as_of is not None else scores["date"].max()
 
     if tuned is not None:
         scores = apply_thresholds(scores, *tuned)
@@ -585,7 +633,7 @@ def run(
             systemic_tracking = sales_incidents.track(
                 incident_engine,
                 systemic_found,
-                scores["date"].max(),
+                as_of,
                 publisher=incident_publisher,
                 last_days=last_days,
                 dry_run=dry_run,
@@ -608,7 +656,7 @@ def run(
     )
     incidents = anomalies[anomalies["run_start"].astype(bool)]
 
-    data_start, data_end = date_range(scores["date"])
+    data_start, data_end = data_range or date_range(scores["date"])
 
     summary = {
         "incidents": len(incidents),
@@ -659,7 +707,7 @@ def run(
             summary["incident_tracking"] = sales_incidents.track(
                 incident_engine,
                 anomalies,
-                scores["date"].max(),
+                as_of,
                 publisher=incident_publisher,
                 last_days=last_days,
                 dry_run=dry_run,
@@ -675,7 +723,9 @@ def run(
     cutoff = None
 
     if last_days is not None:
-        cutoff = scores["date"].max() - timedelta(days=last_days - 1)
+        cutoff = as_of - timedelta(days=last_days - 1)
+
+    to_skip = []
 
     for row in incidents.sort_values(["date", "product", "warehouse"]).itertuples():
         if not (
@@ -716,7 +766,7 @@ def run(
             summary["outside_window"] += 1
 
             if not dry_run:
-                ledger.skip(key)
+                to_skip.append(key)
 
             continue
 
@@ -758,6 +808,10 @@ def run(
 
         if cause in summary["causes"]:
             summary["causes"][cause] += 1
+
+    # One write for all the old ones: a first run over two years of history
+    # skips hundreds of thousands, and each ledger line is synced to disk.
+    ledger.skip_many(to_skip)
 
     return summary
 
