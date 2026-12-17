@@ -400,9 +400,9 @@ paths:
       tags:
       - Reports
       summary: Get near-expiry stock lots report (R16-B10)
-      description: Returns paginated stock lots expiring within `days` (defaults to
-        NEAR_EXPIRY_DAYS from config) and records a single `inventory.stock.expiring`
-        outbox event per lot entering the near-expiry window.
+      description: Read-only paginated report of stock lots expiring within `days`
+        (defaults to NEAR_EXPIRY_DAYS from config). `inventory.stock.expiring` events
+        are emitted separately by the scheduled near-expiry worker using NEAR_EXPIRY_DAYS.
       operationId: near_expiry_report_api_v1_inventory_reports_near_expiry_get
       security:
       - HTTPBearer: []

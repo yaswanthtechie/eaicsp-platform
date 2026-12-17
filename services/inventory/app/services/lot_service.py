@@ -24,10 +24,10 @@ class InsufficientLotStockError(ValueError):
 
 
 def is_lot_expired(lot: StockLot, *, as_of_date: date | None = None) -> bool:
-    """Return True when the lot has an expiry_date strictly before `as_of_date`."""
+    """Return True when the lot has an expiry_date strictly before `as_of_date` (UTC)."""
     if lot.expiry_date is None:
         return False
-    today = as_of_date or date.today()
+    today = as_of_date or datetime.now(UTC).date()
     return lot.expiry_date < today
 
 
@@ -282,7 +282,7 @@ def allocate_lots_for_reservation(
     Returns created ReservationLotAllocation rows, or [] if the SKU does not
     track expiry and has no lots yet (backward compatibility for legacy seeded tests).
     """
-    today = as_of_date or date.today()
+    today = as_of_date or datetime.now(UTC).date()
     lots = _lock_lots_fefo(db, inventory.sku_id, inventory.warehouse_id)
     tracks_expiry = _product_tracks_expiry(db, inventory.sku_id)
 
@@ -442,7 +442,7 @@ def consume_lots_fefo(
     if quantity <= 0:
         raise ValueError("Quantity must be greater than zero")
 
-    today = as_of_date or date.today()
+    today = as_of_date or datetime.now(UTC).date()
     lots = _lock_lots_fefo(db, inventory.sku_id, inventory.warehouse_id)
     tracks_expiry = _product_tracks_expiry(db, inventory.sku_id)
 
@@ -539,20 +539,19 @@ def list_lots(
 def emit_near_expiry_events(
     *,
     db: Session,
-    days: int | None = None,
     as_of_date: date | None = None,
     commit: bool = True,
 ) -> int:
     """
-    Scan lots inside the near-expiry window and emit `inventory.stock.expiring`
-    once per lot (idempotent across re-runs via `near_expiry_notified_at`).
-    Returns the number of events newly emitted.
+    Scan lots inside the configured `settings.NEAR_EXPIRY_DAYS` window and emit
+    `inventory.stock.expiring` once per lot (idempotent across re-runs via
+    `near_expiry_notified_at`). Returns the number of events newly emitted.
     """
-    window_days = settings.NEAR_EXPIRY_DAYS if days is None else int(days)
+    window_days = int(settings.NEAR_EXPIRY_DAYS)
     if window_days <= 0:
-        raise ValueError("days must be greater than zero")
+        raise ValueError("NEAR_EXPIRY_DAYS must be greater than zero")
 
-    today = as_of_date or date.today()
+    today = as_of_date or datetime.now(UTC).date()
     cutoff = today + timedelta(days=window_days)
     now = datetime.now(UTC)
 
@@ -605,22 +604,15 @@ def get_near_expiry_report(
     as_of_date: date | None = None,
 ) -> dict[str, Any]:
     """
-    Return paginated lots expiring within `days` (default `settings.NEAR_EXPIRY_DAYS`),
-    and emit `inventory.stock.expiring` once for any lot newly entering the window.
+    Read-only paginated report of stock lots expiring within `days`
+    (defaults to `settings.NEAR_EXPIRY_DAYS`). Never writes or emits events.
     """
     window_days = settings.NEAR_EXPIRY_DAYS if days is None else int(days)
     if window_days <= 0:
         raise ValueError("days must be greater than zero")
 
-    today = as_of_date or date.today()
+    today = as_of_date or datetime.now(UTC).date()
     cutoff = today + timedelta(days=window_days)
-
-    emit_near_expiry_events(
-        db=db,
-        days=window_days,
-        as_of_date=today,
-        commit=True,
-    )
 
     query = db.query(StockLot).filter(
         StockLot.expiry_date.isnot(None),

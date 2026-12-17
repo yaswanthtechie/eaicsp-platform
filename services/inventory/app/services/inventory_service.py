@@ -1143,3 +1143,106 @@ def what_if_simulation(
         ),
         "details": result,
     }
+
+
+def decrement_stock(
+    db: Session,
+    *,
+    sku_id: str,
+    warehouse_id: str,
+    quantity: int,
+) -> Inventory:
+    """
+    Decrement stock for a SKU/warehouse under row lock: expires stale holds,
+    consumes FIFO cost layers, consumes lots FEFO (or legacy stock when no lots
+    exist for non-expiry products), increments version, records low-stock event,
+    and triggers automatic draft PO check after commit.
+    """
+    from app.services.reservation_service import (
+        InsufficientAvailableStockError,
+        ensure_available_stock,
+    )
+
+    if quantity <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Quantity must be greater than zero",
+        )
+
+    try:
+        item = (
+            db.query(Inventory)
+            .filter(
+                Inventory.sku_id == sku_id,
+                Inventory.warehouse_id == warehouse_id,
+            )
+            .with_for_update()
+            .first()
+        )
+        if item is None:
+            raise HTTPException(status_code=404, detail="Inventory not found")
+
+        try:
+            ensure_available_stock(db=db, inventory=item, quantity=quantity)
+        except InsufficientAvailableStockError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+        consumed_layers = consume_cost_layers(
+            db=db,
+            sku_id=sku_id,
+            warehouse_id=warehouse_id,
+            quantity=quantity,
+        )
+        consumed_quantity = sum(
+            layer_quantity for layer_quantity, _unit_cost in consumed_layers
+        )
+        uncosted_quantity = quantity - consumed_quantity
+        if uncosted_quantity > 0:
+            logger.warning(
+                "Decrement of %s units of %s at %s exceeded available cost layers "
+                "by %s units; valuation for this SKU is incomplete until stock is "
+                "received against a PO.",
+                quantity,
+                sku_id,
+                warehouse_id,
+                uncosted_quantity,
+            )
+
+        old_quantity = int(item.quantity_on_hand)
+        try:
+            consumed_lots = consume_lots_fefo(
+                db=db,
+                inventory=item,
+                quantity=quantity,
+                reason="decrement",
+            )
+        except InsufficientLotStockError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+        if consumed_lots is None:
+            apply_stock_change(
+                db=db,
+                inventory=item,
+                delta=-quantity,
+                reason="decrement",
+            )
+
+        item.version += 1
+        check_and_record_low_stock(db=db, item=item, previous_quantity=old_quantity)
+
+        db.commit()
+        db.refresh(item)
+        invalidate_inventory_cache(sku_id, warehouse_id, version=item.version)
+
+        try:
+            generate_draft_po_if_required(db=db, inventory=item)
+        except ValueError:
+            pass
+
+        return item
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise

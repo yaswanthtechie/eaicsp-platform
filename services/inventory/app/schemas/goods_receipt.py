@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -40,7 +40,7 @@ class GoodsReceiptItemCreate(BaseModel):
     @field_validator("expiry_date")
     @classmethod
     def validate_expiry_not_past(cls, value: Optional[date]) -> Optional[date]:
-        if value is not None and value < date.today():
+        if value is not None and value < datetime.now(UTC).date():
             raise ValueError(f"expiry_date {value.isoformat()} cannot be in the past")
         return value
 

@@ -20,6 +20,7 @@ from app.models.stock_lot import ReservationLotAllocation, StockLot
 from app.models.supplier import Supplier
 from app.services.lot_service import emit_near_expiry_events
 from app.services.multi_echelon_service import transfer_stock
+from app.services.near_expiry_worker import run_near_expiry_scan_once
 from app.services.reservation_service import (
     InsufficientAvailableStockError,
     confirm_reservation,
@@ -132,6 +133,131 @@ def test_migration_014_creates_lot_tables_and_product_tracks_expiry_default(tmp_
 
     ledger_cols = {c["name"] for c in inspector.get_columns("stock_ledger")}
     assert {"lot_id", "lot_number"}.issubset(ledger_cols)
+
+
+def test_migration_014_backfills_existing_stock_and_allows_larger_reservation_after_receipt(
+    tmp_path,
+):
+    from sqlalchemy import text
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models.goods_receipt import GoodsReceipt
+    from app.models.stock_reservation import StockReservation
+    from app.schemas.goods_receipt import GoodsReceiptCreate, GoodsReceiptItemCreate
+    from app.services.goods_receipt_service import record_goods_receipt
+
+    db_file = tmp_path / "backfill_014.db"
+    db_url = f"sqlite:///{db_file}"
+    cfg = Config("alembic.ini")
+    cfg.set_main_option("sqlalchemy.url", db_url)
+    command.upgrade(cfg, "013_po_versions")
+
+    engine = create_engine(db_url)
+    SessionLocalTmp = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+    with SessionLocalTmp() as db:
+        db.execute(
+            text(
+                "INSERT INTO products "
+                "(sku_id, name, category, is_active, unit_price, unit_cost, created_at) "
+                "VALUES (:sku_id, :name, :cat, 1, 20.0, 10.0, :now)"
+            ),
+            {
+                "sku_id": "SKU-000815",
+                "name": "Legacy Stock Item",
+                "cat": "DryGoods",
+                "now": datetime.now(UTC).replace(tzinfo=None),
+            },
+        )
+        db.add(
+            Inventory(
+                sku_id="SKU-000815",
+                warehouse_id="WH-BLR-01",
+                product_name="Legacy Stock Item",
+                category="DryGoods",
+                quantity_on_hand=100,
+                reserved_quantity=10,
+                lead_time_days=5,
+                safety_stock=10,
+                version=1,
+            )
+        )
+        db.add(
+            StockReservation(
+                reservation_id="res-legacy-active-1",
+                sku_id="SKU-000815",
+                warehouse_id="WH-BLR-01",
+                quantity=10,
+                status="ACTIVE",
+            )
+        )
+        db.add(
+            PurchaseOrder(
+                po_id="PO-2026-000815",
+                sku_id="SKU-000815",
+                warehouse_id="WH-BLR-01",
+                supplier_id="SUP-00045",
+                quantity=10,
+                unit_cost=10.0,
+                expected_cost=100.0,
+                status="acknowledged",
+                approval_status="approved",
+            )
+        )
+        db.commit()
+
+    # Upgrade to head (014) -> must backfill opening lot & ACTIVE reservation allocation
+    command.upgrade(cfg, "head")
+
+    with SessionLocalTmp() as db:
+        opening_lot = db.query(StockLot).filter_by(sku_id="SKU-000815").one()
+        assert opening_lot.expiry_date is None
+        assert opening_lot.quantity_on_hand == 100
+        assert opening_lot.quantity_reserved == 10
+
+        alloc = (
+            db.query(ReservationLotAllocation)
+            .filter_by(reservation_id="res-legacy-active-1")
+            .one()
+        )
+        assert alloc.lot_id == opening_lot.lot_id
+        assert alloc.quantity == 10
+
+        # Receive 10 units in a new dated lot
+        future_exp = datetime.now(UTC).date() + timedelta(days=45)
+        receipt = record_goods_receipt(
+            db=db,
+            data=GoodsReceiptCreate(
+                po_id="PO-2026-000815",
+                warehouse_id="WH-BLR-01",
+                items=[
+                    GoodsReceiptItemCreate(
+                        sku_id="SKU-000815",
+                        quantity_received=10,
+                        lot_number="BATCH-NEW-10",
+                        expiry_date=future_exp,
+                    )
+                ],
+            ),
+            received_by="1",
+        )
+        assert isinstance(receipt, GoodsReceipt)
+        db.commit()
+
+        # Reserving 50 (> the 10 units in the new lot) must succeed using new lot + opening lot
+        res = reserve_stock(
+            db=db,
+            sku_id="SKU-000815",
+            warehouse_id="WH-BLR-01",
+            quantity=50,
+        )
+        assert res.quantity == 50
+        _assert_inventory_matches_lots(db, "SKU-000815", "WH-BLR-01")
+
+        # Releasing the pre-existing ACTIVE reservation also works cleanly
+        release_reservation(db=db, reservation_id="res-legacy-active-1")
+        _assert_inventory_matches_lots(db, "SKU-000815", "WH-BLR-01")
+
+    engine.dispose()
 
 
 def test_product_tracks_expiry_defaults_false(db_session):
@@ -621,7 +747,7 @@ def test_lot_routes_precedence_pagination_and_near_expiry_report(
     assert [i["lot_number"] for i in rep_15.json()["items"]] == ["LOT-EXP-10"]
 
 
-def test_inventory_stock_expiring_contract_and_emitted_once(
+def test_inventory_stock_expiring_contract_report_readonly_and_worker_emits_once(
     client, db_session, monkeypatch
 ):
     # Validate published example against Draft 2020-12 JSON Schema
@@ -639,8 +765,8 @@ def test_inventory_stock_expiring_contract_and_emitted_once(
         tracks_expiry=True,
     )
 
-    today = date.today()
-    # Receive a lot 45 days from expiry (outside 30-day window -> no expiring event yet)
+    today = datetime.now(UTC).date()
+    # Receive a lot 200 days from expiry (outside 30-day configured window -> no event)
     r = client.post(
         "/api/v1/inventory/goods-receipts",
         json={
@@ -651,7 +777,7 @@ def test_inventory_stock_expiring_contract_and_emitted_once(
                     "sku_id": "SKU-000808",
                     "quantity_received": 20,
                     "lot_number": "LOT-WINDOW-TEST",
-                    "expiry_date": (today + timedelta(days=45)).isoformat(),
+                    "expiry_date": (today + timedelta(days=200)).isoformat(),
                 }
             ],
         },
@@ -664,22 +790,38 @@ def test_inventory_stock_expiring_contract_and_emitted_once(
         == 0
     )
 
-    # Advance evaluation date into the 30-day near-expiry window (20 days after receipt -> 25 days left)
-    crossed_date = today + timedelta(days=20)
-    emitted_first = emit_near_expiry_events(
-        db=db_session, days=30, as_of_date=crossed_date
+    # Calling GET /reports/near-expiry?days=365 is read-only and MUST NOT emit or suppress events
+    rep = client.get("/api/v1/inventory/reports/near-expiry", params={"days": 365})
+    assert rep.status_code == 200
+    assert rep.json()["total"] == 1
+    assert (
+        db_session.query(Outbox)
+        .filter_by(event_type="inventory.stock.expiring")
+        .count()
+        == 0
     )
+    lot = db_session.query(StockLot).filter_by(lot_number="LOT-WINDOW-TEST").one()
+    assert lot.near_expiry_notified_at is None
+
+    # Scheduled worker scan before entering 30-day window sends nothing
+    assert run_near_expiry_scan_once(db=db_session) == 0
+
+    # Advance evaluation date into the configured 30-day window (175 days later -> 25 days left)
+    crossed_date = today + timedelta(days=175)
+    emitted_first = emit_near_expiry_events(db=db_session, as_of_date=crossed_date)
     assert emitted_first == 1
 
     events = (
         db_session.query(Outbox).filter_by(event_type="inventory.stock.expiring").all()
     )
     assert len(events) == 1
-    _validate_expiring_schema(json.loads(events[0].payload))
+    payload = json.loads(events[0].payload)
+    _validate_expiring_schema(payload)
+    assert payload["payload"]["window_days"] == 30
 
-    # Re-running scan or calling near-expiry report again emits NO duplicates
+    # Re-running scan emits NO duplicates
     emitted_second = emit_near_expiry_events(
-        db=db_session, days=30, as_of_date=crossed_date + timedelta(days=1)
+        db=db_session, as_of_date=crossed_date + timedelta(days=1)
     )
     assert emitted_second == 0
     assert (
@@ -690,7 +832,7 @@ def test_inventory_stock_expiring_contract_and_emitted_once(
     )
 
 
-def test_two_reservations_racing_for_last_units_of_lot_unit(db_session):
+def test_sequential_reservations_cannot_over_allocate_lot(db_session):
     _seed_sku_env(
         db_session,
         sku_id="SKU-000809",
@@ -701,11 +843,12 @@ def test_two_reservations_racing_for_last_units_of_lot_unit(db_session):
         sku_id="SKU-000809",
         warehouse_id="WH-BLR-01",
         lot_number="LOT-LAST-5",
-        expiry_date=date.today() + timedelta(days=20),
-        quantity_on_hand=5,
+        expiry_date=datetime.now(UTC).date() + timedelta(days=20),
+        quantity_on_hand=0,
         quantity_reserved=0,
     )
     db_session.add(lot)
+    db_session.flush()
     inv = (
         db_session.query(Inventory)
         .filter_by(sku_id="SKU-000809", warehouse_id="WH-BLR-01")
@@ -718,7 +861,7 @@ def test_two_reservations_racing_for_last_units_of_lot_unit(db_session):
         inventory=inv,
         delta=5,
         reason="goods_receipt",
-        lot=None,
+        lot=lot,
     )
     db_session.commit()
 

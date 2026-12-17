@@ -63,9 +63,9 @@ async def inventory_value_report(
     dependencies=[Depends(require_permission("inventory:read"))],
     summary="Get near-expiry stock lots report (R16-B10)",
     description=(
-        "Returns paginated stock lots expiring within `days` (defaults to NEAR_EXPIRY_DAYS "
-        "from config) and records a single `inventory.stock.expiring` outbox event per lot "
-        "entering the near-expiry window."
+        "Read-only paginated report of stock lots expiring within `days` (defaults to "
+        "NEAR_EXPIRY_DAYS from config). `inventory.stock.expiring` events are emitted "
+        "separately by the scheduled near-expiry worker using NEAR_EXPIRY_DAYS."
     ),
     responses={
         200: {"description": "Paginated near-expiry lots report"},

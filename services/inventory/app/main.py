@@ -62,11 +62,36 @@ async def lifespan(app: FastAPI):
         )
         relay_thread.start()
 
+    # Start scheduled Near-Expiry worker if enabled
+    stop_expiry_event = threading.Event()
+    expiry_thread = None
+
+    if getattr(settings, "ENABLE_NEAR_EXPIRY_WORKER", False):
+        from app.services.near_expiry_worker import run_near_expiry_worker
+
+        logger.info("Initializing background Near-Expiry worker thread...")
+        expiry_thread = threading.Thread(
+            target=run_near_expiry_worker,
+            kwargs={
+                "poll_interval": getattr(
+                    settings, "NEAR_EXPIRY_CHECK_INTERVAL_SECONDS", 3600.0
+                ),
+                "stop_event": stop_expiry_event,
+            },
+            daemon=True,
+            name="near-expiry-worker",
+        )
+        expiry_thread.start()
+
     yield
 
     if stop_relay_event and relay_thread:
         stop_relay_event.set()
         relay_thread.join(timeout=3.0)
+
+    if stop_expiry_event and expiry_thread:
+        stop_expiry_event.set()
+        expiry_thread.join(timeout=3.0)
 
     engine.dispose()
 

@@ -151,6 +151,8 @@ class Settings(BaseSettings):
 
     # Lot & Expiry Tracking (R16-B10)
     NEAR_EXPIRY_DAYS: int = Field(default=30, gt=0)
+    ENABLE_NEAR_EXPIRY_WORKER: bool = Field(default=False)
+    NEAR_EXPIRY_CHECK_INTERVAL_SECONDS: float = Field(default=3600.0, gt=0)
 
     model_config = SettingsConfigDict(
         env_file=".env",

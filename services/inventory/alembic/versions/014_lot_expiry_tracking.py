@@ -4,7 +4,9 @@ Revision ID: 014_lot_expiry_tracking
 Revises: 013_po_versions
 """
 
+from datetime import UTC, datetime
 from typing import Sequence, Union
+from uuid import uuid4
 
 import sqlalchemy as sa
 from alembic import op
@@ -149,6 +151,87 @@ def upgrade() -> None:
             "reservation_lot_allocations",
             ["lot_id"],
         )
+
+    # Backfill one opening lot per existing inventory row with quantity_on_hand > 0
+    # and link any pre-existing ACTIVE reservations so totals and release/confirm stay consistent.
+    if "inventory" in tables:
+        now = datetime.now(UTC).replace(tzinfo=None)
+        inv_rows = conn.execute(
+            sa.text(
+                "SELECT sku_id, warehouse_id, quantity_on_hand, reserved_quantity "
+                "FROM inventory WHERE quantity_on_hand > 0"
+            )
+        ).fetchall()
+
+        opening_lots: dict[tuple[str, str], str] = {}
+        for sku_id, warehouse_id, qty_on_hand, qty_reserved in inv_rows:
+            existing_lot = conn.execute(
+                sa.text(
+                    "SELECT lot_id FROM stock_lots "
+                    "WHERE sku_id = :sku_id AND warehouse_id = :warehouse_id "
+                    "ORDER BY received_at ASC, lot_id ASC LIMIT 1"
+                ),
+                {"sku_id": sku_id, "warehouse_id": warehouse_id},
+            ).fetchone()
+
+            if existing_lot is not None:
+                opening_lots[(sku_id, warehouse_id)] = str(existing_lot[0])
+                continue
+
+            lot_id = f"LOT-{uuid4().hex[:12].upper()}"
+            lot_number = f"OPENING-{sku_id}-{warehouse_id}"[:64]
+            safe_reserved = min(max(0, int(qty_reserved or 0)), int(qty_on_hand))
+            conn.execute(
+                sa.text(
+                    "INSERT INTO stock_lots ("
+                    "lot_id, sku_id, warehouse_id, lot_number, expiry_date, "
+                    "quantity_on_hand, quantity_reserved, received_at, "
+                    "near_expiry_notified_at, created_at, updated_at"
+                    ") VALUES ("
+                    ":lot_id, :sku_id, :warehouse_id, :lot_number, NULL, "
+                    ":qty_on_hand, :qty_reserved, :now, NULL, :now, :now"
+                    ")"
+                ),
+                {
+                    "lot_id": lot_id,
+                    "sku_id": sku_id,
+                    "warehouse_id": warehouse_id,
+                    "lot_number": lot_number,
+                    "qty_on_hand": int(qty_on_hand),
+                    "qty_reserved": safe_reserved,
+                    "now": now,
+                },
+            )
+            opening_lots[(sku_id, warehouse_id)] = lot_id
+
+        if "stock_reservations" in tables and opening_lots:
+            active_res = conn.execute(
+                sa.text(
+                    "SELECT reservation_id, sku_id, warehouse_id, quantity "
+                    "FROM stock_reservations WHERE status = 'ACTIVE' "
+                    "ORDER BY created_at ASC, reservation_id ASC"
+                )
+            ).fetchall()
+            for res_id, sku_id, warehouse_id, res_qty in active_res:
+                already_alloc = conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM reservation_lot_allocations "
+                        "WHERE reservation_id = :res_id LIMIT 1"
+                    ),
+                    {"res_id": res_id},
+                ).fetchone()
+                if already_alloc is not None:
+                    continue
+                lot_id = opening_lots.get((sku_id, warehouse_id))
+                if lot_id is not None and int(res_qty) > 0:
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO reservation_lot_allocations "
+                            "(reservation_id, lot_id, quantity) "
+                            "VALUES (:res_id, :lot_id, :qty)"
+                        ),
+                        {"res_id": res_id, "lot_id": lot_id, "qty": int(res_qty)},
+                    )
 
 
 def downgrade() -> None:
