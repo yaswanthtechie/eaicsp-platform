@@ -1224,3 +1224,26 @@ Profiling metrics follow the same profiling_* naming prefix as validation's vali
 python src\profiling_metrics.py
 # Access metrics at: http://localhost:8007/metrics
 ```
+
+# PII Scanner & Masking
+
+## What is detected
+- **Emails** (`user@domain.tld`)
+- **Indian mobile numbers** (optional `+91` / `0` prefix, 10 digits starting with `6–9`)
+- **PAN-like strings** (`[A-Z]{5}[0-9]{4}[A-Z]`)
+- **GSTIN** (`2 digits + PAN + 3 alphanumeric characters`)
+- **Aadhaar-like numbers** (12 digits, optional `4-4-4` grouping, first digit `2–9`, with optional Verhoeff checksum)
+- **Person names** in free-text columns only (title-prefixed such as `Mr./Ms./Dr.` or 2–3 capitalised words following context words like `contact` or `called`)
+
+Canonical IDs (`SKU-`, `WH-`, `SUP-` from `data-platform/seed/ids.py`) as well as `PO-`, `SHP-`, and product codes are allowlisted before detectors run.
+
+## Name heuristic limits
+The person-name detector is a lightweight regex heuristic. It will miss lowercase names, single-word names, and names without a title or context keyword, and it may occasionally flag capitalised proper nouns (e.g., company or city names) that appear immediately after trigger words like `contact`.
+
+## CLI usage
+Set `PII_MASK_SALT` in your environment before running:
+
+```bash
+python -m src.pii scan <input.csv> --out <report_dir>
+python -m src.pii mask <input.csv> --out <masked_output.csv>
+```

@@ -6,6 +6,7 @@ from src.trend import generate_null_rate_trend
 from src.anomaly import analyze_anomaly_correlation
 from src.quality_scorecard import generate_quality_scorecard
 from src.insights import generate_insights
+from src.pii import scan_dataframe
 
 import re
 
@@ -20,42 +21,34 @@ class ProfileReport(dict):
 
 
 # PII-Detection
+_HIGH_SEVERITY_TYPES = {"email", "pan", "aadhaar", "gstin"}
 def detect_pii(df):
+    scan = scan_dataframe(df, include_examples=False)
     pii_report = []
 
     for col in df.columns:
         column_name = col.lower()
+        findings = scan["columns"].get(col, [])
 
-        severity = "LOW"
-        reason = "No PII detected"
-
-        # Check column name
-        if re.search(r"email|phone|ssn|address|name", column_name):
+        if findings:
+            found_types = [f["type"] for f in findings]
+            severity = (
+                "HIGH"
+                if any(t in _HIGH_SEVERITY_TYPES for t in found_types)
+                else "MEDIUM"
+            )
+            reason = f"Detected PII types: {', '.join(found_types)}"
+        elif re.search(r"email|phone|ssn|address|name", column_name):
             severity = "HIGH"
             reason = "PII-like column name"
-
         else:
-            # Check sample values
-            sample_values = df[col].dropna().astype(str).head(20)
-
-            for value in sample_values:
-
-                # Email pattern
-                if re.match(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$", value):
-                    severity = "HIGH"
-                    reason = "Email detected"
-                    break
-
-                # Phone number pattern (10 digits)
-                if re.match(r"^\d{10}$", value):
-                    severity = "MEDIUM"
-                    reason = "Phone number detected"
-                    break
+            severity = "LOW"
+            reason = "No PII detected"
 
         pii_report.append({
             "column": col,
             "severity": severity,
-            "reason": reason
+            "reason": reason,
         })
 
     return pii_report
