@@ -171,13 +171,18 @@ export default function Incidents({
     const matchesSearch =
       !query ||
       incident.incident_id.toLowerCase().includes(query) ||
-      formatProductLabel(incident.sku_id, productNames)
-        .toLowerCase()
-        .includes(query) ||
-      incident.warehouse_id.toLowerCase().includes(query) ||
-      formatWarehouseLabel(incident.warehouse_id, warehouseNames)
-        .toLowerCase()
-        .includes(query);
+      (incident.sku_id
+        ? incident.sku_id.toLowerCase().includes(query) ||
+          formatProductLabel(incident.sku_id, productNames)
+            .toLowerCase()
+            .includes(query)
+        : false) ||
+      (incident.warehouse_id
+        ? incident.warehouse_id.toLowerCase().includes(query) ||
+          formatWarehouseLabel(incident.warehouse_id, warehouseNames)
+            .toLowerCase()
+            .includes(query)
+        : false);
 
     return matchesState && matchesSeverity && matchesSearch;
   });
@@ -504,10 +509,14 @@ export default function Incidents({
                 </td>
 
                 <td style={bodyCellStyle}>
-                  {formatProductLabel(incident.sku_id, productNames)}
+                  {incident.sku_id
+                    ? formatProductLabel(incident.sku_id, productNames)
+                    : "—"}
                 </td>
                 <td style={bodyCellStyle}>
-                  {formatWarehouseLabel(incident.warehouse_id, warehouseNames)}
+                  {incident.warehouse_id
+                    ? formatWarehouseLabel(incident.warehouse_id, warehouseNames)
+                    : "—"}
                   <span
                     style={{
                       display: "block",
@@ -516,7 +525,7 @@ export default function Incidents({
                       marginTop: 3,
                     }}
                   >
-                    {incident.warehouse_id}
+                    {incident.warehouse_id ?? "—"}
                   </span>
                 </td>
                 <td style={bodyCellStyle}>{getTypeLabel(incident.type)}</td>
@@ -629,16 +638,20 @@ export default function Incidents({
                 ["Incident ID", selectedIncident.incident_id],
                 [
                   "SKU",
-                  formatProductLabel(selectedIncident.sku_id, productNames),
+                  selectedIncident.sku_id
+                    ? formatProductLabel(selectedIncident.sku_id, productNames)
+                    : "—",
                 ],
                 [
                   "Warehouse",
-                  formatWarehouseLabel(
-                    selectedIncident.warehouse_id,
-                    warehouseNames,
-                  ),
+                  selectedIncident.warehouse_id
+                    ? formatWarehouseLabel(
+                        selectedIncident.warehouse_id,
+                        warehouseNames,
+                      )
+                    : "—",
                 ],
-                ["Warehouse ID", selectedIncident.warehouse_id],
+                ["Warehouse ID", selectedIncident.warehouse_id ?? "—"],
                 ["Type", getTypeLabel(selectedIncident.type)],
                 ["State", getStateLabel(selectedIncident.state)],
                 ["Severity", getSeverityLabel(selectedIncident.severity)],

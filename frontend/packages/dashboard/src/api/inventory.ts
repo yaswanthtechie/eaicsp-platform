@@ -2,20 +2,18 @@ import {
   mockProductsResponse,
   mockWarehousesResponse,
 } from "../mocks/inventoryResponses";
+import type { ProductResponse, WarehouseResponse } from "./generated/inventory";
+import {
+  zProductListResponse,
+  zWarehouseListResponse,
+} from "./generated/inventory/zod.gen";
+import { z } from "zod";
 import { getAuthSession } from "./auth";
 
-export interface InventoryProduct {
-  sku_id: string;
-  name: string;
-  unit_of_measure?: string | null;
-}
+export type InventoryProduct = ProductResponse;
+export type InventoryWarehouse = WarehouseResponse;
 
-export interface InventoryWarehouse {
-  warehouse_id: string;
-  name: string;
-}
-
-interface InventoryListResponse<T> {
+interface InventoryPage<T> {
   items: T[];
   total: number;
 }
@@ -24,6 +22,11 @@ export interface InventoryNameMaps {
   products: Record<string, string>;
   warehouses: Record<string, string>;
 }
+
+const inventoryNameMapsSchema = z.object({
+  products: z.record(z.string(), z.string()),
+  warehouses: z.record(z.string(), z.string()),
+});
 
 // Leave empty to use the Vite dev proxy to the API Gateway on :8000.
 const INVENTORY_API_BASE_URL: string = (
@@ -53,17 +56,9 @@ export function getCachedInventoryNames(): InventoryNameMaps {
     }
 
     const parsed: unknown = JSON.parse(stored);
+    const result = inventoryNameMapsSchema.safeParse(parsed);
 
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      !("products" in parsed) ||
-      !("warehouses" in parsed)
-    ) {
-      return EMPTY_NAME_MAPS;
-    }
-
-    return parsed as InventoryNameMaps;
+    return result.success ? result.data : EMPTY_NAME_MAPS;
   } catch {
     return EMPTY_NAME_MAPS;
   }
@@ -78,10 +73,7 @@ function saveCachedInventoryNames(names: InventoryNameMaps): void {
   }
 
   try {
-    localStorage.setItem(
-      INVENTORY_NAMES_STORAGE_KEY,
-      JSON.stringify(names),
-    );
+    localStorage.setItem(INVENTORY_NAMES_STORAGE_KEY, JSON.stringify(names));
   } catch {
     // Keep the dashboard usable if local storage is unavailable.
   }
@@ -101,9 +93,16 @@ export function clearCachedInventoryNames(): void {
 let cachedAccessToken: string | null = null;
 let cachedInventoryNames: Promise<InventoryNameMaps> | null = null;
 
+class InventoryLookupRequestError extends Error {
+  constructor() {
+    super("Inventory name lookup request failed.");
+    this.name = "InventoryLookupRequestError";
+  }
+}
 async function fetchInventoryPages<T>(
   endpoint: string,
   accessToken: string,
+  schema: z.ZodType<InventoryPage<T>>,
 ): Promise<T[]> {
   const items: T[] = [];
   let offset = 0;
@@ -111,50 +110,48 @@ async function fetchInventoryPages<T>(
 
   while (offset < total) {
     const controller = new AbortController();
-
-    const timeoutId = setTimeout(
-      () => controller.abort(),
-      REQUEST_TIMEOUT_MS,
-    );
+    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
     let payload: unknown;
 
     // The timeout covers the body too, not only the headers.
     try {
-      const response = await fetch(
-        `${INVENTORY_API_BASE_URL}${endpoint}?limit=${PAGE_LIMIT}&offset=${offset}`,
-        {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            Accept: "application/json",
+      let response: Response;
+      try {
+        response = await fetch(
+          `${INVENTORY_API_BASE_URL}${endpoint}?limit=${PAGE_LIMIT}&offset=${offset}`,
+          {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              Accept: "application/json",
+            },
+            signal: controller.signal,
           },
-          signal: controller.signal,
-        },
-      );
+        );
+      } catch {
+        throw new InventoryLookupRequestError();
+      }
 
       if (!response.ok) {
-        throw new Error(
-          `Inventory lookup failed (HTTP ${response.status}).`,
-      );
-    }
+        throw new InventoryLookupRequestError();
+      }
 
-      payload = await response.json();
+      try {
+        payload = await response.json();
+      } catch {
+        throw new Error("Invalid inventory list response.");
+      }
     } finally {
       clearTimeout(timeoutId);
     }
 
-    if (
-      typeof payload !== "object" ||
-      payload === null ||
-      !("items" in payload) ||
-      !Array.isArray(payload.items) ||
-      !("total" in payload) ||
-      typeof payload.total !== "number"
-    ) {
+    const result = schema.safeParse(payload);
+
+    if (!result.success) {
       throw new Error("Invalid inventory list response.");
     }
 
-    const page = payload as InventoryListResponse<T>;
+    const page = result.data;
 
     if (page.items.length === 0) {
       break;
@@ -200,62 +197,83 @@ export async function fetchInventoryNames(): Promise<InventoryNameMaps> {
 
   const accessToken = session.access_token;
 
-  if (
-    cachedAccessToken === accessToken &&
-    cachedInventoryNames
-  ) {
+  if (cachedAccessToken === accessToken && cachedInventoryNames) {
     return cachedInventoryNames;
   }
 
   cachedAccessToken = accessToken;
 
   cachedInventoryNames = (async () => {
-    const [productsResult, warehousesResult] =
-      await Promise.allSettled([
-        fetchInventoryPages<InventoryProduct>(
+    try {
+      const [productsResult, warehousesResult] = await Promise.allSettled([
+        fetchInventoryPages(
           "/api/v1/inventory/products",
           accessToken,
+          zProductListResponse,
         ),
-        fetchInventoryPages<InventoryWarehouse>(
+        fetchInventoryPages(
           "/api/v1/inventory/warehouses",
           accessToken,
+          zWarehouseListResponse,
         ),
       ]);
 
-    // Keep a failed lookup only until the next call, not for the session.
-    if (
-      productsResult.status === "rejected" ||
-      warehousesResult.status === "rejected"
-    ) {
+      const results = [productsResult, warehousesResult];
+
+      // Invalid response data must remain an error.
+      const validationFailure = results.find(
+        (result) =>
+          result.status === "rejected" &&
+          !(result.reason instanceof InventoryLookupRequestError),
+      );
+
+      if (validationFailure?.status === "rejected") {
+        throw validationFailure.reason;
+      }
+
+      const hasRequestFailure = results.some(
+        (result) =>
+          result.status === "rejected" &&
+          result.reason instanceof InventoryLookupRequestError,
+      );
+
+      if (hasRequestFailure) {
+        console.warn("Inventory name lookup failed; using available names.");
+      }
+
+      const products =
+        productsResult.status === "fulfilled" ? productsResult.value : [];
+
+      const warehouses =
+        warehousesResult.status === "fulfilled" ? warehousesResult.value : [];
+
+      const names: InventoryNameMaps = {
+        products: Object.fromEntries(
+          products.map((product) => [product.sku_id, product.name]),
+        ),
+        warehouses: Object.fromEntries(
+          warehouses.map((warehouse) => [
+            warehouse.warehouse_id,
+            warehouse.name,
+          ]),
+        ),
+      };
+
+      if (hasRequestFailure) {
+        // Do not cache incomplete results. The next call must retry.
+        cachedAccessToken = null;
+        cachedInventoryNames = null;
+      } else {
+        saveCachedInventoryNames(names);
+      }
+
+      return names;
+    } catch (error) {
       cachedAccessToken = null;
+      cachedInventoryNames = null;
+
+      throw error;
     }
-
-    const cachedNames = getCachedInventoryNames();
-
-    const names: InventoryNameMaps = {
-      products:
-        productsResult.status === "fulfilled"
-          ? Object.fromEntries(
-              productsResult.value.map((product) => [
-                product.sku_id,
-                product.name,
-              ]),
-            )
-          : cachedNames.products,
-
-      warehouses:
-        warehousesResult.status === "fulfilled"
-          ? Object.fromEntries(
-              warehousesResult.value.map((warehouse) => [
-                warehouse.warehouse_id,
-                warehouse.name,
-              ]),
-            )
-          : cachedNames.warehouses,
-    };
-    saveCachedInventoryNames(names);
-
-    return names;
   })();
 
   return cachedInventoryNames;

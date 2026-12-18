@@ -1,32 +1,40 @@
+import type {
+  AccessTokenResponse,
+  ErrorResponse,
+} from "./generated/auth";
+import {
+  zAccessTokenResponse,
+  zErrorResponse,
+  zLogoutUserResponse,
+} from "./generated/auth/zod.gen";
+import * as z from "zod";
 import type { UserRole } from "../mocks/user";
 
 export type { UserRole };
 
-export interface AuthTokens {
-  access_token: string;
-  refresh_token: string;
-  token_type: string;
-}
+export type AuthTokens = AccessTokenResponse;
 
 export interface AuthSession extends AuthTokens {
   role: UserRole;
 }
 
-interface ErrorResponse {
-  detail?: unknown;
-}
+const zLoginResponse = z.object({
+  access_token: z.string(),
+  refresh_token: z.string(),
+  token_type: z.string().optional(),
+  mfa_required: z.boolean().optional(),
+});
 
-interface TokenOrMfaResponse {
-  access_token?: unknown;
-  refresh_token?: unknown;
-  token_type?: unknown;
-  mfa_required?: unknown;
-}
+const zJwtPayload = z.object({
+  exp: z.number().optional(),
+  role: z.unknown().optional(),
+});
 
-interface JwtPayload {
-  exp?: unknown;
-  role?: unknown;
-}
+const zStoredSession = z.object({
+  access_token: z.string(),
+  refresh_token: z.string(),
+  token_type: z.string().optional(),
+});
 
 /**
  * "unauthorized" - the platform rejected us (wrong password, expired or
@@ -80,9 +88,11 @@ async function errorFromResponse(response: Response): Promise<AuthError> {
   let message = `Authentication request failed (${response.status})`;
 
   try {
-    const body = (await response.json()) as ErrorResponse;
+    const payload: unknown = await response.json();
+    const parsed = zErrorResponse.safeParse(payload);
 
-    if (typeof body.detail === "string") {
+    if (parsed.success) {
+      const body: ErrorResponse = parsed.data;
       message = body.detail;
     }
   } catch {
@@ -92,35 +102,62 @@ async function errorFromResponse(response: Response): Promise<AuthError> {
   return new AuthError("unauthorized", message);
 }
 
-async function readTokens(response: Response): Promise<AuthTokens> {
+async function readTokens(
+  response: Response,
+  isLoginResponse = false,
+): Promise<AuthTokens> {
   if (!response.ok) {
     throw await errorFromResponse(response);
   }
 
-  const body = (await response.json()) as TokenOrMfaResponse;
+  let payload: unknown;
 
-  if (body.mfa_required === true) {
-    throw new AuthError(
-      "unsupported",
-      "This account uses multi-factor sign-in, which the dashboard does not support yet.",
-    );
-  }
-
-  if (
-    typeof body.access_token !== "string" ||
-    typeof body.refresh_token !== "string"
-  ) {
+  try {
+    payload = await response.json();
+  } catch {
+    console.warn("Authentication response failed validation.");
     throw new AuthError(
       "unavailable",
       "Unexpected response from the authentication service.",
     );
   }
 
+  if (isLoginResponse) {
+    const parsed = zLoginResponse.safeParse(payload);
+
+    if (!parsed.success) {
+      console.warn("Authentication response failed validation.");
+      throw new AuthError(
+        "unavailable",
+        "Unexpected response from the authentication service.",
+      );
+    }
+
+    if (parsed.data.mfa_required === true) {
+      throw new AuthError(
+        "unsupported",
+        "This account uses multi-factor sign-in, which the dashboard does not support yet.",
+      );
+    }
+
   return {
-    access_token: body.access_token,
-    refresh_token: body.refresh_token,
-    token_type: typeof body.token_type === "string" ? body.token_type : "bearer",
+    access_token: parsed.data.access_token,
+    refresh_token: parsed.data.refresh_token,
+    token_type: parsed.data.token_type ?? "bearer",
   };
+}
+
+const parsed = zAccessTokenResponse.safeParse(payload);
+
+  if (!parsed.success) {
+    console.warn("Authentication response failed validation.");
+    throw new AuthError(
+      "unavailable",
+      "Unexpected response from the authentication service.",
+    );
+  }
+
+  return parsed.data;
 }
 
 export async function login(
@@ -137,7 +174,7 @@ export async function login(
     }),
   });
 
-  return readTokens(response);
+  return readTokens(response, true);
 }
 
 export async function refreshAccessToken(
@@ -162,7 +199,7 @@ export async function refreshAccessToken(
  */
 export async function logout(session: AuthTokens): Promise<void> {
   try {
-    await postToAuth("/logout", {
+    const response = await postToAuth("/logout", {
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${session.access_token}`,
@@ -171,12 +208,23 @@ export async function logout(session: AuthTokens): Promise<void> {
         refresh_token: session.refresh_token,
       }),
     });
+
+    if (!response.ok) {
+      return;
+    }
+
+    const payload: unknown = await response.json();
+    const parsed = zLogoutUserResponse.safeParse(payload);
+
+    if (!parsed.success) {
+      console.warn("Logout response failed validation.");
+    }
   } catch {
     // The local session is cleared by the caller either way.
   }
 }
 
-function decodeJwtPayload(token: string): JwtPayload {
+function decodeJwtPayload(token: string): z.infer<typeof zJwtPayload> {
   const parts = token.split(".");
 
   if (parts.length !== 3) {
@@ -184,11 +232,18 @@ function decodeJwtPayload(token: string): JwtPayload {
   }
 
   try {
-    const json = atob(parts[1].replace(/-/g, "+").replace(/_/g, "/"));
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const paddedBase64 = base64.padEnd(
+      Math.ceil(base64.length / 4) * 4,
+      "=",
+    );
+    const json = atob(paddedBase64);
     const payload: unknown = JSON.parse(json);
 
-    if (typeof payload === "object" && payload !== null) {
-      return payload as JwtPayload;
+    const parsed = zJwtPayload.safeParse(payload);
+
+    if (parsed.success) {
+      return parsed.data;
     }
   } catch {
     // Fall through to the error below.
@@ -217,7 +272,7 @@ export function getRoleFromToken(accessToken: string): UserRole {
 export function getTokenExpiry(accessToken: string): number {
   const { exp } = decodeJwtPayload(accessToken);
 
-  if (typeof exp !== "number") {
+  if (typeof exp !== "number" || !Number.isFinite(exp)) {
     throw new AuthError(
       "unauthorized",
       "Authentication token does not contain an expiry.",
@@ -256,21 +311,19 @@ export function getAuthSession(): AuthSession | null {
   }
 
   try {
-    const parsed = JSON.parse(stored) as Partial<AuthTokens>;
+    const payload: unknown = JSON.parse(stored);
+    const parsed = zStoredSession.safeParse(payload);;
 
-    if (
-      typeof parsed.access_token !== "string" ||
-      typeof parsed.refresh_token !== "string"
-    ) {
+    if (!parsed.success) {
       throw new Error("Malformed session");
     }
 
     // The role is always re-read from the token, never trusted
     // from what was stored next to it.
     return toSession({
-      access_token: parsed.access_token,
-      refresh_token: parsed.refresh_token,
-      token_type: parsed.token_type ?? "bearer",
+      access_token: parsed.data.access_token,
+      refresh_token: parsed.data.refresh_token,
+      token_type: parsed.data.token_type ?? "bearer",
     });
   } catch {
     sessionStorage.removeItem(AUTH_SESSION_KEY);

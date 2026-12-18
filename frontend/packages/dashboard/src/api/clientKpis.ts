@@ -4,6 +4,18 @@ import {
   MOCK_CLIENT_KPI_RESPONSE,
   type StockCoverSku,
 } from "../mocks/clientKpiResponses";
+import type {
+  StockCoverKpi,
+  SupplierOnTimeKpi,
+  UnitsSoldKpi,
+} from "./generated/analytics-client-kpis";
+import {
+  zLoadStatus,
+  zStockCoverKpi,
+  zSupplierOnTimeKpi,
+  zUnitsSoldKpi,
+} from "./generated/analytics-client-kpis/zod.gen";
+import * as z from "zod";
 
 export { type StockCoverSku };
 
@@ -15,6 +27,8 @@ const CLIENT_KPI_API_BASE_URL =
   import.meta.env.VITE_CLIENT_KPI_API_BASE_URL ?? "";
 
 const REQUEST_TIMEOUT_MS = 8000;
+
+const GENERATED_AT_SCHEMA = z.iso.datetime({ offset: true });
 
 export class ClientKpiApiError extends Error {
   readonly status: number | undefined;
@@ -66,90 +80,41 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   );
 }
 
-function isValidDate(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.trim().length > 0 &&
-    Number.isFinite(Date.parse(value))
-  );
+function errorResult<T>(message: string): KpiResult<T> {
+  return {
+    status: "error",
+    message,
+  };
 }
 
-function isPercent(value: unknown): value is number | null {
-  return (
-    value === null ||
-    (typeof value === "number" &&
-      Number.isFinite(value) &&
-      value >= 0 &&
-      value <= 100)
-  );
-}
-
-function isCount(value: unknown): value is number | null {
-  return (
-    value === null ||
-    (typeof value === "number" &&
-      Number.isInteger(value) &&
-      value >= 0)
-  );
-}
-
-function isValidStockItem(
+function validateStockCover(
   value: unknown,
-): value is {
-  sku_id: string;
-  warehouse_id: string;
-  days: number;
-} {
-  return (
-    isRecord(value) &&
-    typeof value.sku_id === "string" &&
-    /^SKU-\d{6}$/.test(value.sku_id) &&
-    typeof value.warehouse_id === "string" &&
-    /^WH-[A-Z]{3}-\d{2}$/.test(value.warehouse_id) &&
-    typeof value.days === "number" &&
-    Number.isFinite(value.days) &&
-    value.days >= 0 &&
-    value.days < 7
-  );
-}
+): KpiResult<StockCoverData> {
+  const parsed = zStockCoverKpi.safeParse(value);
 
-function validateStockCover(value: unknown): KpiResult<StockCoverData> {
-  if (!isRecord(value)) {
-    return {
-      status: "error",
-      message: "Stock cover data is unavailable or invalid.",
-    };
+  if (!parsed.success) {
+    return errorResult(
+      "Stock cover data is unavailable or invalid.",
+    );
+  }
+
+  const stockCover: StockCoverKpi = parsed.data;
+
+  if (stockCover.count_under_threshold !== stockCover.items.length) {
+    return errorResult("Stock-cover count does not match the SKU list.");
   }
 
   if (
-    value.threshold_days !== 7 ||
-    !isCount(value.count_under_threshold) ||
-    typeof value.count_under_threshold !== "number" ||
-    !Array.isArray(value.items)
+    stockCover.items.some(
+      (item) => item.days >= stockCover.threshold_days,
+    )
   ) {
-    return {
-      status: "error",
-      message: "Unable to load stock-cover SKU data.",
-    };
+    return errorResult(
+      "Stock-cover data contains inconsistent SKU information.",
+    );
   }
 
-  const validItems = value.items.filter(isValidStockItem);
-
-  if (validItems.length !== value.items.length) {
-    return {
-      status: "error",
-      message: "Stock-cover SKU data contains invalid items.",
-    };
-  }
-
-  if (value.count_under_threshold !== validItems.length) {
-    return {
-      status: "error",
-      message: "Stock-cover count does not match the SKU list.",
-    };
-  }
-
-  const skus: StockCoverSku[] = validItems.map((item) => ({
+  const skus: StockCoverSku[] = stockCover.items.map((item) => ({
     sku_id: item.sku_id,
     warehouse_id: item.warehouse_id,
     name: item.sku_id,
@@ -158,7 +123,7 @@ function validateStockCover(value: unknown): KpiResult<StockCoverData> {
   }));
 
   const data: StockCoverData = {
-    under_7_days_count: value.count_under_threshold,
+    under_7_days_count: stockCover.count_under_threshold,
     skus,
   };
 
@@ -170,26 +135,19 @@ function validateStockCover(value: unknown): KpiResult<StockCoverData> {
 function validateSupplierOnTime(
   value: unknown,
 ): KpiResult<SupplierOnTimeData> {
-  if (!isRecord(value)) {
-    return {
-      status: "error",
-      message: "Supplier on-time data is unavailable.",
-    };
+  const parsed = zSupplierOnTimeKpi.safeParse(value);
+
+  if (!parsed.success) {
+    return errorResult(
+      "Supplier on-time data is unavailable or invalid.",
+    );
   }
 
-  if (
-    !isPercent(value.this_month_pct) ||
-    !isPercent(value.last_month_pct)
-  ) {
-    return {
-      status: "error",
-      message: "Supplier on-time data is invalid.",
-    };
-  }
+  const supplierOnTime: SupplierOnTimeKpi = parsed.data;
 
   const data: SupplierOnTimeData = {
-    this_month_percent: value.this_month_pct,
-    last_month_percent: value.last_month_pct,
+    this_month_percent: supplierOnTime.this_month_pct,
+    last_month_percent: supplierOnTime.last_month_pct,
   };
 
   return data.this_month_percent === null &&
@@ -198,27 +156,22 @@ function validateSupplierOnTime(
     : { status: "success", data };
 }
 
-function validateUnitsSold(value: unknown): KpiResult<UnitsSoldData> {
-  if (!isRecord(value)) {
-    return {
-      status: "error",
-      message: "Sales data is unavailable.",
-    };
+function validateUnitsSold(
+  value: unknown,
+): KpiResult<UnitsSoldData> {
+  const parsed = zUnitsSoldKpi.safeParse(value);
+
+  if (!parsed.success) {
+    return errorResult(
+      "Sales data is unavailable or invalid.",
+    );
   }
 
-  if (
-    !isCount(value.last_7_days) ||
-    !isCount(value.previous_7_days)
-  ) {
-    return {
-      status: "error",
-      message: "Sales data is invalid.",
-    };
-  }
+  const unitsSold: UnitsSoldKpi = parsed.data;
 
   const data: UnitsSoldData = {
-    last_7_days: value.last_7_days,
-    previous_7_days: value.previous_7_days,
+    last_7_days: unitsSold.last_7_days,
+    previous_7_days: unitsSold.previous_7_days,
   };
 
   return data.last_7_days === null &&
@@ -232,15 +185,9 @@ function validateDataTrust(value: unknown): ClientDataTrust | null {
     return null;
   }
 
-  if (
-    !isRecord(value) ||
-    typeof value.run_id !== "string" ||
-    !value.run_id.trim() ||
-    !isValidDate(value.load_date) ||
-    !isValidDate(value.loaded_at) ||
-    typeof value.trusted !== "boolean" ||
-    !(value.reason === null || typeof value.reason === "string")
-  ) {
+  const parsed = zLoadStatus.safeParse(value);
+
+  if (!parsed.success) {
     return {
       is_trusted: false,
       message:
@@ -249,33 +196,54 @@ function validateDataTrust(value: unknown): ClientDataTrust | null {
   }
 
   return {
-    is_trusted: value.trusted,
-    message: value.reason,
+    is_trusted: parsed.data.trusted,
+    message: parsed.data.reason,
   };
 }
 
 function buildDashboardResponse(
-  response: unknown,
+  payload: unknown,
 ): ClientKpiDashboardResponse {
   if (
-    !isRecord(response) ||
-    response.contract_version !== "v1" ||
-    !isValidDate(response.generated_at) ||
-    !isRecord(response.kpis) ||
-    !("load" in response)
+    !isRecord(payload) ||
+    !z.literal("v1").safeParse(payload.contract_version).success ||
+    !GENERATED_AT_SCHEMA.safeParse(payload.generated_at).success ||
+    !isRecord(payload.kpis) ||
+    !("load" in payload)
   ) {
     throw new ClientKpiApiError(
       "Client KPI response has an invalid format or unsupported contract version.",
     );
   }
 
+  const stockCover = validateStockCover(payload.kpis.stock_cover);
+  const supplierOnTime = validateSupplierOnTime(
+      payload.kpis.supplier_on_time,
+    );
+  const unitsSold = validateUnitsSold(payload.kpis.units_sold);
+  const dataTrust = validateDataTrust(payload.load);
+
+  if (stockCover.status === "error") {
+    console.warn("Client KPI stock-cover data failed validation.");
+  }
+
+  if (supplierOnTime.status === "error") {
+    console.warn("Client KPI supplier on-time data failed validation.");
+  }
+
+  if (unitsSold.status === "error") {
+    console.warn("Client KPI units-sold data failed validation.");
+  }
+
+  if (payload.load !== null && dataTrust?.is_trusted === false) {
+    console.warn("Client KPI load metadata failed validation.");
+  }
+
   return {
-    stock_cover: validateStockCover(response.kpis.stock_cover),
-    supplier_on_time: validateSupplierOnTime(
-      response.kpis.supplier_on_time,
-    ),
-    units_sold: validateUnitsSold(response.kpis.units_sold),
-    data_trust: validateDataTrust(response.load),
+    stock_cover: stockCover,
+    supplier_on_time: supplierOnTime,
+    units_sold: unitsSold,
+    data_trust: dataTrust,
   };
 }
 

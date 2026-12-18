@@ -723,7 +723,10 @@ function DashboardApp({
                   <ForecastChart
                     startDate={filters.startDate}
                     endDate={filters.endDate}
-                    data={dashboardData?.dashboard.forecast ?? []}
+                    data={(dashboardData?.dashboard.forecast ?? []).map((point) => ({
+                      ...point,
+                      actual: point.actual ?? undefined,
+                    }))}
                     loading={panelLoading}
                     error={panelError}
                     onRetry={() => void refetch()}

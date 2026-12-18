@@ -2,13 +2,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AlertMessage,
   AnalyticsEventEnvelope,
-  InventoryItem,
-  InventoryUpdate,
   WebSocketMessage,
 } from "../types/forecast";
 import { mapAnalyticsEventToAlert } from "../utils/alertMapper";
-import { getAuthSession, refreshAuthSession, type AuthSession } from "../api/auth";
+import {
+  getAuthSession,
+  refreshAuthSession,
+  type AuthSession,
+} from "../api/auth";
 import type { IncidentEvent } from "../types/incident";
+import {
+  zAnalyticsEventEnvelope,
+  zAnomalyIncidentEvent,
+  zInventoryUpdate,
+} from "../api/websocketSchemas";
+
 interface UseWebSocketOptions {
   url: string;
   onMessage: (data: WebSocketMessage | IncidentEvent) => void;
@@ -19,112 +27,6 @@ interface UseWebSocketOptions {
   maxRetries?: number;
   /** false = connect without a token (mock auth only). */
   requireToken?: boolean;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function isInventoryItem(value: unknown): value is InventoryItem {
-  if (!isRecord(value)) return false;
-
-  return (
-    typeof value.sku_id === "string" &&
-    typeof value.product_name === "string" &&
-    typeof value.category === "string" &&
-    typeof value.warehouse_id === "string" &&
-    typeof value.quantity_on_hand === "number" &&
-    typeof value.reorder_point === "number" &&
-    typeof value.needs_reorder === "boolean" &&
-    typeof value.avg_daily_demand === "number"
-  );
-}
-
-function isInventoryUpdate(value: unknown): value is InventoryUpdate {
-  return (
-    isRecord(value) &&
-    value.type === "inventory_update" &&
-    isInventoryItem(value.item)
-  );
-}
-
-
-function isSupportedEventVersion(value: unknown): boolean {
-  return value === 1 || value === "1" || value === "1.0";
-}
-
-
-function isAnalyticsEvent(value: unknown): value is AnalyticsEventEnvelope {
-  return (
-    isRecord(value) &&
-    typeof value.event_id === "string" &&
-    typeof value.event_type === "string" &&
-    isSupportedEventVersion(value.event_version) &&
-    typeof value.occurred_at === "string" &&
-    typeof value.producer === "string" &&
-    isRecord(value.payload) &&
-    (value.trace_id === undefined ||
-      value.trace_id === null ||
-      typeof value.trace_id === "string")
-  );
-}
-
-function isValidUuid(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-      value,
-    )
-  );
-}
-
-function isValidDateOnly(value: unknown): value is string {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return false;
-  }
-
-  try {
-    return (
-      new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value
-    );
-  } catch {
-    return false;
-  }
-}
-
-
-function isIncidentEvent(value: unknown): value is IncidentEvent {
-  if (!isRecord(value) || !isRecord(value.payload)) {
-    return false;
-  }
-
-  const payload = value.payload;
-
-  return (
-    value.event_type === "anomaly.incident" &&
-    value.event_version === 1 &&
-    value.producer === "anomaly-detection-service" &&
-    isValidUuid(value.event_id) &&
-    typeof value.occurred_at === "string" &&
-    Number.isFinite(Date.parse(value.occurred_at)) &&
-    typeof payload.incident_id === "string" &&
-    /^INC-[0-9a-f]{12}$/.test(payload.incident_id) &&
-    typeof payload.sku_id === "string" &&
-    /^SKU-\d{6}$/.test(payload.sku_id) &&
-    typeof payload.warehouse_id === "string" &&
-    /^WH-[A-Z]{3}-\d{2}$/.test(payload.warehouse_id) &&
-    (payload.type === "spike" || payload.type === "drop") &&
-    typeof payload.state === "string" &&
-    payload.state.length > 0 &&
-    (payload.severity === "high" ||
-      payload.severity === "medium" ||
-      payload.severity === "low") &&
-    isValidDateOnly(payload.first_seen) &&
-    isValidDateOnly(payload.last_seen) &&
-    payload.last_seen >= payload.first_seen &&
-    Number.isInteger(payload.anomaly_count) &&
-    (payload.anomaly_count as number) >= 1
-  );
 }
 
 function getDedupKey(event: AnalyticsEventEnvelope): string {
@@ -163,6 +65,13 @@ function isDuplicateEvent(
 // means a fresh token was rejected too, so stop instead of looping.
 const AUTH_REFRESH_MIN_GAP_MS = 60_000;
 
+const SUPPORTED_INCIDENT_TYPES = [
+  "spike",
+  "drop",
+  "shipment_delay",
+  "systemic",
+];
+
 export function useWebSocket({
   url,
   onMessage,
@@ -177,10 +86,11 @@ export function useWebSocket({
   const [failed, setFailed] = useState(false);
 
   const socketRef = useRef<WebSocket | null>(null);
-
   const retryCountRef = useRef(0);
 
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
 
   const onMessageRef = useRef(onMessage);
   const onErrorRef = useRef(onError);
@@ -194,7 +104,7 @@ export function useWebSocket({
   const seenEventIdsRef = useRef(new Set<string>());
   const intentionalCloseRef = useRef(false);
   const lastAuthRefreshAtRef = useRef<number | null>(null);
-  
+
   useEffect(() => {
     onMessageRef.current = onMessage;
   }, [onMessage]);
@@ -235,6 +145,7 @@ export function useWebSocket({
     if (!url) {
       return;
     }
+
     let isUnmounted = false;
 
     const clearReconnectTimer = () => {
@@ -258,7 +169,10 @@ export function useWebSocket({
 
       reconnectTimerRef.current = setTimeout(() => {
         reconnectTimerRef.current = null;
-        if (!isUnmounted) connect();
+
+        if (!isUnmounted) {
+          connect();
+        }
       }, delay);
     };
 
@@ -272,6 +186,7 @@ export function useWebSocket({
       setIsConnecting(true);
 
       let socket: WebSocket;
+
       try {
         const token = getAuthSession()?.access_token;
 
@@ -282,12 +197,13 @@ export function useWebSocket({
           setFailed(true);
           return;
         }
+
         const wsUrl = new URL(url);
 
         if (token) {
           wsUrl.searchParams.set("token", token);
         }
-        
+
         socket = new WebSocket(wsUrl.toString());
       } catch {
         // Don't log the error object because its message can contain the token.
@@ -296,7 +212,10 @@ export function useWebSocket({
         setIsConnecting(false);
 
         if (autoReconnect) {
-          const delay = Math.min(1000 * 2 ** retryCountRef.current, 30000);
+          const delay = Math.min(
+            1000 * 2 ** retryCountRef.current,
+            30000,
+          );
           scheduleReconnect(delay);
         } else {
           setFailed(true);
@@ -317,54 +236,79 @@ export function useWebSocket({
       };
 
       socket.onmessage = (event: MessageEvent) => {
-        if (isUnmounted) {
-          return;
-        }
-        let data: unknown;
+        if (isUnmounted) return;
+
+        let parsed: unknown;
+
         try {
-          data = JSON.parse(String(event.data)) as unknown;
+          parsed = JSON.parse(String(event.data));
         } catch {
-          console.error("Ignoring invalid WebSocket JSON.");
+          console.warn("Ignoring invalid WebSocket JSON.");
           return;
         }
 
-        if (isInventoryUpdate(data)) {
-          onMessageRef.current(data);
+        // Validate inventory updates first.
+        const inventoryResult = zInventoryUpdate.safeParse(parsed);
+
+        if (inventoryResult.success) {
+          onMessageRef.current(inventoryResult.data);
           return;
         }
 
-        // Ignore malformed R15-M1 envelopes.
-        if (!isAnalyticsEvent(data)) {
-          console.error("Ignoring malformed analytics event:", data);
+        // Validate the common analytics event envelope.
+        const envelopeResult = zAnalyticsEventEnvelope.safeParse(parsed);
+
+        if (!envelopeResult.success) {
+          console.warn("Ignoring invalid WebSocket event.");
           return;
         }
 
-        // Handle C5 incident events separately from ordinary alerts.
+        const data = envelopeResult.data;
+
+        // Handle Anomaly Detector incident events separately.
         if (data.event_type === "anomaly.incident") {
-          if (!isIncidentEvent(data)) {
-            console.error("Ignoring malformed anomaly incident event.");
+          const incidentType = data.payload.type;
+
+          // Ignore unknown incident types for forward compatibility.
+          if (
+            typeof incidentType !== "string" ||
+            !SUPPORTED_INCIDENT_TYPES.includes(incidentType)
+          ) {
             return;
           }
 
-          if (isDuplicateEvent(data, seenEventIdsRef.current)) return;
+          const incidentResult = zAnomalyIncidentEvent.safeParse(data);
 
-          onMessageRef.current(data);
+          if (!incidentResult.success) {
+            console.warn("Ignoring invalid anomaly incident event.");
+            return;
+          }
+
+          if (isDuplicateEvent(data, seenEventIdsRef.current)) {
+            return;
+          }
+
+          const incident: IncidentEvent = incidentResult.data;
+          onMessageRef.current(incident);
           return;
         }
 
-        // Preserve existing C4 deduplication for ordinary analytics events.
-        if (isDuplicateEvent(data, seenEventIdsRef.current)) return;
+        // Preserve existing deduplication for ordinary analytics events.
+        if (isDuplicateEvent(data, seenEventIdsRef.current)) {
+          return;
+        }
 
-        const alert: AlertMessage | null = mapAnalyticsEventToAlert(data);
+        const alert: AlertMessage | null =
+          mapAnalyticsEventToAlert(data);
 
-        // Unknown event types map to a generic alert (C6); the null check
-        // only guards the type.
-        if (alert) onMessageRef.current(alert);
+        if (alert) {
+          onMessageRef.current(alert);
+        }
       };
 
       socket.onerror = (error: Event) => {
         if (isUnmounted) return;
-        
+
         // Don't log the event: event.target.url contains the token.
         console.error("[C3 WS] Gateway WebSocket error:");
         onErrorRef.current?.(error);
@@ -394,7 +338,7 @@ export function useWebSocket({
           return;
         }
 
-       // Unauthorized: refresh the JWT before reconnecting.
+        // Unauthorized: refresh the JWT before reconnecting.
         if (event.code === 4401) {
           const now = Date.now();
           const lastRefreshAt = lastAuthRefreshAtRef.current;
@@ -421,9 +365,7 @@ export function useWebSocket({
             .catch(() => {
               if (isUnmounted) return;
 
-              console.error(
-                "[C3 WS] Authentication refresh failed."
-              );
+              console.error("[C3 WS] Authentication refresh failed.");
               setFailed(true);
               setIsConnecting(false);
             });
@@ -443,7 +385,10 @@ export function useWebSocket({
         }
 
         // Abnormal closure: exponential backoff, capped at 30 seconds.
-        const delay = Math.min(1000 * 2 ** retryCountRef.current, 30000);
+        const delay = Math.min(
+          1000 * 2 ** retryCountRef.current,
+          30000,
+        );
         scheduleReconnect(delay);
       };
     };
@@ -473,6 +418,6 @@ export function useWebSocket({
     connected: Boolean(url) && connected,
     isConnecting: Boolean(url) && isConnecting,
     failed: Boolean(url) && failed,
-    retryConnection
+    retryConnection,
   };
 }

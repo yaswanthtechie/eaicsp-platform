@@ -96,4 +96,69 @@ describe("useDashboardData (Apollo)", () => {
     expect(result.current.error?.message).toContain("Network down");
     expect(result.current.data).toBeUndefined();
   });
+
+  it("rejects a response with a missing required field", async () => {
+    const invalidDashboard = {
+      ...dashboard,
+      kpis: {
+        totalSkus: 1,
+        totalUnits: 10,
+        reorderItems: 0,
+        // alerts is missing
+      },
+    };
+
+    const { result } = renderHook(() => useDashboardData(), {
+      wrapper: wrapperWith([
+        {
+          request: {
+            query: GET_DASHBOARD,
+          },
+          result: {
+            data: {
+              dashboard: invalidDashboard,
+            },
+          },
+        },
+      ]),
+    });
+
+    await waitFor(() => {
+      expect(result.current.loading).toBe(false);
+    });
+
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.error?.message).toBe(
+      "Dashboard GraphQL response failed validation.",
+    );
+  });
+
+  it("accepts extra fields in the GraphQL response", async () => {
+    const dashboardWithExtraField = {
+      ...dashboard,
+      extra_backend_field: "new field",
+    };
+
+    const { result } = renderHook(() => useDashboardData(), {
+      wrapper: wrapperWith([
+        {
+          request: {
+            query: GET_DASHBOARD,
+          },
+          result: {
+            data: {
+              dashboard: dashboardWithExtraField,
+            },
+          },
+        },
+      ]),
+    });
+
+    await waitFor(() => {
+      expect(result.current.loading).toBe(false);
+    });
+
+    expect(result.current.error).toBeUndefined();
+    expect(result.current.data?.dashboard.kpis.totalSkus).toBe(1);
+  });
 });

@@ -3,10 +3,20 @@ import type { AnalyticsEventEnvelope, InventoryItem, InventoryUpdate } from "../
 import type { IncidentEvent } from "../types/incident";
 
 
-export const analyticsEvents: Omit<AnalyticsEventEnvelope, "event_id" | "occurred_at">[] = [
+type AnalyticsEventFixture = Pick<
+  AnalyticsEventEnvelope,
+  | "event_type"
+  | "event_version"
+  | "producer"
+  | "severity"
+  | "trace_id"
+  | "payload"
+>;
+
+export const analyticsEvents: AnalyticsEventFixture[] = [
   {
     event_type: "inventory.stock.low",
-    event_version: "1.0",
+    event_version: 1,
     producer: "inventory-service",
     severity: "warning",
     trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
@@ -23,7 +33,7 @@ export const analyticsEvents: Omit<AnalyticsEventEnvelope, "event_id" | "occurre
   },
   {
     event_type: "inventory.stock.low",
-    event_version: "1.0",
+    event_version: 1,
     producer: "inventory-service",
     severity: "critical",
     payload: {
@@ -38,7 +48,7 @@ export const analyticsEvents: Omit<AnalyticsEventEnvelope, "event_id" | "occurre
   },
   {
     event_type: "iot.anomaly.detected",
-    event_version: "1.0",
+    event_version: 1,
     producer: "anomaly-detection-service",
     severity: "critical",
     trace_id: null,
@@ -407,3 +417,4 @@ export function startMockWebSocketServer() {
 
   console.log("Mock WebSocket server started");
 }
+

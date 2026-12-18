@@ -1,59 +1,73 @@
-export interface DashboardQueryData {
-  dashboard: {
-    kpis: {
-      totalSkus: number;
-      totalUnits: number;
-      reorderItems: number;
-      alerts: number;
-    };
+import * as z from "zod";
 
-    inventory: {
-      sku_id: string;
-      product_name: string;
-      category: string;
-      warehouse_id: string;
-      quantity_on_hand: number;
-      reorder_point: number;
-      needs_reorder: boolean;
-      avg_daily_demand: number;
-    }[];
+export const zDashboardQueryData = z.object({
+  dashboard: z.object({
+    kpis: z.object({
+      totalSkus: z.number(),
+      totalUnits: z.number(),
+      reorderItems: z.number(),
+      alerts: z.number(),
+    }),
 
-    forecast: {
-      date: string;
-      predicted: number;
-      lower_bound: number;
-      upper_bound: number;
-      actual?: number;
-    }[];
+    inventory: z.array(
+      z.object({
+        sku_id: z.string(),
+        product_name: z.string(),
+        category: z.string(),
+        warehouse_id: z.string(),
+        quantity_on_hand: z.number(),
+        reorder_point: z.number(),
+        needs_reorder: z.boolean(),
+        avg_daily_demand: z.number(),
+      }),
+    ),
+
+    forecast: z.array(
+      z.object({
+        date: z.string(),
+        predicted: z.number(),
+        lower_bound: z.number(),
+        upper_bound: z.number(),
+        actual: z.number().nullable().optional(),
+      }),
+    ),
     
-    forecastAccuracy: {
-      date: string;
-      accuracy: number;
-      target: number;
-    }[];
-    inventoryHealth: {
-      warehouse_id: string;
-      total_skus: number;
-      low_stock_count: number;
-      out_of_stock_count: number;
-    }[];
-    supplierRisk: {
-      supplier: string;
-      risk_score: number;
-      confidence: number;
-      sentiment_breakdown: {
-        positive: number;
-        negative: number;
-        neutral: number;
-      };
-    }[];
-    shipmentStatus: {
-      total: number;
-      pending: number;
-      delivered: number;
-      in_transit: number;
-      delayed: number;
-      cancelled: number;
-    };
-  };
-}
+    forecastAccuracy: z.array(
+      z.object({
+        date: z.string(),
+        accuracy: z.number(),
+        target: z.number(),
+      }),
+    ),
+    inventoryHealth: z.array(
+      z.object({
+        warehouse_id: z.string(),
+        total_skus: z.number(),
+        low_stock_count: z.number(),
+        out_of_stock_count: z.number(),
+      }),
+    ),
+    supplierRisk: z.array(
+      z.object({
+        supplier: z.string(),
+        risk_score: z.number(),
+        confidence: z.number(),
+        sentiment_breakdown: z.object({
+          positive: z.number(),
+          negative: z.number(),
+          neutral: z.number(),
+        }),
+      }),
+    ),
+    shipmentStatus: z.object({
+      total: z.number(),
+      pending: z.number(),
+      delivered: z.number(),
+      in_transit: z.number(),
+      delayed: z.number(),
+      cancelled: z.number()
+    }),
+  }),
+});
+
+export type DashboardQueryData = z.infer<typeof zDashboardQueryData>;
