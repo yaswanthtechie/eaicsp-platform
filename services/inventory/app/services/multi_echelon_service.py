@@ -1,6 +1,12 @@
 from sqlalchemy.orm import Session
 
 from app.models.inventory import Inventory
+from app.services.lot_service import (
+    InsufficientLotStockError,
+    add_unallocated_lot_stock,
+    consume_lots_fefo,
+    has_lots,
+)
 from app.services.stock_ledger_service import apply_stock_change
 from app.services.valuation_service import (
     add_cost_layer,
@@ -125,20 +131,43 @@ def transfer_stock(
         )
 
     transfer_ref = f"{source_warehouse_id}->{destination_warehouse_id}"
-    apply_stock_change(
-        db=db,
-        inventory=source,
-        delta=-quantity,
-        reason="transfer_out",
-        reference=transfer_ref,
-    )
-    apply_stock_change(
-        db=db,
-        inventory=destination,
-        delta=quantity,
-        reason="transfer_in",
-        reference=transfer_ref,
-    )
+    if has_lots(db, sku_id, source_warehouse_id):
+        try:
+            consumed_lots = consume_lots_fefo(
+                db=db,
+                inventory=source,
+                quantity=quantity,
+                reason="transfer_out",
+                reference=transfer_ref,
+            )
+        except InsufficientLotStockError as exc:
+            raise ValueError(str(exc)) from exc
+        if consumed_lots is not None:
+            for src_lot, taken_qty in consumed_lots:
+                add_unallocated_lot_stock(
+                    db=db,
+                    inventory=destination,
+                    quantity=taken_qty,
+                    reason="transfer_in",
+                    reference=transfer_ref,
+                    lot_number=src_lot.lot_number,
+                    expiry_date=src_lot.expiry_date,
+                )
+    else:
+        apply_stock_change(
+            db=db,
+            inventory=source,
+            delta=-quantity,
+            reason="transfer_out",
+            reference=transfer_ref,
+        )
+        apply_stock_change(
+            db=db,
+            inventory=destination,
+            delta=quantity,
+            reason="transfer_in",
+            reference=transfer_ref,
+        )
 
     # A transfer changes stock in both warehouses: both are new versions.
     source.version += 1

@@ -75,6 +75,8 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - REDIS_CACHE_TTL_SECONDS=300
       - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - ENABLE_NEAR_EXPIRY_WORKER=true
+      - NEAR_EXPIRY_CHECK_INTERVAL_SECONDS=3600.0
       - ENVIRONMENT=production
     depends_on:
       postgres:
@@ -94,6 +96,8 @@ services:
     environment:
       - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/inventory
       - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - ENABLE_NEAR_EXPIRY_WORKER=true
+      - NEAR_EXPIRY_CHECK_INTERVAL_SECONDS=3600.0
       - ENVIRONMENT=production
     depends_on:
       inventory-service:

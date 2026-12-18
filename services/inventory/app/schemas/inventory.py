@@ -70,6 +70,8 @@ class InventoryUpdate(BaseModel):
     ] = None
 
     parent_warehouse_id: Optional[str] = None
+    lot_number: Optional[str] = None
+    expiry_date: Optional[date] = None
     version: int
 
 
@@ -87,6 +89,8 @@ class InventoryResponse(BaseModel):
     # M1
     warehouse_type: str
     parent_warehouse_id: Optional[str] = None
+    lot_number: Optional[str] = None
+    expiry_date: Optional[date] = None
     version: int
 
 
@@ -123,6 +127,8 @@ class BulkUpdateItem(BaseModel):
     sku_id: str
     warehouse_id: str
     quantity_delta: int
+    lot_number: Optional[str] = None
+    expiry_date: Optional[date] = None
 
 
 class TransferSuggestion(BaseModel):

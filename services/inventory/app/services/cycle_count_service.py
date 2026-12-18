@@ -6,10 +6,18 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.inventory import Inventory
-from app.models.stock_ledger import CycleCountTask, StockAdjustment
+from app.models.stock_ledger import CycleCountTask, StockAdjustment, StockLedger
 from app.services.abc_service import classify_skus
 from app.services.cache_service import invalidate_inventory_cache
 from app.services.inventory_service import check_and_record_low_stock
+from app.services.lot_service import (
+    InsufficientLotStockError,
+    LotValidationError,
+    _product_tracks_expiry,
+    add_unallocated_lot_stock,
+    consume_lots_fefo,
+    has_lots,
+)
 from app.services.outbox_service import record_event
 from app.services.reservation_service import (
     InsufficientAvailableStockError,
@@ -228,6 +236,12 @@ def submit_cycle_count(
             f"reserved_quantity ({inventory.reserved_quantity})"
         )
 
+    if variance > 0 and _product_tracks_expiry(db, inventory.sku_id):
+        raise LotValidationError(
+            f"Positive cycle-count adjustment for expiry-tracked SKU {inventory.sku_id} "
+            "requires lot expiry_date via goods receipt"
+        )
+
     task.status = "COMPLETED"
     task.counted_quantity = counted_quantity
     task.system_quantity_at_count = system_qty
@@ -259,17 +273,73 @@ def submit_cycle_count(
 
     stock_changed = False
     if not needs_approval:
-        ledger_entry = apply_stock_change(
-            db=db,
-            inventory=inventory,
-            delta=variance,
-            reason=reason,
-            reference=task.count_id,
-            changed_by=counted_by,
-            timestamp=now,
-        )
+        if variance < 0:
+            try:
+                consumed = consume_lots_fefo(
+                    db=db,
+                    inventory=inventory,
+                    quantity=abs(variance),
+                    reason=reason,
+                    reference=task.count_id,
+                    changed_by=counted_by,
+                    timestamp=now,
+                )
+            except InsufficientLotStockError as exc:
+                raise InsufficientAvailableStockError(str(exc)) from exc
+            if consumed is not None:
+                ledger_id = (
+                    db.query(StockLedger.id)
+                    .filter(
+                        StockLedger.sku_id == inventory.sku_id,
+                        StockLedger.warehouse_id == inventory.warehouse_id,
+                    )
+                    .order_by(StockLedger.id.desc())
+                    .scalar()
+                )
+            else:
+                ledger_entry = apply_stock_change(
+                    db=db,
+                    inventory=inventory,
+                    delta=variance,
+                    reason=reason,
+                    reference=task.count_id,
+                    changed_by=counted_by,
+                    timestamp=now,
+                )
+                ledger_id = ledger_entry.id
+        elif has_lots(db, inventory.sku_id, inventory.warehouse_id):
+            add_unallocated_lot_stock(
+                db=db,
+                inventory=inventory,
+                quantity=variance,
+                reason=reason,
+                reference=task.count_id,
+                changed_by=counted_by,
+                timestamp=now,
+                lot_number=f"ADJ-{task.count_id}",
+            )
+            ledger_id = (
+                db.query(StockLedger.id)
+                .filter(
+                    StockLedger.sku_id == inventory.sku_id,
+                    StockLedger.warehouse_id == inventory.warehouse_id,
+                )
+                .order_by(StockLedger.id.desc())
+                .scalar()
+            )
+        else:
+            ledger_entry = apply_stock_change(
+                db=db,
+                inventory=inventory,
+                delta=variance,
+                reason=reason,
+                reference=task.count_id,
+                changed_by=counted_by,
+                timestamp=now,
+            )
+            ledger_id = ledger_entry.id
         inventory.version += 1
-        adjustment.ledger_entry_id = ledger_entry.id
+        adjustment.ledger_entry_id = ledger_id
         _emit_stock_adjusted_event(
             db=db,
             sku_id=inventory.sku_id,
@@ -346,22 +416,83 @@ def approve_stock_adjustment(
             f"Adjusted quantity ({new_qty}) cannot be below active "
             f"reserved_quantity ({inventory.reserved_quantity})"
         )
+    if int(adjustment.variance) > 0 and _product_tracks_expiry(db, inventory.sku_id):
+        raise LotValidationError(
+            f"Positive stock adjustment for expiry-tracked SKU {inventory.sku_id} "
+            "requires lot expiry_date via goods receipt"
+        )
 
-    ledger_entry = apply_stock_change(
-        db=db,
-        inventory=inventory,
-        delta=int(adjustment.variance),
-        reason=adjustment.reason,
-        reference=adjustment.adjustment_id,
-        changed_by=approved_by,
-        timestamp=now,
-    )
+    if int(adjustment.variance) < 0:
+        try:
+            consumed = consume_lots_fefo(
+                db=db,
+                inventory=inventory,
+                quantity=abs(int(adjustment.variance)),
+                reason=adjustment.reason,
+                reference=adjustment.adjustment_id,
+                changed_by=approved_by,
+                timestamp=now,
+            )
+        except InsufficientLotStockError as exc:
+            raise InsufficientAvailableStockError(str(exc)) from exc
+        if consumed is not None:
+            ledger_id = (
+                db.query(StockLedger.id)
+                .filter(
+                    StockLedger.sku_id == inventory.sku_id,
+                    StockLedger.warehouse_id == inventory.warehouse_id,
+                )
+                .order_by(StockLedger.id.desc())
+                .scalar()
+            )
+        else:
+            ledger_entry = apply_stock_change(
+                db=db,
+                inventory=inventory,
+                delta=int(adjustment.variance),
+                reason=adjustment.reason,
+                reference=adjustment.adjustment_id,
+                changed_by=approved_by,
+                timestamp=now,
+            )
+            ledger_id = ledger_entry.id
+    elif has_lots(db, inventory.sku_id, inventory.warehouse_id):
+        add_unallocated_lot_stock(
+            db=db,
+            inventory=inventory,
+            quantity=int(adjustment.variance),
+            reason=adjustment.reason,
+            reference=adjustment.adjustment_id,
+            changed_by=approved_by,
+            timestamp=now,
+            lot_number=f"ADJ-{adjustment.adjustment_id}",
+        )
+        ledger_id = (
+            db.query(StockLedger.id)
+            .filter(
+                StockLedger.sku_id == inventory.sku_id,
+                StockLedger.warehouse_id == inventory.warehouse_id,
+            )
+            .order_by(StockLedger.id.desc())
+            .scalar()
+        )
+    else:
+        ledger_entry = apply_stock_change(
+            db=db,
+            inventory=inventory,
+            delta=int(adjustment.variance),
+            reason=adjustment.reason,
+            reference=adjustment.adjustment_id,
+            changed_by=approved_by,
+            timestamp=now,
+        )
+        ledger_id = ledger_entry.id
     inventory.version += 1
 
     adjustment.status = "APPROVED"
     adjustment.approved_by = approved_by
     adjustment.reviewed_at = now
-    adjustment.ledger_entry_id = ledger_entry.id
+    adjustment.ledger_entry_id = ledger_id
 
     _emit_stock_adjusted_event(
         db=db,

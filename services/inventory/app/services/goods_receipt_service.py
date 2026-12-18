@@ -9,8 +9,8 @@ from app.models.inventory import Inventory
 from app.models.purchase_order import PurchaseOrder
 from app.schemas.goods_receipt import GoodsReceiptCreate
 from app.services.cache_service import invalidate_inventory_cache
+from app.services.lot_service import receive_lot_stock
 from app.services.outbox_service import record_event
-from app.services.stock_ledger_service import apply_stock_change
 from app.services.valuation_service import add_cost_layer
 
 logger = logging.getLogger(__name__)
@@ -110,8 +110,9 @@ def record_goods_receipt(
     receipt_id = generate_goods_receipt_id(db)
     received_at = datetime.now(UTC)
 
-    # 2. Update stock & cost layers for each item
-    for item in data.items:
+    # 2. Update stock, lots & cost layers for each item
+    received_lots = []
+    for idx, item in enumerate(data.items):
         inventory = (
             db.query(Inventory)
             .filter(
@@ -128,16 +129,25 @@ def record_goods_receipt(
             )
 
         unit_cost = item.unit_cost if item.unit_cost is not None else po.unit_cost
+        default_lot_prefix = (
+            f"LOT-{receipt_id}"
+            if len(data.items) == 1
+            else f"LOT-{receipt_id}-{idx + 1}"
+        )
 
-        apply_stock_change(
+        lot = receive_lot_stock(
             db=db,
             inventory=inventory,
-            delta=item.quantity_received,
+            quantity=item.quantity_received,
+            lot_number=item.lot_number,
+            expiry_date=item.expiry_date,
             reason="goods_receipt",
             reference=receipt_id,
             changed_by=received_by,
-            timestamp=received_at,
+            received_at=received_at,
+            default_lot_prefix=default_lot_prefix,
         )
+        received_lots.append(lot)
         inventory.version += 1
 
         add_cost_layer(
@@ -163,13 +173,16 @@ def record_goods_receipt(
     )
     db.add(receipt)
 
-    for item in data.items:
+    for item, lot in zip(data.items, received_lots, strict=True):
         unit_cost = item.unit_cost if item.unit_cost is not None else po.unit_cost
         gr_item = GoodsReceiptItem(
             receipt_id=receipt_id,
             sku_id=item.sku_id,
             quantity_received=item.quantity_received,
             unit_cost=unit_cost,
+            lot_id=lot.lot_id,
+            lot_number=lot.lot_number,
+            expiry_date=lot.expiry_date,
         )
         db.add(gr_item)
 

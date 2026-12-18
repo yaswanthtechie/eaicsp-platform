@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import UTC, date, datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class GoodsReceiptItemCreate(BaseModel):
@@ -17,6 +17,32 @@ class GoodsReceiptItemCreate(BaseModel):
     unit_cost: Optional[float] = Field(
         default=None, ge=0, description="Unit cost at receipt"
     )
+    lot_number: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="Supplier/warehouse lot or batch number (required when product tracks expiry)",
+    )
+    expiry_date: Optional[date] = Field(
+        default=None,
+        description="Lot expiry date in YYYY-MM-DD format (required when product tracks expiry; cannot be in the past)",
+    )
+
+    @field_validator("lot_number")
+    @classmethod
+    def validate_lot_number(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None:
+            stripped = value.strip()
+            if not stripped:
+                raise ValueError("lot_number cannot be blank")
+            return stripped
+        return value
+
+    @field_validator("expiry_date")
+    @classmethod
+    def validate_expiry_not_past(cls, value: Optional[date]) -> Optional[date]:
+        if value is not None and value < datetime.now(UTC).date():
+            raise ValueError(f"expiry_date {value.isoformat()} cannot be in the past")
+        return value
 
 
 class GoodsReceiptCreate(BaseModel):
@@ -44,6 +70,15 @@ class GoodsReceiptItemResponse(BaseModel):
     sku_id: str = Field(description="Canonical Product / SKU ID (e.g. SKU-000123)")
     quantity_received: int = Field(gt=0, description="Quantity physically received")
     unit_cost: Optional[float] = Field(default=None, ge=0, description="Unit cost")
+    lot_id: Optional[str] = Field(
+        default=None, description="Assigned internal stock lot identifier"
+    )
+    lot_number: Optional[str] = Field(
+        default=None, description="Lot / batch number recorded at receipt"
+    )
+    expiry_date: Optional[date] = Field(
+        default=None, description="Lot expiry date (null for non-perishable items)"
+    )
 
 
 class GoodsReceiptResponse(BaseModel):
