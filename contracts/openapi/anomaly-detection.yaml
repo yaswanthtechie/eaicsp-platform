@@ -31,6 +31,17 @@ info:
     service (owned by the gateway team).
 
 
+    Stock shrinkage incidents (R16-K9, type shrinkage) are the days on which
+    stock of one SKU at one warehouse disappeared without a sale (on-hand lower
+    than start + received - sold), grouped like sales incidents: one SKU and
+    warehouse that loses stock on several snapshots in a row is one incident.
+    They have sku_id and warehouse_id and carry gap (units that disappeared),
+    gap_pct (its share of the expected on-hand, 0 to 1), expected_on_hand and
+    actual_on_hand; on an incident those of its latest day, on an anomaly day
+    those of that day (the day is the end snapshot of the window). The four
+    fields are null on every other type.
+
+
     Planners can label each anomaly day (Round 16, R16-K7); those labels are
     the only thing this API writes. Detection runs are never started from here.
 
@@ -186,7 +197,27 @@ paths:
                     member_count: 44
                     classification: business_event
                     reason: "WH-BOM-01, 2026-11-16: 44 of 47 SKUs (94%) dropped; 60 rows vs about 60 expected; sales are present and moved together: a business event."
-                total: 4
+                  - anomaly_id: ANM-6e03a95b7d18-20261117
+                    incident_id: INC-6e03a95b7d18
+                    type: shrinkage
+                    scope: null
+                    sku_id: SKU-000789
+                    warehouse_id: WH-HYD-01
+                    carrier: null
+                    origin_city: null
+                    category: null
+                    direction: null
+                    day: "2026-11-17"
+                    severity: medium
+                    systemic_incident_id: null
+                    member_count: null
+                    classification: null
+                    reason: null
+                    gap: 30
+                    gap_pct: 0.1765
+                    expected_on_hand: 170
+                    actual_on_hand: 140
+                total: 5
                 limit: 50
                 offset: 0
         "401":
@@ -314,7 +345,30 @@ paths:
                     resolved_on: null
                     created_at: "2026-11-16T03:00:20Z"
                     updated_at: "2026-11-17T03:00:11Z"
-                total: 3
+                  - incident_id: INC-6e03a95b7d18
+                    type: shrinkage
+                    state: updated
+                    severity: medium
+                    scope: null
+                    sku_id: SKU-000789
+                    warehouse_id: WH-HYD-01
+                    carrier: null
+                    origin_city: null
+                    category: null
+                    direction: null
+                    classification: null
+                    member_count: null
+                    gap: 30
+                    gap_pct: 0.1765
+                    expected_on_hand: 170
+                    actual_on_hand: 140
+                    first_seen: "2026-11-15"
+                    last_seen: "2026-11-17"
+                    anomaly_count: 3
+                    resolved_on: null
+                    created_at: "2026-11-15T03:00:18Z"
+                    updated_at: "2026-11-17T03:00:14Z"
+                total: 4
                 limit: 50
                 offset: 0
         "401":
@@ -737,7 +791,7 @@ components:
 
     Detector:
       type: string
-      enum: [sales, shipment_delay, systemic]
+      enum: [sales, shipment_delay, systemic, shrinkage]
 
     FeedbackRequest:
       type: object
@@ -834,12 +888,13 @@ components:
 
     IncidentType:
       type: string
-      enum: [spike, drop, shipment_delay, systemic]
+      enum: [spike, drop, shipment_delay, systemic, shrinkage]
       description: >
         spike or drop: sales far above or below expected for one SKU at one
         warehouse. shipment_delay: a carrier or a lane delivering later than
         its normal pattern. systemic: a whole warehouse or category whose SKUs
-        moved together (R16-K6).
+        moved together (R16-K6). shrinkage: stock of one SKU at one warehouse
+        that disappeared without a sale (R16-K9).
 
     IncidentState:
       type: string
@@ -871,7 +926,8 @@ components:
         warehouse_id. A shipment delay has scope carrier (carrier) or scope
         lane (origin_city and warehouse_id), and no sku_id. A systemic incident
         has scope warehouse (warehouse_id) or category (category), a
-        direction, and no sku_id. The parts that do not apply are null.
+        direction, and no sku_id. A shrinkage incident has sku_id and
+        warehouse_id. The parts that do not apply are null.
       required:
         - type
         - scope
@@ -909,9 +965,33 @@ components:
             - type: "null"
           description: spike or drop; only on a systemic incident
 
+
+    ShrinkageNumbers:
+      type: object
+      description: >
+        The numbers of a shrinkage day (R16-K9); null on every other type. On an
+        incident they are those of its latest day. gap is the units that
+        disappeared (expected_on_hand - actual_on_hand), gap_pct its share of
+        expected_on_hand (0 to 1).
+      properties:
+        gap:
+          type: [integer, "null"]
+          minimum: 0
+        gap_pct:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+        expected_on_hand:
+          type: [integer, "null"]
+          minimum: 0
+        actual_on_hand:
+          type: [integer, "null"]
+          minimum: 0
+
     Anomaly:
       allOf:
         - $ref: "#/components/schemas/Subject"
+        - $ref: "#/components/schemas/ShrinkageNumbers"
         - type: object
           required:
             - incident_id
@@ -969,6 +1049,7 @@ components:
     Incident:
       allOf:
         - $ref: "#/components/schemas/Subject"
+        - $ref: "#/components/schemas/ShrinkageNumbers"
         - type: object
           required:
             - incident_id
@@ -1039,6 +1120,20 @@ components:
       type: object
       required: [day, severity]
       properties:
+        gap:
+          type: [integer, "null"]
+          minimum: 0
+          description: Shrinkage only (R16-K9), see ShrinkageNumbers
+        gap_pct:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+        expected_on_hand:
+          type: [integer, "null"]
+          minimum: 0
+        actual_on_hand:
+          type: [integer, "null"]
+          minimum: 0
         anomaly_id:
           $ref: "#/components/schemas/AnomalyId"
         day:

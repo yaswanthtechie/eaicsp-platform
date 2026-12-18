@@ -27,6 +27,12 @@ Rules (all numbers are in src/config.py):
   from the last event of that incident (state, severity, last day or count).
   The first event of an incident says "open" (or "resolved" when it is already
   over). A run that covers several days sends the net change once.
+* Stock shrinkage (R16-K9, type shrinkage) uses the sales lifecycle for the
+  flagged days of src/stock_shrinkage.py: an incident is the flagged days of
+  one SKU at one warehouse. A flag is dated the end snapshot of its window; the
+  numbers are the SHRINKAGE_INCIDENT_* ones in src/config.py (days between
+  snapshots). The incident and each of its days carry gap, gap_pct,
+  expected_on_hand and actual_on_hand (the incident: those of its latest day).
 * Shipment delays (R16-K4) use the same lifecycle with type shipment_delay:
   an incident is the flagged weeks of one carrier, or of one lane (origin
   city and destination warehouse); the flag is dated the Monday of its week,
@@ -73,6 +79,7 @@ from .sales_incident_events import (
     DIRECTIONS,
     SALES_TYPES,
     SHIPMENT_TYPE,
+    SHRINKAGE_TYPE,
     SYSTEMIC_SCOPES,
     SYSTEMIC_TYPE,
     build_incident_event,
@@ -87,13 +94,19 @@ SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2}
 SALES = "sales"
 SHIPMENT = "shipment"
 SYSTEMIC = "systemic"
+SHRINKAGE = "shrinkage"
 
 # The incident types of each family. A run only touches its own family.
 FAMILY_TYPES = {
     SALES: SALES_TYPES,
     SHIPMENT: (SHIPMENT_TYPE,),
     SYSTEMIC: (SYSTEMIC_TYPE,),
+    SHRINKAGE: (SHRINKAGE_TYPE,),
 }
+
+# The numbers a shrinkage day carries (incident_days and, for the latest day,
+# incidents).
+SHRINKAGE_FIELDS = ("gap", "gap_pct", "expected_on_hand", "actual_on_hand")
 
 REASON_MAX_LENGTH = 255
 
@@ -152,6 +165,16 @@ def shipment_settings():
     )
 
 
+def shrinkage_settings():
+    """Grouping, resolve and cooldown numbers for shrinkage (days between snapshots)."""
+
+    return IncidentSettings(
+        max_gap_days=config.SHRINKAGE_INCIDENT_MAX_GAP_DAYS,
+        resolve_after_days=config.SHRINKAGE_INCIDENT_RESOLVE_AFTER_DAYS,
+        cooldown_days=config.SHRINKAGE_INCIDENT_COOLDOWN_DAYS,
+    )
+
+
 def systemic_settings():
     """Grouping, resolve and cooldown numbers for systemic incidents (days)."""
 
@@ -204,6 +227,10 @@ def _snapshot(incident, announced):
         direction=incident.get("direction"),
         classification=incident.get("classification"),
         member_count=incident.get("member_count"),
+        gap=incident.get("gap"),
+        gap_pct=incident.get("gap_pct"),
+        expected_on_hand=incident.get("expected_on_hand"),
+        actual_on_hand=incident.get("actual_on_hand"),
     )
 
 
@@ -305,6 +332,79 @@ def _rows(anomalies):
     return sorted(rows, key=lambda r: (*r.key[:3], r.day)), skipped
 
 
+def _whole_units(value):
+    """An int for a whole number (int, float or numpy), None for anything else."""
+
+    if value is None or isinstance(value, bool):
+        return None
+
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+
+    if not math.isfinite(number) or number != int(number) or number < 0:
+        return None
+
+    return int(number)
+
+
+def _shrinkage_rows(anomalies):
+    """
+    Flagged shrinkage days as Rows with key = (sku, warehouse, shrinkage, ...),
+    in key and day order, and the number of rows skipped: ids that are not
+    canonical (SKU-..., WH-..., as for sales incidents), or numbers that are not
+    usable (gap, expected and actual on hand are whole units, gap_pct is from 0
+    to 1).
+    """
+
+    rows, skipped = [], 0
+
+    for row in anomalies.itertuples():
+        numbers = {
+            "gap": _whole_units(getattr(row, "gap", None)),
+            "expected_on_hand": _whole_units(getattr(row, "expected", None)),
+            "actual_on_hand": _whole_units(getattr(row, "actual", None)),
+        }
+
+        try:
+            pct = float(getattr(row, "gap_pct", None))
+        except (TypeError, ValueError):
+            pct = math.nan
+
+        valid = (
+            SKU_PATTERN.fullmatch(str(row.product)) is not None
+            and WAREHOUSE_PATTERN.fullmatch(str(row.warehouse)) is not None
+            and all(v is not None for v in numbers.values())
+            and 0 <= pct <= 1
+            and str(row.severity) in SEVERITY_RANK
+        )
+
+        if not valid:
+            skipped += 1
+            continue
+
+        rows.append(
+            Row(
+                (
+                    str(row.product),
+                    str(row.warehouse),
+                    SHRINKAGE_TYPE,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ),
+                _as_date(row.date),
+                str(row.severity),
+                detail={**numbers, "gap_pct": round(pct, 4)},
+            )
+        )
+
+    return sorted(rows, key=lambda r: (*r.key[:3], r.day)), skipped
+
+
 def _systemic_rows(anomalies):
     """
     Systemic days as Rows with key = (None, warehouse, systemic, None, None,
@@ -386,7 +486,9 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None, family=SALE
     origin_city, warehouse, date and severity (the flagged weeks of
     src/shipment_delay.py); for family="systemic" rows with scope, warehouse,
     category, direction, date, severity, classification, member_count and
-    reason (the systemic days of src/systemic_anomaly.py). For family="sales"
+    reason (the systemic days of src/systemic_anomaly.py); for family="shrinkage"
+    rows with product, warehouse, date, severity, gap, gap_pct, expected and
+    actual (the flagged days of src/stock_shrinkage.py). For family="sales"
     a column systemic_incident_id links the days a systemic incident covers.
     as_of: the last day of the data; incidents quiet
     for INCIDENT_RESOLVE_AFTER_DAYS days up to it are resolved. Only
@@ -404,6 +506,7 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None, family=SALE
         or {
             SHIPMENT: shipment_settings,
             SYSTEMIC: systemic_settings,
+            SHRINKAGE: shrinkage_settings,
         }.get(family, IncidentSettings)()
     )
     now = now or datetime.now(UTC)
@@ -440,6 +543,8 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None, family=SALE
         rows, summary["skipped_ids"] = _shipment_rows(anomalies)
     elif family == SYSTEMIC:
         rows, summary["skipped_ids"] = _systemic_rows(anomalies)
+    elif family == SHRINKAGE:
+        rows, summary["skipped_ids"] = _shrinkage_rows(anomalies)
     else:
         rows, summary["skipped_ids"] = _rows(anomalies)
 
@@ -499,6 +604,10 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None, family=SALE
                 values["classification"] = detail["classification"]
                 values["member_count"] = detail["member_count"]
 
+            if kind == SHRINKAGE_TYPE:
+                # What the incident says now: the numbers of its latest day.
+                values.update({name: detail[name] for name in SHRINKAGE_FIELDS})
+
             current.update(values)
             store.update_incident(conn, current["incident_id"], values)
             store.add_day(conn, current["incident_id"], day, severity, **day_extra)
@@ -556,6 +665,9 @@ def apply_anomalies(conn, anomalies, as_of, settings=None, now=None, family=SALE
                     "member_count": detail["member_count"],
                 }
             )
+
+        if kind == SHRINKAGE_TYPE:
+            incident.update({name: detail[name] for name in SHRINKAGE_FIELDS})
 
         store.insert_incident(conn, incident)
         store.add_day(conn, incident["incident_id"], day, severity, **day_extra)

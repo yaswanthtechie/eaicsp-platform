@@ -523,7 +523,8 @@ def test_the_payloads_match_the_contract_and_its_examples(validator):
         (ROOT / "contracts/events/anomaly.incident.v1.json").read_text(encoding="utf-8")
     )
 
-    assert len(schema["examples"]) == 2
+    # The systemic examples, and the shrinkage one added in #501.
+    assert len(schema["examples"]) == 3
 
     for example in schema["examples"]:
         assert list(validator.iter_errors(example)) == []

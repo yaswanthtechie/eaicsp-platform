@@ -27,7 +27,7 @@ from .incident_queries import ReadSnapshot
 _LOCK_SPACE = 4930
 
 SALES_TYPES = ("spike", "drop")
-DETECTORS = ("sales", "shipment_delay", "systemic")
+DETECTORS = ("sales", "shipment_delay", "systemic", "shrinkage")
 
 
 def _label_check(name):

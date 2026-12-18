@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from . import config
 
 Severity = Literal["low", "medium", "high"]
-IncidentType = Literal["spike", "drop", "shipment_delay", "systemic"]
+IncidentType = Literal["spike", "drop", "shipment_delay", "systemic", "shrinkage"]
 IncidentState = Literal["open", "updated", "resolved"]
 Scope = Literal["carrier", "lane", "warehouse", "category"]
 Direction = Literal["spike", "drop"]
@@ -20,8 +20,9 @@ class Subject(BaseModel):
     """What an incident is about. Sales incidents have sku_id and warehouse_id;
     shipment delay incidents have scope carrier (carrier) or scope lane
     (origin_city and warehouse_id); systemic incidents (R16-K6) have scope
-    warehouse (warehouse_id) or category (category) and a direction. The parts
-    that do not apply are null."""
+    warehouse (warehouse_id) or category (category) and a direction; shrinkage
+    incidents (R16-K9) have sku_id and warehouse_id. The parts that do not
+    apply are null."""
 
     type: IncidentType
     scope: Scope | None = None
@@ -33,7 +34,19 @@ class Subject(BaseModel):
     direction: Direction | None = None
 
 
-class AnomalyItem(Subject):
+class ShrinkageNumbers(BaseModel):
+    """The numbers of a shrinkage day (R16-K9); null on every other type. For an
+    incident they are those of its latest day. gap is the units that
+    disappeared (expected - actual on-hand) and gap_pct its share of the
+    expected on-hand (0 to 1)."""
+
+    gap: int | None = None
+    gap_pct: float | None = None
+    expected_on_hand: int | None = None
+    actual_on_hand: int | None = None
+
+
+class AnomalyItem(Subject, ShrinkageNumbers):
     """One stored anomaly day. A SKU anomaly day that a systemic incident covers
     has its id in systemic_incident_id; a day of a systemic incident has
     member_count, classification and reason."""
@@ -55,7 +68,7 @@ class AnomalyPage(BaseModel):
     offset: int
 
 
-class IncidentItem(Subject):
+class IncidentItem(Subject, ShrinkageNumbers):
     incident_id: str
     state: IncidentState
     severity: Severity
@@ -76,7 +89,7 @@ class IncidentPage(BaseModel):
     offset: int
 
 
-class IncidentDay(BaseModel):
+class IncidentDay(ShrinkageNumbers):
     anomaly_id: str
     day: date
     severity: Severity
@@ -95,7 +108,7 @@ class IncidentDetail(IncidentItem):
 # ---------------------------------------------------------------------
 
 FeedbackLabel = Literal["true_issue", "expected", "false_alarm"]
-Detector = Literal["sales", "shipment_delay", "systemic"]
+Detector = Literal["sales", "shipment_delay", "systemic", "shrinkage"]
 
 
 class FeedbackRequest(BaseModel):
