@@ -149,6 +149,10 @@ class Settings(BaseSettings):
     GRAPHQL_MAX_COMPLEXITY: int = Field(default=100, gt=0)
     GRAPHQL_IDE_ENABLED: bool = Field(default=False)
 
+    # Stock Ledger Reconciliation & Repair (R16-B11)
+    RECONCILE_STUCK_OUTBOX_SECONDS: int = Field(default=300, gt=0)
+    RECONCILE_MAX_DURATION_SECONDS: float = Field(default=10.0, gt=0.0)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore",

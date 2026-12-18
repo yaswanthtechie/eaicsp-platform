@@ -13,6 +13,7 @@ from app.services.client_import_service import (
     ClientImportError,
     run_client_data_import,
 )
+from app.services.reconciliation_service import run_reconciliation
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,6 +43,22 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("auto", "csv", "db"),
         default="auto",
         help="Staging source mode (default: auto).",
+    )
+
+    reconcile_cmd = subparsers.add_parser(
+        "reconcile",
+        help="Reconcile Inventory on-hand and reserved quantities against StockLedger.",
+    )
+    reconcile_cmd.add_argument(
+        "--apply",
+        action="store_true",
+        help="Apply correcting 'reconciliation' ledger entries and align Inventory (default is dry run).",
+    )
+    reconcile_cmd.add_argument(
+        "--stuck-outbox-seconds",
+        type=int,
+        default=None,
+        help="Override threshold in seconds for stuck unpublished outbox rows.",
     )
     return parser
 
@@ -76,6 +93,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
 
         print(summary.format_summary())
+        return 0
+
+    if args.command == "reconcile":
+        try:
+            rec_summary = run_reconciliation(
+                apply=args.apply,
+                triggered_by="cli",
+                stuck_outbox_seconds=args.stuck_outbox_seconds,
+            )
+        except ValueError as exc:
+            print(f"Reconciliation failed: {exc}", file=sys.stderr)
+            return 1
+        except SQLAlchemyError as exc:
+            print(
+                "Reconciliation failed: database error "
+                f"({type(exc).__name__}). No changes were written.",
+                file=sys.stderr,
+            )
+            return 1
+
+        print(rec_summary.format_summary())
         return 0
 
     parser.print_help()
