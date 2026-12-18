@@ -45,6 +45,13 @@ incidents = sa.Table(
     sa.Column("direction", sa.String(8), nullable=True),
     sa.Column("classification", sa.String(16), nullable=True),
     sa.Column("member_count", sa.Integer(), nullable=True),
+    # Shrinkage incidents (R16-K9): the numbers of the latest day. gap is the
+    # units that disappeared (expected - actual on hand), gap_pct its share of
+    # the expected on-hand.
+    sa.Column("gap", sa.Integer(), nullable=True),
+    sa.Column("gap_pct", sa.Float(), nullable=True),
+    sa.Column("expected_on_hand", sa.Integer(), nullable=True),
+    sa.Column("actual_on_hand", sa.Integer(), nullable=True),
     sa.Column("type", sa.String(16), nullable=False),
     sa.Column("state", sa.String(16), nullable=False),
     sa.Column("severity", sa.String(8), nullable=False),
@@ -55,7 +62,7 @@ incidents = sa.Table(
     sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
     sa.CheckConstraint(
-        "type in ('spike', 'drop', 'shipment_delay', 'systemic')",
+        "type in ('spike', 'drop', 'shipment_delay', 'systemic', 'shrinkage')",
         name="ck_incidents_type",
     ),
     sa.CheckConstraint(
@@ -78,7 +85,12 @@ incidents = sa.Table(
         "AND ((scope = 'warehouse' AND warehouse_id IS NOT NULL "
         "AND category IS NULL) "
         "OR (scope = 'category' AND category IS NOT NULL "
-        "AND warehouse_id IS NULL)))",
+        "AND warehouse_id IS NULL))) "
+        "OR (type = 'shrinkage' AND sku_id IS NOT NULL "
+        "AND warehouse_id IS NOT NULL AND gap IS NOT NULL AND gap >= 0 "
+        "AND gap_pct IS NOT NULL AND gap_pct >= 0 AND gap_pct <= 1 "
+        "AND expected_on_hand IS NOT NULL AND expected_on_hand >= 0 "
+        "AND actual_on_hand IS NOT NULL AND actual_on_hand >= 0)",
         name="ck_incidents_subject",
     ),
 )
@@ -131,6 +143,11 @@ incident_days = sa.Table(
     sa.Column("member_count", sa.Integer(), nullable=True),
     sa.Column("classification", sa.String(16), nullable=True),
     sa.Column("reason", sa.String(255), nullable=True),
+    # R16-K9. On the day of a shrinkage incident: the numbers of that day.
+    sa.Column("gap", sa.Integer(), nullable=True),
+    sa.Column("gap_pct", sa.Float(), nullable=True),
+    sa.Column("expected_on_hand", sa.Integer(), nullable=True),
+    sa.Column("actual_on_hand", sa.Integer(), nullable=True),
 )
 sa.Index("ix_incident_days_systemic", incident_days.c.systemic_incident_id)
 
@@ -282,7 +299,8 @@ def update_incident(conn, incident_id, values):
 
 def add_day(conn, incident_id, day, severity, **extra):
     """One anomaly day. extra: systemic_incident_id, member_count,
-    classification, reason (R16-K6)."""
+    classification, reason (R16-K6); gap, gap_pct, expected_on_hand,
+    actual_on_hand (R16-K9)."""
 
     conn.execute(
         sa.insert(incident_days).values(

@@ -2452,6 +2452,8 @@ All drift settings are in `src/config.py`. The tests use synthetic data only and
 
 Flags stock that disappears without a sale (damage, loss, wrong counts), using the three files the client already sends: `inventory_snapshot.csv`, `sales_history.csv` and `purchase_order_history.csv`.
 
+**Incidents (#501):** the flags can also be grouped into incidents (`--incidents`, `--windows`); see "Round 16 - Stock shrinkage in the incident pipeline (#501)" below.
+
 ## The rule
 
 For each product and warehouse, between two inventory snapshots (start and end):
@@ -3004,7 +3006,7 @@ It builds synthetic series with false alarms just above the default threshold an
 
 - The 20 labels and 90% recall are design values, not calibrated on real labels.
 - The `tune` report measures precision on the labels used for tuning, so it is optimistic for new data; `src/threshold_tuning_eval.py` shows the gain on later days on synthetic data, not on real labels.
-- Only sales thresholds are tuned. Shipment delay and systemic anomalies can be labelled and are summarised, but have no product class. Stock shrinkage and IoT anomalies are not stored as incidents, so they cannot be labelled.
+- Only sales thresholds are tuned. Shipment delay and systemic anomalies can be labelled and are summarised, but have no product class. Stock shrinkage can be labelled since #501 (detector `shrinkage`); IoT anomalies are not stored as incidents, so they cannot be labelled.
 - A day the tuned thresholds filter out is not stored, so it gets no new labels. Tuning always starts from the default flags, so earlier labels still count.
 - Restoring can publish alerts that the tuned set held back, if they are inside `--last-days`.
 - There is no labelling screen yet (a separate frontend issue), and the gateway route is #485.
@@ -3088,6 +3090,66 @@ Exactness is tested (`tests/test_scale_runner.py`: incremental loads equal one f
 - The state is files in a folder, not tables in Postgres: one process at a time may use a state folder (there is no lock yet). The incident tables are as before.
 
 ---
+
+# Round 16 - Stock shrinkage in the incident pipeline (#501)
+
+Stock shrinkage (on-hand that drops without a sale) used to end in a CSV and MLflow. It now goes through the same incident system as sales and shipment problems: grouped per SKU and warehouse, cooled down, published as `anomaly.incident` v1 events and queryable, so planners see it next to the other problems.
+
+## Run it
+
+From `ml-services/anomaly-detection`:
+
+    python -m alembic upgrade head
+    python -m src.stock_shrinkage --inventory <inventory_snapshot.csv> --sales <sales_history.csv> --purchase-orders <purchase_order_history.csv> --incidents --last-days 14
+    python -m src.stock_shrinkage --inventory ... --sales ... --purchase-orders ... --incidents --windows 8 --publish-all --no-kafka --incident-events-log output/incident_events.jsonl
+    python -m src.stock_shrinkage --inventory ... --sales ... --purchase-orders ... --incidents --dry-run --last-days 14
+
+| Flag | Meaning |
+|---|---|
+| `--incidents` | also group the flags into shrinkage incidents and publish one event per state change |
+| `--windows N` | check the last N pairs of consecutive snapshot dates (default 1, the latest pair). Not with `--start`/`--end` |
+| `--last-days N` | only send events for flags from the last N days up to the latest snapshot. Needed on the first `--incidents` run |
+| `--publish-all` | first run only: send the whole history on purpose |
+| `--incident-events-log`, `--no-kafka` | write the events to a JSON-lines file, with or instead of Kafka |
+| `--dry-run` | report what would happen; nothing is stored or sent |
+
+Without `--incidents` the job behaves as before (flags CSV and MLflow only). The flags CSV is always written first; if the incident step fails the run says so and exits with 1.
+
+## How a flag becomes an incident
+
+- A flagged window is one **anomaly day**, dated the **end snapshot date** of the window. Each window only uses data up to its own end date, so a later file can never change an earlier answer (tested).
+- The incident key is SKU + warehouse + `type = shrinkage`. Same lifecycle as the other types (`src/sales_incidents.py`): open, updated (a new flagged day within the gap), resolved after quiet days, and the cooldown after a resolve (not for high severity). Severity is the one `check()` already gives.
+- The incident carries the numbers of its **latest** day: `gap` (units missing), `gap_pct`, `expected_on_hand` and `actual_on_hand`. Every day keeps its own numbers in `incident_days`.
+- A run only resolves incidents of its own family, so a shrinkage run never closes a sales or shipment incident and the other way round (tested). Resolution is as of the latest snapshot date.
+- Only canonical ids make incidents (`SKU-000123`, `WH-BLR-01`). A flag with another id, or a number that cannot be stored (not whole units, a negative gap, a percentage outside 0 to 1), is left out and counted in `skipped_ids`.
+- **Re-running the same window is a no-op**: a day on or before the incident's last day is not written again, and an event whose payload equals the last one is not created again. A crash between writing and sending replays the same `event_id` from the outbox (tested, also on Postgres). No separate ledger file is needed.
+
+## Settings
+
+`SHRINKAGE_INCIDENT_MAX_GAP_DAYS`, `SHRINKAGE_INCIDENT_RESOLVE_AFTER_DAYS`, `SHRINKAGE_INCIDENT_COOLDOWN_DAYS` in `src/config.py`. The defaults are the sales values (3, 7, 7 days), which suit **daily** snapshots. With **weekly** snapshots each flag is a week apart, so raise them (for example 10, 21, 14) or every flag would open its own incident.
+
+## Tables and migration 005
+
+`alembic/versions/005_shrinkage_incidents.py` (after 004) lets `ck_incidents_type` accept `shrinkage`, adds `gap`, `gap_pct`, `expected_on_hand` and `actual_on_hand` (all nullable) to `incidents` and `incident_days`, and widens `ck_incidents_subject` so a shrinkage row must have SKU, warehouse and all four numbers (gap and on-hand at least 0, gap_pct from 0 to 1). Existing rows are not changed. The downgrade deletes the shrinkage incidents (the old tables cannot hold them), restores both old constraints and drops the columns; the other incident types stay (tested on a real Postgres, up, down and up again).
+
+## Event and API
+
+- **Event**: `contracts/events/anomaly.incident.v1.json` gets the `type` value `shrinkage` and the optional fields `gap`, `gap_pct`, `expected_on_hand`, `actual_on_hand`. `sku_id` and `warehouse_id` are required for shrinkage as for spike and drop. The event stays v1, and the new example is in the schema's `examples` list (the contract tooling allows only one file in `contracts/events/examples/` per schema, and that file is unchanged). Partition key: `sku|warehouse`, as for sales.
+- **API**: `GET /api/v1/incidents?type=shrinkage` and `GET /api/v1/anomalies?type=shrinkage` (also without the filter) return the four numbers; they are `null` for other types. `contracts/openapi/anomaly-detection.yaml` has the new enum values, the optional fields and one shrinkage example in each list (add only).
+- **Feedback**: a planner can label a shrinkage anomaly like any other; its summary row has `detector: shrinkage`.
+
+## Tests
+
+`tests/test_shrinkage_incidents.py`: flags become anomaly days dated the end snapshot; windows use only data up to their end; 3 flagged days give one incident that opens, updates and resolves, with the numbers of its latest day; a backfill gives the same incident id as day by day; re-running a window (also an older one) changes and sends nothing; a failed delivery is replayed with the same `event_id`; cooldown from config; shrinkage and sales runs do not resolve each other; dry run; non-canonical ids and unusable numbers are skipped and counted; events and the contract example validate against the schema, and the new fields are optional and checked; both query endpoints with the type filter, the incident detail, labelling; the command line and its refusals; MLflow counts. `tests/test_shrinkage_incidents_postgres.py`: the 3-day scenario and re-run on Postgres, the database check refusing incomplete shrinkage rows, migration 005 down and up, and the migration matching the table definitions (run with `ANOMALY_TEST_DATABASE_URL`, see the other Postgres tests).
+
+## Not done / limits
+
+- The three `SHRINKAGE_INCIDENT_*` values are design values, not tuned on real data; weekly snapshots need larger ones (see Settings).
+- `--windows N` runs `check()` once per window and parses the sales and purchase-order files each time, so a long backfill on very large files is slow. The daily run (one window) is not affected.
+- A window is only checked when the SKU sold something in it (the existing `no_sales_in_window` rule), so shrinkage of a SKU that did not sell at all is not flagged.
+- No product-class tuning for shrinkage; the thresholds (10 units, 5%) are the ones from #367.
+- The anomaly CI workflow has no Postgres service (issue #452), so the Postgres tests run locally only.
+- No dashboard or consumer shows shrinkage incidents yet; that is for their owners.
 
 # Future Improvements
 

@@ -950,14 +950,18 @@ def test_the_examples_in_the_contract_are_what_the_api_returns_in_shape(client, 
     real = client.get("/api/v1/incidents").json()
 
     assert set(example) == set(real)
-    assert set(example["items"][0]) == set(real["items"][0])
+    # Items of one type leave out the fields of the others (a sales item has no
+    # shrinkage numbers), so compare all the example's items together.
+    assert set().union(*(set(i) for i in example["items"])) == set(real["items"][0])
 
     anomaly_example = spec["paths"]["/api/v1/anomalies"]["get"]["responses"]["200"][
         "content"
     ]["application/json"]["example"]
     anomaly_real = client.get("/api/v1/anomalies").json()
 
-    assert set(anomaly_example["items"][0]) == set(anomaly_real["items"][0])
+    assert set().union(*(set(i) for i in anomaly_example["items"])) == set(
+        anomaly_real["items"][0]
+    )
 
 
 def test_the_contract_example_json_is_plain_data():
