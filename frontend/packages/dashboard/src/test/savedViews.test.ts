@@ -2,15 +2,15 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   deleteSavedView,
   getSavedViews,
-  MAX_SAVED_VIEWS,
   renameSavedView,
   saveView,
   SAVED_VIEWS_KEY,
 } from "../utils/savedViews";
+import { MAX_SAVED_VIEWS } from "../config/savedViews";
 
 describe("saved views", () => {
   beforeEach(() => {
-    sessionStorage.clear();
+    localStorage.clear();
   });
 
   it("saves and retrieves a view", () => {
@@ -24,6 +24,16 @@ describe("saved views", () => {
     expect(views[0].name).toBe("My Dashboard");
     expect(views[0].pathname).toBe("/");
     expect(views[0].search).toBe("?severity=high&warehouse=WH-BLR-01");
+    expect(getSavedViews()).toEqual(views);
+  });
+
+  it("persists saved views in localStorage", () => {
+    const views = saveView("Persistent view", "/", "?severity=high");
+
+    const stored = localStorage.getItem(SAVED_VIEWS_KEY);
+
+    expect(stored).not.toBeNull();
+    expect(JSON.parse(stored!)).toEqual(views);
     expect(getSavedViews()).toEqual(views);
   });
 
@@ -59,7 +69,7 @@ describe("saved views", () => {
   });
 
   it("returns an empty list when stored data is invalid", () => {
-    sessionStorage.setItem(SAVED_VIEWS_KEY, "invalid-json");
+    localStorage.setItem(SAVED_VIEWS_KEY, "invalid-json");
 
     expect(getSavedViews()).toEqual([]);
   });

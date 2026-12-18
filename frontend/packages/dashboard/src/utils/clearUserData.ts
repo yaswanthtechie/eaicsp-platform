@@ -20,8 +20,8 @@ export async function clearUserData(): Promise<void> {
   clearCachedInventoryNames();
   clearSupplierScorecardSnapshot();
 
-  sessionStorage.removeItem(getSavedViewsStorageKey());
-  sessionStorage.removeItem(SAVED_VIEWS_KEY);
+  localStorage.removeItem(getSavedViewsStorageKey());
+  localStorage.removeItem(SAVED_VIEWS_KEY);
 
   if (typeof caches === "undefined") {
     return;

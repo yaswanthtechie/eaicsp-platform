@@ -29,6 +29,11 @@ const zLoginResponse = z.object({
 const zJwtPayload = z.object({
   exp: z.number().optional(),
   role: z.unknown().optional(),
+  sub: z.unknown().optional(),
+  user_id: z.unknown().optional(),
+  userId: z.unknown().optional(),
+  username: z.unknown().optional(),
+  email: z.unknown().optional(),
 });
 
 const zStoredSession = z.object({
@@ -36,15 +41,7 @@ const zStoredSession = z.object({
   refresh_token: z.string(),
   token_type: z.string().optional(),
 });
-interface JwtPayload {
-  exp?: unknown;
-  role?: unknown;
-  sub?: unknown;
-  user_id?: unknown;
-  userId?: unknown;
-  username?: unknown;
-  email?: unknown;
-}
+
 
 /**
  * "unauthorized" - the platform rejected us (wrong password, expired or
@@ -282,23 +279,12 @@ export function getRoleFromToken(accessToken: string): UserRole {
 export function getUserIdentifierFromToken(
   accessToken: string,
 ): string | null {
-  const payload = decodeJwtPayload(accessToken);
+  const { sub } = decodeJwtPayload(accessToken);
 
-  const candidates = [
-    payload.sub,
-    payload.user_id,
-    payload.userId,
-    payload.username,
-    payload.email,
-  ];
-
-  const identifier = candidates.find(
-    (value): value is string =>
-      typeof value === "string" && value.trim().length > 0,
-  );
-
-  return identifier?.trim() ?? null;
-}
+  return typeof sub === "string" && sub.trim().length > 0
+    ? sub.trim()
+    : null;
+  }
 
 export function getTokenExpiry(accessToken: string): number {
   const { exp } = decodeJwtPayload(accessToken);

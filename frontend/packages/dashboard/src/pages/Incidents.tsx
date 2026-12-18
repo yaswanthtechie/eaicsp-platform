@@ -569,7 +569,13 @@ export default function Incidents({
             style={selectStyle}
           >
             <option value="All">All warehouses</option>
-            {[...new Set(incidents.map((incident) => incident.warehouse_id))]
+            {[...new Set(incidents.map((incident) => incident.warehouse_id)
+              .filter(
+                (warehouseId): warehouseId is string =>
+                  typeof warehouseId === "string" && warehouseId.length > 0,
+                ),
+            ),
+          ]
               .sort()
               .map((warehouseId) => (
                 <option key={warehouseId} value={warehouseId}>

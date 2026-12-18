@@ -215,28 +215,42 @@ function DashboardApp({
     return updated;
   }, [dashboardData?.dashboard.inventory, inventoryUpdates]);
 
+  const inventoryLoaded =
+    dashboardData?.dashboard.inventory !== undefined;
+
   const validatedFilters = useMemo(
     () =>
       validateDashboardFilters(
         filters,
-        liveInventory.map((item) => item.warehouse_id),
-        liveInventory.map((item) => item.category),
+        inventoryLoaded
+          ? liveInventory.map((item) => item.warehouse_id)
+          : [filters.warehouse],
+        inventoryLoaded
+          ? liveInventory.map((item) => item.category)
+          : [filters.category],
       ),
-    [filters, liveInventory],
+    [filters, liveInventory, inventoryLoaded],
   );
 
   const handleFilterChange = useCallback(
     (nextFilters: typeof filters) => {
+      const inventoryLoaded =
+        dashboardData?.dashboard.inventory !== undefined;
+
       const validFilters = validateDashboardFilters(
         nextFilters,
-        liveInventory.map((item) => item.warehouse_id),
-        liveInventory.map((item) => item.category),
+        inventoryLoaded
+          ? liveInventory.map((item) => item.warehouse_id)
+          : [nextFilters.warehouse],
+        inventoryLoaded
+          ? liveInventory.map((item) => item.category)
+          : [nextFilters.category],
       );
 
       updateDashboardUrl({ filters: validFilters }, "push");
       setFilters(validFilters);
     },
-    [liveInventory],
+    [dashboardData?.dashboard.inventory, liveInventory],
   );
 
   useEffect(() => {

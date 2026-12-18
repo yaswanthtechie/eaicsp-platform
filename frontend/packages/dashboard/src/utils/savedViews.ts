@@ -1,8 +1,7 @@
 import { getAuthSession } from "../api/auth";
+import { MAX_SAVED_VIEWS } from "../config/savedViews";
 
 export const SAVED_VIEWS_KEY = "dashboard_saved_views";
-export const MAX_SAVED_VIEWS = 20;
-
 export interface SavedView {
   id: string;
   name: string;
@@ -25,7 +24,7 @@ export function getSavedViewsStorageKey(): string {
 
 function readSavedViews(): SavedView[] {
   try {
-    const raw = sessionStorage.getItem(getSavedViewsStorageKey());
+    const raw = localStorage.getItem(getSavedViewsStorageKey());
     if (!raw) return [];
 
     const parsed: unknown = JSON.parse(raw);
@@ -48,7 +47,7 @@ function readSavedViews(): SavedView[] {
 }
 
 function writeSavedViews(views: SavedView[]): void {
-  sessionStorage.setItem(
+  localStorage.setItem(
     getSavedViewsStorageKey(),
     JSON.stringify(views),
   );

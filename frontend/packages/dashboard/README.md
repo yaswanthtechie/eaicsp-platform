@@ -2394,6 +2394,8 @@ Dashboard, Incidents, Suppliers, and Alerts pages now support URL-based state, a
 - Stores saved views separately for each user.
 - Supports up to 20 saved views per user.
 - Applying a saved view restores its URL state.
+- Views saved before login use a shared fallback storage key because no authenticated user ID is available.
+- Shared fallback views are cleared during logout; after login, saved views use a user-specific storage key.
 
 ### 4. User Data and Logout
 

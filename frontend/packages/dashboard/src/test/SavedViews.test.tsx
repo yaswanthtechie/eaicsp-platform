@@ -8,6 +8,7 @@ import {
 } from "react-router-dom";
 import SavedViews from "../components/SavedViews";
 import { saveView } from "../utils/savedViews";
+import { parseIncidentUrlState } from "../utils/dashboardUrlState";
 
 function LocationDisplay() {
   const location = useLocation();
@@ -36,7 +37,7 @@ function renderSavedViews(initialPath = "/") {
 
 describe("SavedViews component", () => {
   beforeEach(() => {
-    sessionStorage.clear();
+    localStorage.clear();
   });
 
   it("saves the current URL as a named view", () => {
@@ -73,6 +74,37 @@ describe("SavedViews component", () => {
     expect(screen.getByTestId("current-location").textContent).toBe(
       "/suppliers?sort=score",
     );
+  });
+
+  it("sanitizes tampered query parameters when opening a saved view", () => {
+    saveView(
+      "Tampered incident view",
+      "/incidents",
+      "?severity=invalid&sort=invalid&search=incident",
+    );
+
+    renderSavedViews("/");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /saved views/i }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+
+    const currentLocation =
+      screen.getByTestId("current-location").textContent ?? "";
+
+    expect(currentLocation).toContain("/incidents?");
+
+    const search = currentLocation.slice(
+      currentLocation.indexOf("?"),
+    );
+
+    const state = parseIncidentUrlState(search);
+
+    expect(state.severity).toBe("all");
+    expect(state.sort).toBe("lastSeen-desc");
+    expect(state.search).toBe("incident");
   });
 
   it("renames a saved view", () => {

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   getAuthSession,
+  getUserIdentifierFromToken,
   refreshAuthSession,
   saveAuthSession,
 } from "../api/auth";
@@ -23,6 +24,35 @@ function mockRefreshResponse() {
       ),
   );
 }
+
+describe("getUserIdentifierFromToken", () => {
+  it("returns the subject from the JWT", () => {
+    const payload = btoa(
+      JSON.stringify({
+        role: "ceo",
+        exp: 4102444800,
+        sub: "user-123",
+      }),
+    );
+    const token = `header.${payload}.signature`;
+
+    expect(getUserIdentifierFromToken(token)).toBe("user-123");
+  });
+
+  it("returns null when sub is missing, even if username and email exist", () => {
+    const payload = btoa(
+      JSON.stringify({
+        role: "ceo",
+        exp: 4102444800,
+        username: "user",
+        email: "user@example.com",
+      }),
+    );
+    const token = `header.${payload}.signature`;
+
+    expect(getUserIdentifierFromToken(token)).toBeNull();
+  });
+});
 
 describe("refreshAuthSession", () => {
   afterEach(() => {

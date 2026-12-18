@@ -8,7 +8,7 @@ export interface ForecastPoint {
   predicted: number;
   lower_bound: number; // confidence band bottom
   upper_bound: number; // confidence band top
-  actual?: number; // only for past dates
+  actual?: number | null; // only for past dates
 }
 
 export type InventoryItem = ValidatedInventoryItem;
