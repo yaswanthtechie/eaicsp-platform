@@ -141,8 +141,8 @@ async function dropWebSocket(page: Page) {
   });
 }
 
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
+test.beforeEach(async ({ context }) => {
+  await context.addInitScript(() => {
     const payload = btoa(
       JSON.stringify({
         role: "ceo",
@@ -165,7 +165,7 @@ test.beforeEach(async ({ page }) => {
   });
 
   // Mock the dashboard GraphQL response.
-  await page.route("**/graphql", async (route) => {
+  await context.route("**/graphql", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -177,7 +177,7 @@ test.beforeEach(async ({ page }) => {
     });
   });
 
-  await page.route("**/api/v1/inventory/products**", async (route) => {
+  await context.route("**/api/v1/inventory/products**", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -207,7 +207,7 @@ test.beforeEach(async ({ page }) => {
     });
   });
 
-  await page.route("**/api/v1/inventory/warehouses**", async (route) => {
+  await context.route("**/api/v1/inventory/warehouses**", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -787,4 +787,53 @@ test("creates an incident and updates the same row through WebSocket", async ({
   await expect(incidentRow).toHaveCount(1);
   await expect(incidentRow).toContainText("Updated");
   await expect(incidentRow).toContainText("6");
+});
+
+test("shares an alert deep link between two browser pages", async ({
+  page,
+  context,
+}) => {
+  const event = {
+    ...alertEventFixtures.iot,
+    severity: "critical",
+  } satisfies AnalyticsEventEnvelope;
+
+  await page.goto("/");
+  await waitForMockWebSocket(page);
+  await expect(page.getByText("Live updates paused")).toBeHidden();
+
+  await pushAlert(page, event);
+
+  const alertButton = page.getByRole("button", {
+    name: /Cold-Chain Anomaly/,
+  });
+
+  await expect(alertButton).toBeVisible();
+  await alertButton.click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+
+  const sharedUrl = page.url();
+  const sharedAlertId = new URL(sharedUrl).searchParams.get("alert");
+
+  expect(sharedAlertId).toBeTruthy();
+  const secondPage = await context.newPage();
+
+  try {
+    await secondPage.goto(sharedUrl);
+    await waitForMockWebSocket(secondPage);
+    await expect(secondPage.getByText("Live updates paused")).toBeHidden();
+
+    await pushAlert(secondPage, event);
+
+    expect(
+      new URL(secondPage.url()).searchParams.get("alert"),
+    ).toBe(sharedAlertId);
+
+    await expect(secondPage.getByRole("dialog")).toBeVisible();
+    await expect(
+      secondPage.getByRole("dialog").getByText("Alert Details"),
+    ).toBeVisible();
+  } finally {
+    await secondPage.close();
+  }
 });

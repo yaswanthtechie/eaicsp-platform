@@ -50,6 +50,10 @@ function getMockAlert(): AlertMessage {
 }
 
 describe("AlertsPanel", () => {
+  beforeEach(() => {
+    window.history.replaceState({}, "", window.location.pathname);
+  });
+
   it("shows loading skeleton while connecting", () => {
     render(<AlertsPanel {...defaultProps} isConnecting={true} alerts={[]} />);
 
@@ -631,5 +635,65 @@ describe("AlertsPanel", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("opens the alert drawer from the URL", () => {
+    window.history.replaceState({}, "", "/?alert=alert-1");
+
+    render(<AlertsPanel {...defaultProps} />);
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "Product ABC is running low.",
+    );
+  });
+
+  it("removes the alert parameter when the drawer closes", () => {
+    window.history.replaceState({}, "", "/?alert=alert-1");
+
+    render(<AlertsPanel {...defaultProps} />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /close alert details/i }),
+    );
+
+    expect(new URLSearchParams(window.location.search).has("alert")).toBe(
+      false,
+    );
+  });
+
+  it("restores the alert drawer when navigating Back and Forward", async () => {
+    render(<AlertsPanel {...defaultProps} />);
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /press enter to view details/i,
+      }),
+    );
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(window.location.search).toContain("alert=alert-1");
+
+    act(() => {
+      window.history.replaceState({}, "", "/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    act(() => {
+      window.history.replaceState({}, "", "/?alert=alert-1");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("shows Alert not found for an unknown alert URL", () => {
+    window.history.replaceState({}, "", "/?alert=missing-alert");
+
+    render(<AlertsPanel {...defaultProps} />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Alert not found.");
   });
 });

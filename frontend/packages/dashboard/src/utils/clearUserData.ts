@@ -2,6 +2,10 @@ import { clearCachedInventoryNames } from "../api/inventory";
 import { clearAnalyticsKpiSnapshot } from "./analyticsKpiSnapshot";
 import { clearKpiSnapshots } from "./kpiSnapshot";
 import { clearSupplierScorecardSnapshot } from "./supplierScorecardSnapshot";
+import {
+  SAVED_VIEWS_KEY,
+  getSavedViewsStorageKey,
+} from "./savedViews";
 
 // Same name as workbox.runtimeCaching in vite.config.ts.
 export const API_CACHE_NAME = "dashboard-api-cache";
@@ -15,6 +19,9 @@ export async function clearUserData(): Promise<void> {
   clearAnalyticsKpiSnapshot();
   clearCachedInventoryNames();
   clearSupplierScorecardSnapshot();
+
+  sessionStorage.removeItem(getSavedViewsStorageKey());
+  sessionStorage.removeItem(SAVED_VIEWS_KEY);
 
   if (typeof caches === "undefined") {
     return;

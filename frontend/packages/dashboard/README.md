@@ -2362,3 +2362,54 @@ npm run test
 The Executive Dashboard now has generated API types, runtime response validation, WebSocket message validation, and automated OpenAPI drift detection.
 
 This provides a stronger contract boundary between the dashboard and backend services while preserving existing dashboard behavior and API contracts.
+
+# R16 [C7] — Shareable URL State and Saved Views
+
+## Overview
+
+Implemented shareable URL state and Saved Views in the Executive Dashboard.
+
+Dashboard, Incidents, Suppliers, and Alerts pages now support URL-based state, allowing users to share links and restore their views.
+
+### 1. URL State Management
+
+- Implemented URL state for Dashboard, Incidents, Suppliers, and Alerts.
+- Syncs filters, search, sorting, and pagination with URL query parameters.
+- Preserves the existing `?role=` parameter.
+- Validates query parameters and ignores invalid values.
+- Supports browser Back and Forward navigation.
+
+### 2. Shareable Deep Links
+
+- Added alert deep links using `?alert={alert_id}`.
+- Added incident deep links using `?incident={incident_id}`.
+- Opens the corresponding details drawer when a valid ID is available.
+- Supports restoring shared views after page reload.
+- Handles unknown alert and incident IDs.
+
+### 3. Saved Views
+
+- Implemented Saved Views functionality.
+- Supports saving, applying, renaming, and deleting views.
+- Stores saved views separately for each user.
+- Supports up to 20 saved views per user.
+- Applying a saved view restores its URL state.
+
+### 4. User Data and Logout
+
+- Added user-specific saved view storage.
+- Clears saved view data during logout.
+- Prevents saved views from carrying over between users.
+
+### 5. Testing
+
+Added tests covering:
+
+- URL state parsing and validation.
+- Saved Views creation, application, renaming, and deletion.
+- Component behavior.
+- Alert deep-link sharing between two browser pages.
+
+### Outcome
+
+The Executive Dashboard now supports shareable URLs, URL-based filters and sorting, deep links to alert and incident details, browser navigation, and user-specific Saved Views.
