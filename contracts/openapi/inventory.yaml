@@ -1988,6 +1988,17 @@ components:
         quantity_delta:
           type: integer
           title: Quantity Delta
+        lot_number:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Lot Number
+        expiry_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Expiry Date
       type: object
       required:
       - sku_id
@@ -2411,6 +2422,17 @@ components:
           - type: string
           - type: 'null'
           title: Parent Warehouse Id
+        lot_number:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Lot Number
+        expiry_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Expiry Date
         version:
           type: integer
           title: Version
@@ -2472,6 +2494,17 @@ components:
           - type: string
           - type: 'null'
           title: Parent Warehouse Id
+        lot_number:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Lot Number
+        expiry_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Expiry Date
         version:
           type: integer
           title: Version

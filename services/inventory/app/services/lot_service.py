@@ -211,6 +211,39 @@ def receive_lot_stock(
     return lot
 
 
+def validate_positive_lot_input(
+    *,
+    db: Session,
+    sku_id: str,
+    lot_number: str | None = None,
+    expiry_date: date | None = None,
+    as_of_date: date | None = None,
+) -> tuple[bool, str | None]:
+    """
+    Validate lot_number and expiry_date for positive stock additions.
+    Returns (tracks_expiry, cleaned_lot_number).
+    """
+    today = as_of_date or datetime.now(UTC).date()
+    tracks_expiry = _product_tracks_expiry(db, sku_id)
+
+    cleaned_lot = lot_number.strip() if lot_number is not None else None
+    if lot_number is not None and not cleaned_lot:
+        raise LotValidationError("lot_number cannot be blank")
+
+    if expiry_date is not None and expiry_date < today:
+        raise LotValidationError(
+            f"Cannot receive expired stock for {sku_id}: "
+            f"expiry_date {expiry_date.isoformat()} is in the past"
+        )
+
+    if tracks_expiry and expiry_date is None:
+        raise LotValidationError(
+            f"expiry_date is required for expiry-tracked SKU {sku_id}"
+        )
+
+    return tracks_expiry, cleaned_lot
+
+
 def add_unallocated_lot_stock(
     *,
     db: Session,
@@ -229,7 +262,14 @@ def add_unallocated_lot_stock(
     Inventory.quantity_on_hand always equals sum(lot.quantity_on_hand).
     """
     now = timestamp or datetime.now(UTC)
-    effective_lot = lot_number or f"LOT-{uuid4().hex[:10].upper()}"
+    _tracks_expiry, cleaned_lot = validate_positive_lot_input(
+        db=db,
+        sku_id=inventory.sku_id,
+        lot_number=lot_number,
+        expiry_date=expiry_date,
+        as_of_date=now.date(),
+    )
+    effective_lot = cleaned_lot or f"LOT-{uuid4().hex[:10].upper()}"
 
     lot = (
         db.query(StockLot)
@@ -255,6 +295,11 @@ def add_unallocated_lot_stock(
         )
         db.add(lot)
         db.flush()
+    elif expiry_date is not None and lot.expiry_date != expiry_date:
+        raise LotValidationError(
+            f"Lot {effective_lot} already exists with expiry_date={lot.expiry_date}; "
+            f"cannot mix expiry_date={expiry_date}"
+        )
 
     apply_stock_change(
         db=db,

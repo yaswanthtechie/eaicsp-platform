@@ -12,6 +12,8 @@ from app.services.cache_service import invalidate_inventory_cache
 from app.services.inventory_service import check_and_record_low_stock
 from app.services.lot_service import (
     InsufficientLotStockError,
+    LotValidationError,
+    _product_tracks_expiry,
     add_unallocated_lot_stock,
     consume_lots_fefo,
     has_lots,
@@ -234,6 +236,12 @@ def submit_cycle_count(
             f"reserved_quantity ({inventory.reserved_quantity})"
         )
 
+    if variance > 0 and _product_tracks_expiry(db, inventory.sku_id):
+        raise LotValidationError(
+            f"Positive cycle-count adjustment for expiry-tracked SKU {inventory.sku_id} "
+            "requires lot expiry_date via goods receipt"
+        )
+
     task.status = "COMPLETED"
     task.counted_quantity = counted_quantity
     task.system_quantity_at_count = system_qty
@@ -407,6 +415,11 @@ def approve_stock_adjustment(
         raise InsufficientAvailableStockError(
             f"Adjusted quantity ({new_qty}) cannot be below active "
             f"reserved_quantity ({inventory.reserved_quantity})"
+        )
+    if int(adjustment.variance) > 0 and _product_tracks_expiry(db, inventory.sku_id):
+        raise LotValidationError(
+            f"Positive stock adjustment for expiry-tracked SKU {inventory.sku_id} "
+            "requires lot expiry_date via goods receipt"
         )
 
     if int(adjustment.variance) < 0:

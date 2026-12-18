@@ -979,3 +979,233 @@ def test_expired_reservation_releases_lot_allocations_and_keeps_totals_synced(
     }
     assert lots["LOT-EXP-A"].quantity_reserved == 5
     assert lots["LOT-EXP-B"].quantity_reserved == 2
+
+
+def test_near_expiry_worker_enabled_and_interval_configured_by_default():
+    from app.core.config import Settings
+
+    default_settings = Settings(
+        _env_file=None,
+        DATABASE_URL="sqlite:///./inventory_unit.db",
+    )
+    assert default_settings.ENABLE_NEAR_EXPIRY_WORKER is True
+    assert default_settings.NEAR_EXPIRY_CHECK_INTERVAL_SECONDS == 3600.0
+    assert default_settings.NEAR_EXPIRY_CHECK_INTERVAL_SECONDS > 0
+    assert settings.ENABLE_NEAR_EXPIRY_WORKER is True
+    assert settings.NEAR_EXPIRY_CHECK_INTERVAL_SECONDS > 0
+
+
+def test_put_positive_update_expiry_tracked_without_expiry_returns_422_and_creates_no_lot(
+    client, db_session
+):
+    _seed_sku_env(
+        db_session,
+        sku_id="SKU-000811",
+        po_id="PO-2026-000811",
+        tracks_expiry=True,
+        initial_qty=0,
+    )
+
+    resp = client.put(
+        "/api/v1/inventory/SKU-000811/WH-BLR-01",
+        json={"quantity_on_hand": 10, "version": 1},
+    )
+    assert resp.status_code == 422
+    assert db_session.query(StockLot).filter_by(sku_id="SKU-000811").count() == 0
+    inv = (
+        db_session.query(Inventory)
+        .filter_by(sku_id="SKU-000811", warehouse_id="WH-BLR-01")
+        .one()
+    )
+    assert inv.quantity_on_hand == 0
+
+
+def test_put_positive_update_expiry_tracked_with_valid_expiry_succeeds(
+    client, db_session
+):
+    _seed_sku_env(
+        db_session,
+        sku_id="SKU-000812",
+        po_id="PO-2026-000812",
+        tracks_expiry=True,
+        initial_qty=0,
+    )
+    expiry = datetime.now(UTC).date() + timedelta(days=45)
+
+    resp = client.put(
+        "/api/v1/inventory/SKU-000812/WH-BLR-01",
+        json={
+            "quantity_on_hand": 12,
+            "version": 1,
+            "lot_number": "LOT-PUT-01",
+            "expiry_date": expiry.isoformat(),
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.json()["quantity_on_hand"] == 12
+    lot = (
+        db_session.query(StockLot)
+        .filter_by(sku_id="SKU-000812", lot_number="LOT-PUT-01")
+        .one()
+    )
+    assert lot.expiry_date == expiry
+    assert lot.quantity_on_hand == 12
+    _assert_inventory_matches_lots(db_session, "SKU-000812", "WH-BLR-01")
+
+
+def test_bulk_positive_update_expiry_tracked_without_expiry_raises_and_rolls_back(
+    db_session,
+):
+    from app.schemas.inventory import BulkUpdateItem
+    from app.services.inventory_service import bulk_update_inventory
+
+    _seed_sku_env(
+        db_session,
+        sku_id="SKU-000813",
+        po_id="PO-2026-000813",
+        tracks_expiry=False,
+        initial_qty=10,
+    )
+    _seed_sku_env(
+        db_session,
+        sku_id="SKU-000814",
+        po_id="PO-2026-000814",
+        tracks_expiry=True,
+        initial_qty=0,
+    )
+
+    with pytest.raises(ValueError, match="expiry_date is required"):
+        bulk_update_inventory(
+            db=db_session,
+            updates=[
+                BulkUpdateItem(
+                    sku_id="SKU-000813",
+                    warehouse_id="WH-BLR-01",
+                    quantity_delta=5,
+                ),
+                BulkUpdateItem(
+                    sku_id="SKU-000814",
+                    warehouse_id="WH-BLR-01",
+                    quantity_delta=5,
+                ),
+            ],
+        )
+
+    db_session.expire_all()
+    inv_non_expiry = (
+        db_session.query(Inventory)
+        .filter_by(sku_id="SKU-000813", warehouse_id="WH-BLR-01")
+        .one()
+    )
+    assert inv_non_expiry.quantity_on_hand == 10
+    assert db_session.query(StockLot).filter_by(sku_id="SKU-000814").count() == 0
+
+
+def test_bulk_positive_update_expiry_tracked_with_valid_expiry_succeeds(db_session):
+    from app.schemas.inventory import BulkUpdateItem
+    from app.services.inventory_service import bulk_update_inventory
+
+    _seed_sku_env(
+        db_session,
+        sku_id="SKU-000815",
+        po_id="PO-2026-000815",
+        tracks_expiry=True,
+        initial_qty=0,
+    )
+    expiry = datetime.now(UTC).date() + timedelta(days=60)
+
+    updated = bulk_update_inventory(
+        db=db_session,
+        updates=[
+            BulkUpdateItem(
+                sku_id="SKU-000815",
+                warehouse_id="WH-BLR-01",
+                quantity_delta=8,
+                lot_number="LOT-BULK-01",
+                expiry_date=expiry,
+            )
+        ],
+    )
+    assert len(updated) == 1
+    assert updated[0].quantity_on_hand == 8
+    lot = (
+        db_session.query(StockLot)
+        .filter_by(sku_id="SKU-000815", lot_number="LOT-BULK-01")
+        .one()
+    )
+    assert lot.expiry_date == expiry
+    assert lot.quantity_on_hand == 8
+    _assert_inventory_matches_lots(db_session, "SKU-000815", "WH-BLR-01")
+
+
+def test_put_and_bulk_positive_update_non_expiry_tracked_unchanged(client, db_session):
+    from app.schemas.inventory import BulkUpdateItem
+    from app.services.inventory_service import bulk_update_inventory
+
+    _seed_sku_env(
+        db_session,
+        sku_id="SKU-000816",
+        po_id="PO-2026-000816",
+        tracks_expiry=False,
+        initial_qty=10,
+    )
+
+    resp = client.put(
+        "/api/v1/inventory/SKU-000816/WH-BLR-01",
+        json={"quantity_on_hand": 15, "version": 1},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["quantity_on_hand"] == 15
+
+    updated = bulk_update_inventory(
+        db=db_session,
+        updates=[
+            BulkUpdateItem(
+                sku_id="SKU-000816",
+                warehouse_id="WH-BLR-01",
+                quantity_delta=5,
+            )
+        ],
+    )
+    assert updated[0].quantity_on_hand == 20
+
+
+def test_cycle_count_positive_adjustment_rejected_for_expiry_tracked_sku(db_session):
+    from app.models.stock_ledger import CycleCountTask
+    from app.services.cycle_count_service import submit_cycle_count
+
+    _seed_sku_env(
+        db_session,
+        sku_id="SKU-000817",
+        po_id="PO-2026-000817",
+        tracks_expiry=True,
+        initial_qty=0,
+    )
+    task = CycleCountTask(
+        count_id="CNT-LOT-001",
+        sku_id="SKU-000817",
+        warehouse_id="WH-BLR-01",
+        abc_class="A",
+        frequency_days=30,
+        due_date=datetime.now(UTC).date(),
+        status="PENDING",
+    )
+    db_session.add(task)
+    db_session.commit()
+
+    with pytest.raises(ValueError, match="expiry_date"):
+        submit_cycle_count(
+            db=db_session,
+            count_id="CNT-LOT-001",
+            counted_quantity=5,
+            reason="found",
+            counted_by="warehouse-manager",
+        )
+
+    assert db_session.query(StockLot).filter_by(sku_id="SKU-000817").count() == 0
+    inv = (
+        db_session.query(Inventory)
+        .filter_by(sku_id="SKU-000817", warehouse_id="WH-BLR-01")
+        .one()
+    )
+    assert inv.quantity_on_hand == 0

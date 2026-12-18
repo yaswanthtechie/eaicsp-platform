@@ -44,8 +44,8 @@ def run_near_expiry_worker(
                     "Near-expiry scan emitted %d inventory.stock.expiring event(s)",
                     emitted,
                 )
-        except Exception as exc:  # noqa: BLE001 - background worker must survive cycle failures
-            logger.error("Near-expiry worker error: %s", exc)
+        except Exception:  # background worker must survive cycle failures
+            logger.exception("Near-expiry worker error")
         finally:
             db.close()
 

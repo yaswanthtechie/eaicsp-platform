@@ -23,6 +23,7 @@ from app.services.lot_service import (
     add_unallocated_lot_stock,
     consume_lots_fefo,
     has_lots,
+    validate_positive_lot_input,
 )
 from app.services.outbox_service import record_event
 from app.services.purchase_order_service import (
@@ -448,12 +449,22 @@ def update_inventory(
                 detail="Cannot reduce quantity below reserved_quantity",
             )
 
+    tracks_expiry = False
+    cleaned_lot: str | None = None
+    if quantity_delta > 0:
+        tracks_expiry, cleaned_lot = validate_positive_lot_input(
+            db=db,
+            sku_id=sku_id,
+            lot_number=inventory.lot_number,
+            expiry_date=inventory.expiry_date,
+        )
+
     # -----------------------------------------------------
     # Apply normal field updates.
     # -----------------------------------------------------
 
     for key, value in data.items():
-        if key == "quantity_on_hand":
+        if key in {"quantity_on_hand", "lot_number", "expiry_date"}:
             continue
         setattr(
             item,
@@ -482,12 +493,19 @@ def update_inventory(
                 reason="inventory_update",
             )
     elif quantity_delta > 0:
-        if has_lots(db, sku_id, warehouse_id):
+        if (
+            tracks_expiry
+            or has_lots(db, sku_id, warehouse_id)
+            or cleaned_lot is not None
+            or inventory.expiry_date is not None
+        ):
             add_unallocated_lot_stock(
                 db=db,
                 inventory=item,
                 quantity=quantity_delta,
                 reason="inventory_update",
+                lot_number=cleaned_lot,
+                expiry_date=inventory.expiry_date,
             )
         else:
             apply_stock_change(
@@ -817,6 +835,16 @@ def bulk_update_inventory(
                         f"{update.warehouse_id}"
                     )
 
+            tracks_expiry = False
+            cleaned_lot: str | None = None
+            if update.quantity_delta > 0:
+                tracks_expiry, cleaned_lot = validate_positive_lot_input(
+                    db=db,
+                    sku_id=update.sku_id,
+                    lot_number=update.lot_number,
+                    expiry_date=update.expiry_date,
+                )
+
             # -------------------------------------------------
             # MILESTONE 3:
             # Handle cost layers before changing quantity.
@@ -877,12 +905,19 @@ def bulk_update_inventory(
                         reason="bulk_update",
                     )
             elif update.quantity_delta > 0:
-                if has_lots(db, update.sku_id, update.warehouse_id):
+                if (
+                    tracks_expiry
+                    or has_lots(db, update.sku_id, update.warehouse_id)
+                    or cleaned_lot is not None
+                    or update.expiry_date is not None
+                ):
                     add_unallocated_lot_stock(
                         db=db,
                         inventory=item,
                         quantity=update.quantity_delta,
                         reason="bulk_update",
+                        lot_number=cleaned_lot,
+                        expiry_date=update.expiry_date,
                     )
                 else:
                     apply_stock_change(

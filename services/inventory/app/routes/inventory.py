@@ -75,6 +75,7 @@ from app.services.inventory_service import (
     update_inventory,
     what_if_simulation,
 )
+from app.services.lot_service import LotValidationError
 from app.services.master_data_service import (
     list_products,
     list_warehouses,
@@ -156,6 +157,14 @@ def create_inventory_route(
 
     except HTTPException:
         raise
+
+    except LotValidationError as exc:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
 
     except ValueError as exc:
         db.rollback()
@@ -889,6 +898,14 @@ def simulate_route(
     except HTTPException:
         raise
 
+    except LotValidationError as exc:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
     except ValueError as exc:
         raise HTTPException(
             status_code=400,
@@ -1160,6 +1177,14 @@ def update_inventory_route(
 
     except HTTPException:
         raise
+
+    except LotValidationError as exc:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
 
     except ValueError as exc:
         db.rollback()

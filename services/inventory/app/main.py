@@ -45,16 +45,14 @@ async def lifespan(app: FastAPI):
     stop_relay_event = threading.Event()
     relay_thread = None
 
-    if getattr(settings, "ENABLE_OUTBOX_RELAY", True):
+    if settings.ENABLE_OUTBOX_RELAY:
         from app.services.outbox_relay import run_relay_worker
 
         logger.info("Initializing background Outbox Relay worker thread...")
         relay_thread = threading.Thread(
             target=run_relay_worker,
             kwargs={
-                "poll_interval": getattr(
-                    settings, "OUTBOX_RELAY_INTERVAL_SECONDS", 2.0
-                ),
+                "poll_interval": settings.OUTBOX_RELAY_INTERVAL_SECONDS,
                 "stop_event": stop_relay_event,
             },
             daemon=True,
@@ -66,16 +64,14 @@ async def lifespan(app: FastAPI):
     stop_expiry_event = threading.Event()
     expiry_thread = None
 
-    if getattr(settings, "ENABLE_NEAR_EXPIRY_WORKER", False):
+    if settings.ENABLE_NEAR_EXPIRY_WORKER:
         from app.services.near_expiry_worker import run_near_expiry_worker
 
         logger.info("Initializing background Near-Expiry worker thread...")
         expiry_thread = threading.Thread(
             target=run_near_expiry_worker,
             kwargs={
-                "poll_interval": getattr(
-                    settings, "NEAR_EXPIRY_CHECK_INTERVAL_SECONDS", 3600.0
-                ),
+                "poll_interval": settings.NEAR_EXPIRY_CHECK_INTERVAL_SECONDS,
                 "stop_event": stop_expiry_event,
             },
             daemon=True,
