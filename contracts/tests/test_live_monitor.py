@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import live_monitor
 from live_monitor import (
     UNKNOWN_PRODUCER,
     Report,
@@ -90,27 +91,106 @@ def test_tombstone_is_reported(validators):
     assert result.problems == ["empty message value (tombstone)"]
 
 
-def test_report_groups_violations_by_producer(validators):
-    good = load_example("eta.shipment.predicted.v1.json")
-    bad = load_example("supplierportal.shipment.dispatched.v1.json")
-    del bad["payload"]["carrier"]
+def _minimal_schema(event_type, required_payload_fields):
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "required": [
+            "event_id",
+            "event_type",
+            "event_version",
+            "occurred_at",
+            "producer",
+            "payload",
+        ],
+        "properties": {
+            "event_id": {"type": "string", "format": "uuid"},
+            "event_type": {"const": event_type},
+            "event_version": {"const": 1},
+            "occurred_at": {"type": "string", "format": "date-time"},
+            "producer": {"type": "string"},
+            "payload": {
+                "type": "object",
+                "required": required_payload_fields,
+                "properties": {
+                    field: {"type": "string"} for field in required_payload_fields
+                },
+            },
+        },
+    }
+
+
+def test_report_groups_violations_by_producer(tmp_path, monkeypatch):
+    # Minimal envelope + two event schemas; a third catalog topic is deliberately omitted.
+    (tmp_path / "envelope.v1.json").write_text(
+        json.dumps({"$schema": "http://json-schema.org/draft-07/schema#", "type": "object"}),
+        encoding="utf-8",
+    )
+    (tmp_path / "alpha.order.created.v1.json").write_text(
+        json.dumps(_minimal_schema("alpha.order.created", ["order_id"])),
+        encoding="utf-8",
+    )
+    (tmp_path / "beta.shipment.dispatched.v1.json").write_text(
+        json.dumps(_minimal_schema("beta.shipment.dispatched", ["carrier"])),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        live_monitor,
+        "CATALOG",
+        {
+            "alpha.order.created": "Alpha",
+            "beta.shipment.dispatched": "Beta",
+            "gamma.missing.event": "Gamma",
+        },
+    )
+    fixture_validators = load_validators(str(tmp_path))
+
+    good = {
+        "event_id": "550e8400-e29b-41d4-a716-446655440000",
+        "event_type": "alpha.order.created",
+        "event_version": 1,
+        "occurred_at": "2026-12-01T10:00:00Z",
+        "producer": "alpha-service",
+        "payload": {"order_id": "ORD-1"},
+    }
+    bad = {
+        "event_id": "550e8400-e29b-41d4-a716-446655440001",
+        "event_type": "beta.shipment.dispatched",
+        "event_version": 1,
+        "occurred_at": "2026-12-01T10:05:00Z",
+        "producer": "beta-service",
+        "payload": {},  # missing required "carrier"
+    }
 
     report = Report()
-    report.add("eta.shipment.predicted", 0, 1,
-               check_message("eta.shipment.predicted", as_bytes(good), validators))
-    report.add("supplierportal.shipment.dispatched", 0, 7,
-               check_message("supplierportal.shipment.dispatched", as_bytes(bad), validators))
+    report.add(
+        "alpha.order.created",
+        0,
+        1,
+        check_message("alpha.order.created", as_bytes(good), fixture_validators),
+    )
+    report.add(
+        "beta.shipment.dispatched",
+        0,
+        7,
+        check_message("beta.shipment.dispatched", as_bytes(bad), fixture_validators),
+    )
 
-    assert report.messages == {"eta-prediction": 1, "supplier-portal": 1}
-    assert report.bad == {"supplier-portal": 1}
+    assert report.messages == {"alpha-service": 1, "beta-service": 1}
+    assert report.bad == {"beta-service": 1}
     assert report.total_bad == 1
 
-    markdown = report.to_markdown("localhost:29092", validators)
-    assert "| supplier-portal | 1 | 1 |" in markdown
-    assert "| eta-prediction | 1 | 0 |" in markdown
-    assert "`supplierportal.shipment.dispatched` partition 0 offset 7" in markdown
+    markdown = report.to_markdown("localhost:29092", fixture_validators)
+    assert "| beta-service | 1 | 1 |" in markdown
+    assert "| alpha-service | 1 | 0 |" in markdown
+    assert "`beta.shipment.dispatched` partition 0 offset 7" in markdown
     # Blueprint topics with no schema file are called out.
-    assert "`data.pipeline.completed`" in markdown
+    assert "### Catalog topics with no schema in contracts/events/" in markdown
+    assert "- `gamma.missing.event` (Gamma)" in markdown
+    assert "- `alpha.order.created` (Alpha)" not in markdown
+    assert "- `beta.shipment.dispatched` (Beta)" not in markdown
+
 
 
 def test_string_event_version_still_validates_against_v1(validators):
