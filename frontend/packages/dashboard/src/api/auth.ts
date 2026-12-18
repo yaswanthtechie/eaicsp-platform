@@ -16,6 +16,7 @@ export type AuthTokens = AccessTokenResponse;
 
 export interface AuthSession extends AuthTokens {
   role: UserRole;
+  userId?: string;
 }
 
 const zLoginResponse = z.object({
@@ -28,6 +29,11 @@ const zLoginResponse = z.object({
 const zJwtPayload = z.object({
   exp: z.number().optional(),
   role: z.unknown().optional(),
+  sub: z.unknown().optional(),
+  user_id: z.unknown().optional(),
+  userId: z.unknown().optional(),
+  username: z.unknown().optional(),
+  email: z.unknown().optional(),
 });
 
 const zStoredSession = z.object({
@@ -35,6 +41,7 @@ const zStoredSession = z.object({
   refresh_token: z.string(),
   token_type: z.string().optional(),
 });
+
 
 /**
  * "unauthorized" - the platform rejected us (wrong password, expired or
@@ -269,6 +276,16 @@ export function getRoleFromToken(accessToken: string): UserRole {
   return role;
 }
 
+export function getUserIdentifierFromToken(
+  accessToken: string,
+): string | null {
+  const { sub } = decodeJwtPayload(accessToken);
+
+  return typeof sub === "string" && sub.trim().length > 0
+    ? sub.trim()
+    : null;
+  }
+
 export function getTokenExpiry(accessToken: string): number {
   const { exp } = decodeJwtPayload(accessToken);
 
@@ -292,6 +309,7 @@ function toSession(tokens: AuthTokens): AuthSession {
     refresh_token: tokens.refresh_token,
     token_type: tokens.token_type,
     role: getRoleFromToken(tokens.access_token),
+    userId: getUserIdentifierFromToken(tokens.access_token) ?? undefined,
   };
 }
 

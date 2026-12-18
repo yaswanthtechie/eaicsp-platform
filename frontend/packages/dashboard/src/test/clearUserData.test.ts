@@ -1,4 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../api/auth", () => ({
+  getAuthSession: vi.fn(() => ({
+    userId: "test-user",
+  })),
+}));
+
 import { getCachedInventoryNames } from "../api/inventory";
 import {
   readAnalyticsKpiSnapshot,
@@ -10,6 +17,11 @@ import {
   getSupplierScorecardSnapshot,
   saveSupplierScorecardSnapshot,
 } from "../utils/supplierScorecardSnapshot";
+import {
+  getSavedViewsStorageKey,
+  saveView,
+  SAVED_VIEWS_KEY,
+} from "../utils/savedViews";
 
 describe("clearUserData (logout)", () => {
   afterEach(() => {
@@ -44,5 +56,23 @@ describe("clearUserData (logout)", () => {
 
     await expect(clearUserData()).resolves.toBeUndefined();
     expect(getKpiSnapshot("ceo")).toBeNull();
+  });
+
+  it("clears the signed-in user's and legacy saved views on logout", async () => {
+    saveView("User dashboard", "/", "?severity=high");
+
+    const userStorageKey = getSavedViewsStorageKey();
+
+    expect(localStorage.getItem(userStorageKey)).not.toBeNull();
+
+    localStorage.setItem(
+      SAVED_VIEWS_KEY,
+      JSON.stringify([{ id: "legacy-view", name: "Legacy view" }]),
+    );
+
+    await clearUserData();
+
+    expect(localStorage.getItem(userStorageKey)).toBeNull();
+    expect(localStorage.getItem(SAVED_VIEWS_KEY)).toBeNull();
   });
 });

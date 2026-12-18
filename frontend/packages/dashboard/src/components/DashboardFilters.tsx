@@ -61,31 +61,6 @@ function DashboardFilters({
     [inventory],
   );
 
-  const updateUrl = (
-    key: string,
-    value: string,
-  ) => {
-    const newParams = new URLSearchParams(
-      window.location.search,
-    );
-
-    if (value === "All" || value === "") {
-      newParams.delete(key);
-    } else {
-      newParams.set(key, value);
-    }
-
-    const queryString = newParams.toString();
-
-    window.history.pushState(
-      {},
-      "",
-      queryString
-        ? `${window.location.pathname}?${queryString}`
-        : window.location.pathname,
-    );
-  };
-
  return (
   <Card className="mb-6">
     <CardContent className="flex flex-wrap items-center gap-4 p-4">
@@ -94,7 +69,6 @@ function DashboardFilters({
         disabled={lockedWarehouse !== undefined}
         onValueChange={(value) => {
           if (value === null ) return;
-          updateUrl("warehouse", value);
 
           onFilterChange({
             ...filters,
@@ -135,7 +109,6 @@ function DashboardFilters({
         value={filters.category}
         onValueChange={(value) => {
           if (value === null) return;
-          updateUrl("category", value);
 
           onFilterChange({
             ...filters,
@@ -172,13 +145,9 @@ function DashboardFilters({
         type="date"
         value={filters.startDate}
         onChange={(event) => {
-          const value = event.target.value;
-
-          updateUrl("startDate", value);
-
           onFilterChange({
             ...filters,
-            startDate: value,
+            startDate: event.target.value,
           });
         }}
         className="w-[180px]"
@@ -189,13 +158,9 @@ function DashboardFilters({
         type="date"
         value={filters.endDate}
         onChange={(event) => {
-          const value = event.target.value;
-
-          updateUrl("endDate", value);
-
           onFilterChange({
             ...filters,
-            endDate: value,
+            endDate: event.target.value,
           });
         }}
         className="w-[180px]"
