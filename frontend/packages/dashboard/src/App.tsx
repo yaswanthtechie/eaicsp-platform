@@ -55,6 +55,12 @@ import type {
 import { getKpiSnapshot, saveKpiSnapshot } from "./utils/kpiSnapshot";
 import { clearUserData } from "./utils/clearUserData";
 import PWAUpdatePrompt from "./components/PWAUpdatePrompt";
+import {
+  parseDashboardUrlState,
+  updateDashboardUrl,
+  validateDashboardFilters,
+} from "./utils/dashboardUrlState";
+import SavedViews from "./components/SavedViews";
 
 const ForecastChart = lazy(() => import("./components/ForecastChart"));
 const ForecastAccuracy = lazy(() => import("./components/ForecastAccuracy"));
@@ -183,15 +189,13 @@ function DashboardApp({
     : canAccessSupplierScorecard(role);
   const isOnline = useOnlineStatus();
   const wasOffline = useRef(false);
-  const [filters, setFilters] = useState({
-    warehouse: "All",
-    category: "All",
-    startDate: "",
-    endDate: "",
-  });
 
-  const [lowStockOnly, setLowStockOnly] = useState(false);
-  const [selectedKpi, setSelectedKpi] = useState("");
+  const [initialUrlState] = useState(() =>
+  parseDashboardUrlState(window.location.search),
+);
+  const [filters, setFilters] = useState(initialUrlState.filters);
+  const [lowStockOnly, setLowStockOnly] = useState(initialUrlState.lowStockOnly);
+  const [selectedKpi, setSelectedKpi] = useState(initialUrlState.selectedKpi);
 
   const liveInventory = useMemo(() => {
     const updated = [...(dashboardData?.dashboard.inventory ?? [])];
@@ -211,30 +215,58 @@ function DashboardApp({
     return updated;
   }, [dashboardData?.dashboard.inventory, inventoryUpdates]);
 
+  const inventoryLoaded =
+    dashboardData?.dashboard.inventory !== undefined;
+
+  const validatedFilters = useMemo(
+    () =>
+      validateDashboardFilters(
+        filters,
+        inventoryLoaded
+          ? liveInventory.map((item) => item.warehouse_id)
+          : [filters.warehouse],
+        inventoryLoaded
+          ? liveInventory.map((item) => item.category)
+          : [filters.category],
+      ),
+    [filters, liveInventory, inventoryLoaded],
+  );
+
+  const handleFilterChange = useCallback(
+    (nextFilters: typeof filters) => {
+      const validFilters = validateDashboardFilters(
+        nextFilters,
+        inventoryLoaded
+          ? liveInventory.map((item) => item.warehouse_id)
+          : [nextFilters.warehouse],
+        inventoryLoaded
+          ? liveInventory.map((item) => item.category)
+          : [nextFilters.category],
+      );
+
+      updateDashboardUrl({ filters: validFilters }, "push");
+      setFilters(validFilters);
+    },
+    [inventoryLoaded, liveInventory],
+  );
+
   useEffect(() => {
-    const updateFiltersFromUrl = () => {
-      const params = new URLSearchParams(window.location.search);
+    const updateStateFromUrl = () => {
+      const urlState = parseDashboardUrlState(window.location.search);
       if (USE_MOCK_AUTH) {
         setRole(roleFromUrl());
       }
-      setFilters({
-        warehouse: params.get("warehouse") || "All",
-        category: params.get("category") || "All",
-        startDate: params.get("startDate") || "",
-        endDate: params.get("endDate") || "",
-      });
+      setFilters(urlState.filters);
 
-      setSelectedKpi(params.get("selectedKpi") || "");
+      setSelectedKpi(urlState.selectedKpi);
 
-      setLowStockOnly(params.get("lowStock") === "true");
+      setLowStockOnly(urlState.lowStockOnly);
     };
 
-    updateFiltersFromUrl();
-
-    window.addEventListener("popstate", updateFiltersFromUrl);
+    window.addEventListener("popstate", updateStateFromUrl);
 
     return () => {
-      window.removeEventListener("popstate", updateFiltersFromUrl);
+      window.removeEventListener("popstate", updateStateFromUrl);
     };
   }, []);
 
@@ -271,7 +303,7 @@ function DashboardApp({
   const effectiveWarehouse =
     role === "warehouse_manager"
       ? (mockUser.warehouse ?? "")
-      : filters.warehouse;
+      : validatedFilters.warehouse;
 
   const baseFilteredInventory = useMemo(() => {
     return liveInventory.filter((item) => {
@@ -280,11 +312,11 @@ function DashboardApp({
         item.warehouse_id === effectiveWarehouse;
 
       const categoryMatches =
-        filters.category === "All" || item.category === filters.category;
+        validatedFilters.category === "All" || item.category === validatedFilters.category;
 
       return warehouseMatches && categoryMatches;
     });
-  }, [liveInventory, effectiveWarehouse, filters.category]);
+  }, [liveInventory, effectiveWarehouse, validatedFilters.category]);
 
   const filteredInventory = useMemo(() => {
     if (!lowStockOnly) {
@@ -364,7 +396,6 @@ function DashboardApp({
 
   const handleKpiClick = useCallback(
     (title: string) => {
-      const params = new URLSearchParams(window.location.search);
       let nextLowStock = lowStockOnly;
 
       if (title === "Low Stock" || title === "Reorder Items") {
@@ -378,17 +409,12 @@ function DashboardApp({
         nextLowStock = false;
       }
 
-      params.set("selectedKpi", title);
-      params.set("lowStock", String(nextLowStock));
-
-      const queryString = params.toString();
-
-      window.history.pushState(
-        {},
-        "",
-        queryString
-          ? `${window.location.pathname}?${queryString}`
-          : window.location.pathname,
+      updateDashboardUrl(
+        {
+          selectedKpi: title,
+          lowStockOnly: nextLowStock,
+        },
+        "push",
       );
 
       setSelectedKpi(title);
@@ -588,8 +614,8 @@ function DashboardApp({
       {header}
 
       <MemoizedDashboardFilters
-        filters={filters}
-        onFilterChange={setFilters}
+        filters={validatedFilters}
+        onFilterChange={handleFilterChange}
         lockedWarehouse={
           role === "warehouse_manager" ? effectiveWarehouse : undefined
         }
@@ -639,7 +665,7 @@ function DashboardApp({
               cancelled: 0,
             }
           }
-          filters={{ ...filters, warehouse: effectiveWarehouse }}
+          filters={{ ...validatedFilters, warehouse: effectiveWarehouse }}
           kpis={kpis}
         />
       </div>
@@ -721,12 +747,9 @@ function DashboardApp({
               <Suspense fallback={<Skeleton />}>
                 <Profiler id="ForecastChart" onRender={handleProfilerRender}>
                   <ForecastChart
-                    startDate={filters.startDate}
-                    endDate={filters.endDate}
-                    data={(dashboardData?.dashboard.forecast ?? []).map((point) => ({
-                      ...point,
-                      actual: point.actual ?? undefined,
-                    }))}
+                    startDate={validatedFilters.startDate}
+                    endDate={validatedFilters.endDate}
+                    data={dashboardData?.dashboard.forecast ?? []}
                     loading={panelLoading}
                     error={panelError}
                     onRetry={() => void refetch()}
@@ -757,8 +780,8 @@ function DashboardApp({
         <ErrorBoundary>
           <Suspense fallback={<Skeleton />}>
             <ForecastAccuracy
-              startDate={filters.startDate}
-              endDate={filters.endDate}
+              startDate={validatedFilters.startDate}
+              endDate={validatedFilters.endDate}
               data={dashboardData?.dashboard.forecastAccuracy ?? []}
               loading={panelLoading}
               error={panelError}
@@ -771,7 +794,7 @@ function DashboardApp({
           <MemoizedInventoryHealth
             inventory={liveInventory}
             warehouse={effectiveWarehouse}
-            category={filters.category}
+            category={validatedFilters.category}
             productNames={inventoryNames.products}
             warehouseNames={inventoryNames.warehouses}
           />
@@ -1175,6 +1198,7 @@ function App() {
     return (
       <>
         <PWAUpdatePrompt />
+        <SavedViews />
         <Routes>
           <Route
             path="/"
@@ -1242,6 +1266,7 @@ function App() {
   return (
     <>
       <PWAUpdatePrompt />
+      <SavedViews />
       <Routes>
         <Route
           path="/"
