@@ -1,7 +1,4 @@
-import type {
-  AccessTokenResponse,
-  ErrorResponse,
-} from "./generated/auth";
+import type { AccessTokenResponse, ErrorResponse } from "./generated/auth";
 import {
   zAccessTokenResponse,
   zErrorResponse,
@@ -31,6 +28,7 @@ const zJwtPayload = z.object({
   role: z.unknown().optional(),
   sub: z.unknown().optional(),
   user_id: z.unknown().optional(),
+  user_uuid: z.unknown().optional(),
   userId: z.unknown().optional(),
   username: z.unknown().optional(),
   email: z.unknown().optional(),
@@ -41,7 +39,6 @@ const zStoredSession = z.object({
   refresh_token: z.string(),
   token_type: z.string().optional(),
 });
-
 
 /**
  * "unauthorized" - the platform rejected us (wrong password, expired or
@@ -71,10 +68,7 @@ const AUTH_BASE_URL: string = import.meta.env.VITE_AUTH_BASE_URL ?? "";
 
 const AUTH_SESSION_KEY = "dashboard_auth";
 
-async function postToAuth(
-  path: string,
-  init: RequestInit,
-): Promise<Response> {
+async function postToAuth(path: string, init: RequestInit): Promise<Response> {
   try {
     return await fetch(`${AUTH_BASE_URL}/api/v1/auth${path}`, {
       method: "POST",
@@ -147,14 +141,14 @@ async function readTokens(
       );
     }
 
-  return {
-    access_token: parsed.data.access_token,
-    refresh_token: parsed.data.refresh_token,
-    token_type: parsed.data.token_type ?? "bearer",
-  };
-}
+    return {
+      access_token: parsed.data.access_token,
+      refresh_token: parsed.data.refresh_token,
+      token_type: parsed.data.token_type ?? "bearer",
+    };
+  }
 
-const parsed = zAccessTokenResponse.safeParse(payload);
+  const parsed = zAccessTokenResponse.safeParse(payload);
 
   if (!parsed.success) {
     console.warn("Authentication response failed validation.");
@@ -240,10 +234,7 @@ function decodeJwtPayload(token: string): z.infer<typeof zJwtPayload> {
 
   try {
     const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    const paddedBase64 = base64.padEnd(
-      Math.ceil(base64.length / 4) * 4,
-      "=",
-    );
+    const paddedBase64 = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
     const json = atob(paddedBase64);
     const payload: unknown = JSON.parse(json);
 
@@ -276,15 +267,17 @@ export function getRoleFromToken(accessToken: string): UserRole {
   return role;
 }
 
-export function getUserIdentifierFromToken(
-  accessToken: string,
-): string | null {
-  const { sub } = decodeJwtPayload(accessToken);
+export function getUserIdentifierFromToken(accessToken: string): string | null {
+  const { user_id, user_uuid } = decodeJwtPayload(accessToken);
 
-  return typeof sub === "string" && sub.trim().length > 0
-    ? sub.trim()
-    : null;
+  for (const identifier of [user_id, user_uuid]) {
+    if (typeof identifier === "string" && identifier.trim().length > 0) {
+      return identifier.trim();
+    }
   }
+
+  return null;
+}
 
 export function getTokenExpiry(accessToken: string): number {
   const { exp } = decodeJwtPayload(accessToken);
@@ -330,7 +323,7 @@ export function getAuthSession(): AuthSession | null {
 
   try {
     const payload: unknown = JSON.parse(stored);
-    const parsed = zStoredSession.safeParse(payload);;
+    const parsed = zStoredSession.safeParse(payload);
 
     if (!parsed.success) {
       throw new Error("Malformed session");

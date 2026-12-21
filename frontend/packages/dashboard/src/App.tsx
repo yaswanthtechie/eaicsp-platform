@@ -234,9 +234,6 @@ function DashboardApp({
 
   const handleFilterChange = useCallback(
     (nextFilters: typeof filters) => {
-      const inventoryLoaded =
-        dashboardData?.dashboard.inventory !== undefined;
-
       const validFilters = validateDashboardFilters(
         nextFilters,
         inventoryLoaded
@@ -250,7 +247,7 @@ function DashboardApp({
       updateDashboardUrl({ filters: validFilters }, "push");
       setFilters(validFilters);
     },
-    [dashboardData?.dashboard.inventory, liveInventory],
+    [inventoryLoaded, liveInventory],
   );
 
   useEffect(() => {

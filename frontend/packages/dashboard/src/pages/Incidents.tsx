@@ -87,20 +87,29 @@ export default function Incidents({
   productNames,
   warehouseNames,
 }: IncidentsProps) {
-
   const [initialUrlState] = useState(() =>
     parseIncidentUrlState(window.location.search),
   );
-  const [stateFilter, setStateFilter] = useState<StateFilter>(initialUrlState.state);
-  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>(initialUrlState.severity);
+  const [stateFilter, setStateFilter] = useState<StateFilter>(
+    initialUrlState.state,
+  );
+  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>(
+    initialUrlState.severity,
+  );
 
-  const [warehouseFilter, setWarehouseFilter] = useState(initialUrlState.warehouse || "All");
+  const [warehouseFilter, setWarehouseFilter] = useState(
+    initialUrlState.warehouse || "All",
+  );
   const [startDate, setStartDate] = useState(initialUrlState.startDate || "");
   const [endDate, setEndDate] = useState(initialUrlState.endDate || "");
 
   const [searchQuery, setSearchQuery] = useState(initialUrlState.search);
-  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(initialUrlState.incident || null);
-  const [sortOrder, setSortOrder] = useState<IncidentSort>(initialUrlState.sort);
+  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(
+    initialUrlState.incident || null,
+  );
+  const [sortOrder, setSortOrder] = useState<IncidentSort>(
+    initialUrlState.sort,
+  );
 
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
@@ -126,16 +135,14 @@ export default function Incidents({
     };
   }, []);
 
-  function updateIncidentFilters(
-    update: {
-      state?: StateFilter;
-      severity?: SeverityFilter;
-      warehouse?: string;
-      startDate?: string;
-      endDate?: string;
-      sort?: IncidentSort;
-    },
-  ) {
+  function updateIncidentFilters(update: {
+    state?: StateFilter;
+    severity?: SeverityFilter;
+    warehouse?: string;
+    startDate?: string;
+    endDate?: string;
+    sort?: IncidentSort;
+  }) {
     updateIncidentUrl(update, "push");
 
     if (update.state !== undefined) setStateFilter(update.state);
@@ -234,16 +241,13 @@ export default function Incidents({
       severityFilter === "all" || incident.severity === severityFilter;
 
     const matchesWarehouse =
-      warehouseFilter === "All" ||
-      incident.warehouse_id === warehouseFilter;
+      warehouseFilter === "All" || incident.warehouse_id === warehouseFilter;
 
     const incidentDate = incident.first_seen.slice(0, 10);
 
-    const matchesStartDate =
-      !startDate || incidentDate >= startDate;
+    const matchesStartDate = !startDate || incidentDate >= startDate;
 
-    const matchesEndDate =
-      !endDate || incidentDate <= endDate;
+    const matchesEndDate = !endDate || incidentDate <= endDate;
 
     const matchesSearch =
       !query ||
@@ -278,7 +282,6 @@ export default function Incidents({
   };
 
   const sortedIncidents = [...filteredIncidents].sort((a, b) => {
-
     if (a.state === "resolved" && b.state !== "resolved") return 1;
     if (a.state !== "resolved" && b.state === "resolved") return -1;
 
@@ -291,14 +294,12 @@ export default function Incidents({
 
       case "severity-asc":
         return (
-          (severityOrder[a.severity] ?? 3) -
-          (severityOrder[b.severity] ?? 3)
+          (severityOrder[a.severity] ?? 3) - (severityOrder[b.severity] ?? 3)
         );
 
       case "severity-desc":
         return (
-          (severityOrder[b.severity] ?? 3) -
-          (severityOrder[a.severity] ?? 3)
+          (severityOrder[b.severity] ?? 3) - (severityOrder[a.severity] ?? 3)
         );
 
       default:
@@ -520,7 +521,7 @@ export default function Incidents({
             onChange={(event) =>
               updateIncidentFilters({
                 state: event.target.value as StateFilter,
-            })
+              })
             }
             style={selectStyle}
           >
@@ -558,7 +559,9 @@ export default function Incidents({
           </select>
         </label>
         <label>
-          <span style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}>
+          <span
+            style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}
+          >
             Warehouse
           </span>
           <select
@@ -569,13 +572,16 @@ export default function Incidents({
             style={selectStyle}
           >
             <option value="All">All warehouses</option>
-            {[...new Set(incidents.map((incident) => incident.warehouse_id)
-              .filter(
-                (warehouseId): warehouseId is string =>
-                  typeof warehouseId === "string" && warehouseId.length > 0,
-                ),
-            ),
-          ]
+            {[
+              ...new Set(
+                incidents
+                  .map((incident) => incident.warehouse_id)
+                  .filter(
+                    (warehouseId): warehouseId is string =>
+                      typeof warehouseId === "string" && warehouseId.length > 0,
+                  ),
+              ),
+            ]
               .sort()
               .map((warehouseId) => (
                 <option key={warehouseId} value={warehouseId}>
@@ -586,7 +592,9 @@ export default function Incidents({
         </label>
 
         <label>
-          <span style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}>
+          <span
+            style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}
+          >
             Start date
           </span>
           <input
@@ -601,7 +609,9 @@ export default function Incidents({
         </label>
 
         <label>
-          <span style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}>
+          <span
+            style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}
+          >
             End date
           </span>
           <input
@@ -616,7 +626,9 @@ export default function Incidents({
         </label>
 
         <label>
-          <span style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}>
+          <span
+            style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}
+          >
             Sort by
           </span>
           <select
@@ -702,7 +714,10 @@ export default function Incidents({
                 </td>
                 <td style={bodyCellStyle}>
                   {incident.warehouse_id
-                    ? formatWarehouseLabel(incident.warehouse_id, warehouseNames)
+                    ? formatWarehouseLabel(
+                        incident.warehouse_id,
+                        warehouseNames,
+                      )
                     : "—"}
                   <span
                     style={{
@@ -893,9 +908,7 @@ export default function Incidents({
             padding: space.lg,
           }}
         >
-          <p>
-            Incident "{selectedIncidentId}" was not found.
-          </p>
+          <p>Incident "{selectedIncidentId}" was not found.</p>
 
           <button type="button" onClick={closeIncident}>
             Close
