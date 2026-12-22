@@ -485,8 +485,27 @@ def run_reconciliation(
                     .with_for_update()
                     .first()
                 )
-                ledger_sum = int(mismatch["ledger_sum"])
-                active_reserved = int(mismatch["active_reservations_sum"])
+                # Re-read ledger and active reservations under the row lock so
+                # movements committed after _find_mismatches are never overwritten.
+                ledger_sum = int(
+                    session.query(func.coalesce(func.sum(StockLedger.change), 0))
+                    .filter(
+                        StockLedger.sku_id == sku_id,
+                        StockLedger.warehouse_id == warehouse_id,
+                    )
+                    .scalar()
+                    or 0
+                )
+                active_reserved = int(
+                    session.query(func.coalesce(func.sum(StockReservation.quantity), 0))
+                    .filter(
+                        StockReservation.sku_id == sku_id,
+                        StockReservation.warehouse_id == warehouse_id,
+                        StockReservation.status == "ACTIVE",
+                    )
+                    .scalar()
+                    or 0
+                )
 
                 # Ledger is source of truth; floor at 0 and write a correcting
                 # ledger entry only for unexplainable balance (e.g. negative floor

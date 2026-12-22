@@ -47,7 +47,7 @@ def _seed_inv(
     return inv
 
 
-def test_migration_014_creates_reconciliation_runs_table(tmp_path):
+def test_migration_015_creates_reconciliation_runs_table(tmp_path):
     db_file = tmp_path / "reconcile_mig.db"
     db_url = f"sqlite:///{db_file}"
     cfg = Config("alembic.ini")
@@ -259,6 +259,103 @@ def test_concurrent_apply_run_is_refused_while_running(client, db_session):
     # Dry run is still permitted even while an apply run is recorded as RUNNING
     dry_resp = client.post("/api/v1/inventory/reconciliation/run?apply=false")
     assert dry_resp.status_code == 200
+
+
+@pytest.mark.integration
+def test_concurrent_apply_advisory_lock_postgres(client, db_session):
+    if test_engine.dialect.name != "postgresql":
+        pytest.skip("Integration test requires PostgreSQL")
+
+    from app.services.reconciliation_service import _RECONCILIATION_ADVISORY_LOCK_ID
+
+    db_session.execute(
+        text("SELECT pg_advisory_xact_lock(:lock_id)"),
+        {"lock_id": _RECONCILIATION_ADVISORY_LOCK_ID},
+    )
+    resp = client.post("/api/v1/inventory/reconciliation/run?apply=true")
+    assert resp.status_code == 409
+
+
+def test_apply_rereads_fresh_ledger_sum_under_lock_and_skips_stale_mismatch(
+    db_session, monkeypatch
+):
+    from app.services import reconciliation_service
+
+    # Scenario A: a +100 receipt committed after _find_mismatches so DB now agrees (150 == 150)
+    inv_synced = _seed_inv(db_session, sku_id="SKU-000913", qty=0)
+    apply_stock_change(
+        db=db_session,
+        inventory=inv_synced,
+        delta=150,
+        reason="decrement",
+    )
+    # Scenario B: drift existed (142 vs 150) after +100 receipt, while stale snapshot says 50
+    inv_drifted = _seed_inv(db_session, sku_id="SKU-000914", qty=0)
+    apply_stock_change(
+        db=db_session,
+        inventory=inv_drifted,
+        delta=150,
+        reason="decrement",
+    )
+    db_session.commit()
+    db_session.execute(
+        text(
+            "UPDATE inventory SET quantity_on_hand = 142 "
+            "WHERE sku_id = 'SKU-000914' AND warehouse_id = 'WH-BLR-01'"
+        )
+    )
+    db_session.commit()
+
+    stale_mismatches = [
+        {
+            "sku_id": "SKU-000913",
+            "warehouse_id": "WH-BLR-01",
+            "inventory_on_hand": 50,
+            "ledger_sum": 50,
+            "difference": 0,
+            "inventory_reserved": 0,
+            "active_reservations_sum": 0,
+            "reserved_difference": 0,
+            "last_ledger_entry": None,
+        },
+        {
+            "sku_id": "SKU-000914",
+            "warehouse_id": "WH-BLR-01",
+            "inventory_on_hand": 42,
+            "ledger_sum": 50,
+            "difference": -8,
+            "inventory_reserved": 0,
+            "active_reservations_sum": 0,
+            "reserved_difference": 0,
+            "last_ledger_entry": None,
+        },
+    ]
+    monkeypatch.setattr(
+        reconciliation_service,
+        "_find_mismatches",
+        lambda _db: (2, stale_mismatches),
+    )
+
+    repaired = run_reconciliation(db=db_session, apply=True, triggered_by="pytest")
+    # SKU-000913 is skipped (no longer mismatches); only SKU-000914 is repaired to fresh 150
+    assert repaired.repaired_count == 1
+
+    db_session.expire_all()
+    assert (
+        db_session.query(Inventory)
+        .filter_by(sku_id="SKU-000913")
+        .one()
+        .quantity_on_hand
+        == 150
+    )
+    assert (
+        db_session.query(Inventory)
+        .filter_by(sku_id="SKU-000914")
+        .one()
+        .quantity_on_hand
+        == 150
+    )
+    assert db_session.query(StockLedger).filter_by(reason="reconciliation").count() == 0
 
 
 def test_stuck_outbox_missing_and_orphan_ledger_detection(db_session):
