@@ -2,6 +2,18 @@
 All notable changes to this project will be documented in this file.
 The format is based on Keep a Changelog, and this project adheres to Semantic Versioning.
 
+
+## [2.3.0] - 2026-12-22
+### Added
+- `quarantine_file`, `QuarantineConfig`, and `QuarantineResult` in `data_validator/quarantine.py` to split incoming client CSV files into clean (`.clean.csv`) and quarantined (`.quarantine.csv`) outputs with row numbers, sorted reason codes (`non_canonical_id`, `missing_required`, `invalid_type_or_date`, `out_of_range`, `unmasked_pii`), configurable file-level failure thresholds, and deterministic JSON/Markdown reject reports with PII masked via `profiling/src/pii.py`.
+- `quarantine` subcommand in `data_validator/validate_cli.py` with CI/CD exit codes (`0` pass, `2` quarantine threshold breached, `1` runtime/config error).
+- Quarantine threshold and canonical ID column configuration in `config/quarantine.yaml`.
+- Unit and CLI test suite (`tests/test_quarantine.py`) covering all reason codes, multi-reason rows, threshold breaches, byte-identical re-runs, and masked PII reporting at 100% coverage.
+
+### Changed
+- Extracted `load_spec` and `get_spec_columns` in `data_validator/load_diff.py` so `load_diff` and `quarantine` share a single read-only `spec.yaml` parser.
+
+
 ## [2.2.0] - 2026-12-09
 ### Added
 - `LoadDiffer`, `LoadDiffConfig`, and `FileDiffReport` in `data_validator/load_diff.py` to compare incoming client CSV loads against the previous load (row count change %, per-column null rate shift, numeric mean/p95 shift and out-of-range bounds, and new/disappeared text codes) with configurable `fail`/`warn`/`info` severities and first-load baseline handling.

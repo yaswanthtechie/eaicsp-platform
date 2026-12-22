@@ -17,6 +17,13 @@ from importlib.metadata import PackageNotFoundError, version as _pkg_version
 
 from data_validator.client_ingest import validate_client_folder, ClientIngestReport
 
+from data_validator.quarantine import (
+    QuarantineConfig,
+    QuarantineResult,
+    load_quarantine_config,
+    quarantine_file,
+)
+
 try:
     # Single source of truth: the version in pyproject.toml. Hardcoding it
     # here too is how the two drifted apart (1.0.0 here vs 1.2.0 there).

@@ -1,0 +1,24 @@
+defaults:
+  max_quarantine_share: 0.10        # Fail whole file if > 10% of rows are quarantined
+  max_examples: 10                  # First N quarantined rows in JSON/Markdown reports
+  date_formats:
+    - "%Y-%m-%d"
+    - "%Y-%m-%dT%H:%M:%S"
+  pii_salt_env: "PII_MASK_SALT"
+
+# Maps column names (or suffixes) to canonical ID pattern keys from pii.py / seed/ids.py
+canonical_id_columns:
+  sku_id: "SKU"
+  sku_code: "SKU"
+  warehouse_id: "WH"
+  warehouse_code: "WH"
+  supplier_id: "SUP"
+  supplier_code: "SUP"
+  po_id: "PO"
+  po_number: "PO"
+
+# Optional per-entity overrides (merges over defaults)
+entities:
+  purchase_order_history:
+    max_quarantine_share: 0.05
+    max_examples: 15
