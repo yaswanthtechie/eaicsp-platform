@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://eaicsp.internal/contracts/events/anomaly.sales.detected.v1.json",
   "title": "anomaly.sales.detected",
-  "description": "One event per sales anomaly incident (an unusual spike or drop in daily sales of one product at one warehouse). Published by the anomaly-detection service batch job to the Kafka topic named after event_type (anomaly.sales.detected), partition key = payload.sku_id + '|' + payload.warehouse_id. The payload.date is the first day of the incident; later days of the same incident do not get their own event. Delivery is at-least-once: a crash replay can re-publish the same anomaly, always with the SAME event_id, so consumers de-duplicate on event_id like every other topic. Consumers must ignore unknown fields so additive changes do not break them.",
+  "description": "One event per sales anomaly incident (an unusual spike or drop in daily sales of one product at one warehouse). Published by the anomaly-detection service batch job to the Kafka topic named after event_type (anomaly.sales.detected), partition key = payload.sku_id + '|' + payload.warehouse_id. The payload.date is the first day of the incident; later days of the same incident do not get their own event. Delivery is at-least-once: a crash replay can re-publish the same anomaly, always with the SAME event_id, so consumers de-duplicate on event_id like every other topic. Consumers must ignore unknown fields so additive changes do not break them. The payload can also carry an optional explanation (R16-K10): why the anomaly fired (expected, observed, deviation, threshold_used, context, top_factors and a one-line summary). Consumers that ignore it keep working.",
   "type": "object",
   "allOf": [
     { "$ref": "envelope.v1.json" },
@@ -52,6 +52,54 @@
               "type": "string",
               "enum": ["stockout_driven", "demand_driven", "unknown"],
               "description": "Optional. Why a sales DROP happened, from the end-of-day inventory snapshots of the same SKU and warehouse on the drop day and the day before (the window is producer config): stockout_driven (on-hand at or below the configured floor on any day of the window, or on any day of the incident so far), demand_driven (every day had a snapshot above the floor) or unknown (a day of the window had no usable snapshot and none was at the floor). Present only on drops, and only when the producer has inventory data; never on spikes. The cause can depend on the run window: a backfill over several days sees a stockout that a daily run on the first day did not yet see, so the same incident can be sent as stockout_driven by one and demand_driven by the other. Absent means no cause was determined."
+            },
+            "explanation": {
+              "type": "object",
+              "description": "Optional (R16-K10). Why this anomaly fired: what was expected, what was observed, the deviation, the limit that was crossed, what the detector used (festival window, cause split, baseline), the biggest factors and a one-line summary. It explains the first day of the incident, the day in payload.date. The summary only contains numbers and dates, never client text.",
+              "properties": {
+                "expected": { "type": "number", "description": "What the detector expected, in the unit of the anomaly (units sold, days of delay, units on hand, rows)." },
+                "observed": { "type": "number", "description": "What the detector saw, same unit as expected." },
+                "deviation": {
+                  "type": "object",
+                  "properties": {
+                    "value": { "type": "number", "description": "A z-score (unit z) or a percent above (+) or below (-) the expected value (unit pct)." },
+                    "unit": { "type": "string", "enum": ["z", "pct"] }
+                  },
+                  "required": ["value", "unit"],
+                  "additionalProperties": false
+                },
+                "threshold_used": {
+                  "type": "object",
+                  "properties": {
+                    "metric": { "type": "string", "maxLength": 64, "description": "What the limit is measured in, e.g. z_score, share_of_expected, gap_pct." },
+                    "value": { "type": "number", "description": "The limit that was crossed (the tuned one when the product class has one)." }
+                  },
+                  "required": ["metric", "value"],
+                  "additionalProperties": false
+                },
+                "context": {
+                  "type": "object",
+                  "description": "What the detector used: festival window and lift, cause split, baseline, settings. Scalar values only; the keys depend on the detector (context.detector names it).",
+                  "additionalProperties": { "type": ["string", "number", "boolean", "null"] }
+                },
+                "top_factors": {
+                  "type": "array",
+                  "maxItems": 5,
+                  "description": "The biggest factors, the largest first. The contributions are shares from 0 to 1 that add up to at most 1.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": { "type": "string", "maxLength": 64 },
+                      "contribution": { "type": "number", "minimum": 0, "maximum": 1 }
+                    },
+                    "required": ["name", "contribution"],
+                    "additionalProperties": false
+                  }
+                },
+                "summary": { "type": "string", "minLength": 1, "maxLength": 240, "description": "One line of plain English." }
+              },
+              "required": ["expected", "observed", "deviation", "threshold_used", "context", "top_factors", "summary"],
+              "additionalProperties": false
             }
           },
           "required": [

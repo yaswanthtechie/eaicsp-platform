@@ -3151,6 +3151,64 @@ Without `--incidents` the job behaves as before (flags CSV and MLflow only). The
 - The anomaly CI workflow has no Postgres service (issue #452), so the Postgres tests run locally only.
 - No dashboard or consumer shows shrinkage incidents yet; that is for their owners.
 
+# Round 16 - A reason on every anomaly (#502)
+
+A planner who sees an alert must know why it fired without opening a notebook. Every anomaly the service stores or publishes now carries a short, structured **explanation**: what was expected, what was seen, by how much, the limit that was crossed, what the detector used, the biggest factors and one line of plain English.
+
+## The shape
+
+`src/explanation.py` has the one shape and the builders. Every detector fills it:
+
+| Field | Meaning |
+|---|---|
+| `expected`, `observed` | the two numbers compared, in the unit of the anomaly (units sold, days of delay, units on hand, rows) |
+| `deviation` | `{"value", "unit"}`: a z-score (`z`), or a percent above (+) or below (-) the expected value (`pct`) |
+| `threshold_used` | `{"metric", "value"}`: the limit that was crossed (the tuned one when the product class has one, R16-K7) |
+| `context` | what the detector used, scalars only: `detector`, severity, baseline, festival window and lift, cause split, shrinkage stock walk, systemic counts, settings |
+| `top_factors` | ranked `[{"name", "contribution"}]`, shares from 0 to 1 that add up to at most 1 |
+| `summary` | one line, up to 240 characters |
+
+| Detector | What it says |
+|---|---|
+| sales v1 | sold vs the same-weekday median of the last N weeks; z for a spike, percent of expected for a drop |
+| sales v2 | the same, plus the festival name, its lift and where the lift came from (`festival`, `pooled` or `none`), the yearly factor and the weekday baseline. `top_factors` splits the move from the plain baseline into `festival_lift`, `yearly_trend` and `vs_model_expectation` (in log space) |
+| stockout cause (R16-K2) | on a drop, `context.cause` and `on_hand_min`; a stockout also becomes the top factor and the summary says "Stockout driven" |
+| shipment delay | this week's mean delay vs the baseline weeks, z-score, excess days, shipments in the week |
+| stock shrinkage | expected on-hand (start + received - sold) vs counted, the gap in units and percent, the stock walk in `context` |
+| systemic | SKUs that moved together (share of the group), or rows lost (rows vs expected) for a feed problem; `top_factors` splits `skus_moved` and `rows_missing` |
+
+The detectors already compute the baseline, the scale and the score. The builders only put those numbers into the shape; nothing is detected again. The functions are pure: the same input gives the same explanation, byte for byte (keys sorted, numbers rounded; tested twice over the same data).
+
+**What the summary may contain.** Numbers, dates and the canonical ids the event already has (a warehouse id on a systemic day). It never names a carrier, a city or a product category; the event and the API have those as their own fields. A test checks every summary for plain words and numbers only.
+
+## Where it goes
+
+- **Results frames:** a column `explanation` (JSON text, empty on days that are not anomalies) on the output of `src.sales_anomaly.detect`, `src.sales_anomaly_v2.detect`, the client-scale runner (same text as a full run, tested), the shipment flags, the shrinkage flags and the systemic rows. `src.threshold_tuning.apply_thresholds` updates `threshold_used` of a day that stays flagged under a tuned class threshold; `attach_cause` adds the cause.
+- **Nothing without a reason:** `sales_incidents.track(..., require_explanation=True)`, which the sales batch (SKU pass and systemic pass), the shipment batch and the shrinkage job all set, skips a day that has no explanation, or an invalid one, and counts it in `skipped_explanations` of the run summary. A caller that does not set it (older code) still works: its days are stored with a null explanation. An explanation that is present but invalid is never stored, whatever the flag.
+- **Database:** migration `alembic/versions/006_anomaly_explanations.py` adds a nullable JSON column `explanation` to `incident_days` (the day) and `incidents` (the latest day, the one the incident event describes). Old rows are untouched and read as null. The downgrade drops the two columns; nothing else changes. Tested on a real Postgres: up, down, up again, and the JSON can be queried inside.
+- **Events (optional field, still v1):** `anomaly.incident` (every type) and `anomaly.sales.detected` get an optional `explanation` object, declared in the schema (`additionalProperties: false` inside it). For `anomaly.sales.detected` it explains the first day of the incident, the day in `payload.date`. Consumers that ignore it keep working. The incident event is only sent again when its payload changes; the explanation is deterministic, so a re-run of the same window sends nothing.
+- **API:** `GET /api/v1/anomalies`, `GET /api/v1/incidents` and `GET /api/v1/incidents/{incident_id}` return `explanation` on the anomaly day, on the incident (its latest day) and on every day of the incident detail. It is `null` on rows stored before this change. A stored value in a shape this version does not know is shown as null instead of failing the page.
+
+## Examples
+
+The new event example for `anomaly.incident` (a Diwali-window spike) is in the schema's `examples` list, and the one example file of `anomaly.sales.detected` (a stockout-driven drop) now has an `explanation`; the contract tooling allows one example file per schema. The OpenAPI file has the shrinkage list examples and the incident detail example with an explanation.
+
+## Tests
+
+`tests/test_explanation.py`: the shape (what is refused, ranking, stable JSON, missing values); every detector gives the expected keys and its own numbers, and the same input gives the same text; a festival-day spike in v2 names the festival; a stockout-driven drop says so; tuned thresholds; no carrier, city or category in a summary; the client-scale path equals the full run; the sales, shipment, shrinkage and systemic jobs store an explanation for every day and publish it; nothing is stored without one when it is required; events and contract examples validate and a bad explanation is refused; the three endpoints return it; **old rows without an explanation still come back**. `tests/test_explanation_postgres.py`: migration 006 up and down on Postgres.
+
+## Not done / limits
+
+- `top_factors` for v1 sales, shipment delay and shrinkage have a single factor, because those detectors have one comparison and no parts to split; v2 and systemic split into real parts. They are not a causal analysis, and the stockout factor is a rule (the stock was empty), not a measured share.
+- The explanation of an incident is that of its latest day, the same rule as the shrinkage numbers; the earlier days are in the incident detail.
+- A systemic day found by SKUs moving together has `expected` 0 SKUs flagged, because no SKU is expected to be flagged together by chance; the deviation is the share that moved.
+- Anomalies stored before this change get no explanation: they are not recomputed (history is not rewritten).
+- IoT sensor anomalies (`src/root_cause.py`) are not part of the incident pipeline and are not covered.
+- The summary is English only and built from fixed sentences, not generated text. A long summary is never cut: if the cause sentence or the festival sentence would pass 240 characters, it is left out of the summary and stays in `context` (`cause`, `festival`).
+- A drop day's `context.cause` is that day's own cause; the event and the incident carry the cause of the whole incident (a stockout on any day wins), so on a mixed incident the two can differ.
+- A sales anomaly with no valid explanation is not published (counted as `skipped_explanations`); it stays out of the ledger, so a later run can still send it.
+- Only well formed warehouse ids (`WH-XXX-00`) are named in a systemic summary; any other text becomes "a warehouse". Festival names are cut to 40 characters in the summary.
+
 # Future Improvements
 
 Potential future enhancements include:

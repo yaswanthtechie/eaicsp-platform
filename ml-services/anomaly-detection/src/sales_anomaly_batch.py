@@ -80,6 +80,7 @@ from . import (
     systemic_anomaly,
     threshold_registry,
 )
+from . import explanation as explain_shape
 from .sales_anomaly_cause import (
     CAUSE_COLUMNS,
     CAUSES,
@@ -638,6 +639,7 @@ def run(
                 last_days=last_days,
                 dry_run=dry_run,
                 family=sales_incidents.SYSTEMIC,
+                require_explanation=True,
             )
             links = systemic_tracking.pop("links")
         except Exception as error:
@@ -711,6 +713,7 @@ def run(
                 publisher=incident_publisher,
                 last_days=last_days,
                 dry_run=dry_run,
+                require_explanation=True,
             )
         except Exception as error:
             log.exception("Incident tracking failed; the sales events go on.")
@@ -780,6 +783,18 @@ def run(
 
             continue
 
+        try:
+            why = explain_shape.loads(getattr(row, "explanation", None))
+        except ValueError:
+            why = None
+
+        if why is None:
+            # R16-K10: nothing is published without a reason.
+            # It stays out of the ledger, so a later run can still send it.
+            summary["skipped_explanations"] = summary.get("skipped_explanations", 0) + 1
+
+            continue
+
         event = build_sales_anomaly_event(
             sku_id=row.product,
             warehouse_id=row.warehouse,
@@ -792,6 +807,7 @@ def run(
             # de-duplicate on event_id as the blueprint says.
             event_id=ledger.pending_event_id(key),
             cause=getattr(row, "incident_cause", None),
+            explanation=why,
         )
 
         if not dry_run:

@@ -1020,6 +1020,7 @@ def test_the_migrations_are_one_chain_and_each_has_a_downgrade():
         "003_systemic_incidents.py",
         "004_anomaly_feedback.py",
         "005_shrinkage_incidents.py",
+        "006_anomaly_explanations.py",
     ]
 
     for f in files:
@@ -1036,6 +1037,9 @@ def test_the_migrations_are_one_chain_and_each_has_a_downgrade():
     )
     assert 'down_revision: str | None = "004_anomaly_feedback"' in (
         files[4].read_text(encoding="utf-8")
+    )
+    assert 'down_revision: str | None = "005_shrinkage_incidents"' in (
+        files[5].read_text(encoding="utf-8")
     )
 
 

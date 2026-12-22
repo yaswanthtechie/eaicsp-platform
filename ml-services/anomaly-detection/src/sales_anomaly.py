@@ -34,6 +34,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from . import explanation as explain_shape
 from .config import (
     DISPERSION_K,
     DROP_HIGH,
@@ -74,6 +75,7 @@ OUTPUT_COLUMNS = [
     "direction",
     "run_start",
     "reason",
+    "explanation",
 ]
 
 
@@ -186,6 +188,34 @@ def explain(quantity, expected, z, direction, weeks):
             reasons.append("")
 
     return np.array(reasons, dtype=object)
+
+
+def explanations(
+    quantity, expected, scale, z, direction, severity, weeks, z_spike=None
+):
+    """
+    The structured explanation (src/explanation.py, JSON text) per day; an empty
+    string where the day is not an anomaly. It only puts the numbers the
+    detector already holds into the shared shape.
+    """
+
+    out = np.full(len(direction), "", dtype=object)
+
+    for i in np.flatnonzero(np.asarray(direction) != ""):
+        out[i] = explain_shape.dumps(
+            explain_shape.sales_day(
+                direction=str(direction[i]),
+                quantity=quantity[i],
+                expected=expected[i],
+                scale=scale[i],
+                z=z[i],
+                weeks=weeks[i],
+                severity=str(severity[i]),
+                z_spike=z_spike,
+            )
+        )
+
+    return out
 
 
 def run_starts(direction, max_gap_days=RUN_GAP_DAYS):
@@ -324,6 +354,9 @@ def detect(df, fill_missing_as_zero=True, z_spike=None):
         is_anomaly = direction != ""
         run_start = run_starts(direction)
         reason = explain(quantity, expected, z, direction, weeks)
+        why = explanations(
+            quantity, expected, scale, z, direction, severity, weeks, z_spike
+        )
 
         frames.append(
             pd.DataFrame(
@@ -340,6 +373,7 @@ def detect(df, fill_missing_as_zero=True, z_spike=None):
                     "direction": direction,
                     "run_start": run_start,
                     "reason": reason,
+                    "explanation": why,
                 }
             )
         )
