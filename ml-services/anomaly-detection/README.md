@@ -3206,7 +3206,7 @@ The new event example for `anomaly.incident` (a Diwali-window spike) is in the s
 - IoT sensor anomalies (`src/root_cause.py`) are not part of the incident pipeline and are not covered.
 - The summary is English only and built from fixed sentences, not generated text. A long summary is never cut: if the cause sentence or the festival sentence would pass 240 characters, it is left out of the summary and stays in `context` (`cause`, `festival`).
 - A drop day's `context.cause` is that day's own cause; the event and the incident carry the cause of the whole incident (a stockout on any day wins), so on a mixed incident the two can differ.
-- A sales anomaly with no valid explanation is not published (counted as `skipped_explanations`); it stays out of the ledger, so a later run can still send it.
+- A sales anomaly with no valid explanation is not published (counted as `skipped_explanations`); it stays out of the ledger and a warning is logged; the explanation is deterministic, so it is sent once the builder is fixed.
 - Only well formed warehouse ids (`WH-XXX-00`) are named in a systemic summary; any other text becomes "a warehouse". Festival names are cut to 40 characters in the summary.
 
 # Future Improvements

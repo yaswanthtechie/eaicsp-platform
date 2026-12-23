@@ -628,6 +628,13 @@ def apply_anomalies(
 
     summary["skipped_explanations"] = len(bad)
 
+    if bad:
+        log.warning(
+            "%d %s anomalies have no valid explanation and were not stored.",
+            len(bad),
+            family,
+        )
+
     for row in rows:
         key, day, severity = row.key, row.day, row.severity
         sku, warehouse, kind, carrier, origin, scope, category, direction = key
