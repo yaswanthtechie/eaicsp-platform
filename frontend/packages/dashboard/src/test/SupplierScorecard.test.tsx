@@ -392,7 +392,7 @@ describe("C8 Supplier Risk Scorecard", () => {
       expect(screen.getByRole("status")).toHaveTextContent(
         "Risk data could not be loaded for 1 of 2 suppliers.",
       );
-      expect(screen.getByText("96.0%")).toBeInTheDocument();
+      expect(screen.getByText("96%")).toBeInTheDocument();
     });
   });
 
