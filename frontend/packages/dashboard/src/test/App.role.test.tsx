@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { axe } from "vitest-axe";
@@ -836,5 +836,41 @@ describe("App KPIs and offline snapshot", () => {
     const results = await axe(container);
 
     expect(results.violations).toEqual([]);
+  });
+
+  it("has no accessibility violations in the Hindi CEO dashboard", async () => {
+    window.history.replaceState({}, "", "/?role=ceo");
+
+    const { container } = render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    const languageSelect = await screen.findByRole("combobox", {
+      name: "Language",
+    });
+
+    try {
+      fireEvent.change(languageSelect, {
+        target: { value: "hi" },
+      });
+
+      await waitFor(() => {
+        expect(document.documentElement).toHaveAttribute("lang", "hi");
+      });
+
+      const results = await axe(container);
+
+      expect(results.violations).toEqual([]);
+    } finally {
+      fireEvent.change(languageSelect, {
+        target: { value: "en" },
+      });
+
+      await waitFor(() => {
+        expect(document.documentElement).toHaveAttribute("lang", "en");
+      });
+    }
   });
 });

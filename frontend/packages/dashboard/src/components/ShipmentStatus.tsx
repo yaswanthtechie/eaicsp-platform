@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { colors, radius, space } from "../tokens";
 import Skeleton from "./Skeleton";
+import { formatPercentage } from "../utils/formatting";
 
 interface ShipmentStatusProps {
   shipmentStatus?: {
@@ -145,6 +146,10 @@ function ShipmentStatus({
   const cancelledPercentage =
     total === 0 ? 0 : (shipmentStatus.cancelled / total) * 100;
 
+  const deliveredPercentageLabel = formatPercentage(
+    deliveredPercentage / 100,
+  );
+
   return (
     <Card className="w-full">
       <CardHeader>
@@ -178,7 +183,7 @@ function ShipmentStatus({
                 fontWeight: 600,
               }}
             >
-              {deliveredPercentage.toFixed(0)}%
+              {deliveredPercentageLabel}
             </span>
           </div>
 
@@ -191,7 +196,7 @@ function ShipmentStatus({
               overflow: "hidden",
             }}
             role="img"
-            aria-label={`${t("shipmentStatus.deliveryProgress")}: ${deliveredPercentage.toFixed(0)}%`}
+            aria-label={`${t("shipmentStatus.deliveryProgress")}: ${deliveredPercentageLabel}`}
           >
             <div
               style={{

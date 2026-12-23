@@ -1,11 +1,13 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
+import { getAuthSession } from "../api/auth";
 import en from "./locales/en.json";
 import hi from "./locales/hi.json";
 
 export type AppLanguage = "en" | "hi";
 
 const LANGUAGE_KEY_PREFIX = "dashboard_language";
+const warnedMissingKeys = new Set<string>();
 
 export function getLanguageStorageKey(
   userId?: string,
@@ -85,9 +87,15 @@ function updateDocumentLanguage(language: string): void {
     : "en";
 }
 
-// Set the initial HTML language.
+const initialSession = getAuthSession();
+const initialLanguage = getLanguagePreference(
+  initialSession?.userId,
+  import.meta.env.VITE_USE_MOCK_AUTH === "true",
+);
+
+// Set the initial HTML language before React renders..
 if (typeof document !== "undefined") {
-  updateDocumentLanguage(getBrowserLanguage());
+  updateDocumentLanguage(initialLanguage);
 }
 
 // Update HTML language whenever i18next changes language.
@@ -100,13 +108,13 @@ void i18n
       en: { translation: en },
       hi: { translation: hi },
     },
-    lng: getBrowserLanguage(),
+    lng: initialLanguage,
     fallbackLng: "en",
     supportedLngs: ["en", "hi"],
     interpolation: {
       escapeValue: false,
     },
-    saveMissing: false,
+    saveMissing: import.meta.env.DEV,
     missingKeyHandler: import.meta.env.DEV
       ? (_languages, namespace, key) => {
           const warningKey = `${namespace}:${key}`;
@@ -120,7 +128,5 @@ void i18n
         }
       : undefined,
   });
-
-const warnedMissingKeys = new Set<string>();
 
 export default i18n;

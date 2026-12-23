@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import i18n from "../i18n";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 import AlertsPanel from "../components/AlertsPanel";
@@ -588,12 +589,37 @@ describe("AlertsPanel", () => {
     expect(alertButton).toHaveFocus();
   });
 
-  it("has no accessibility violations", async () => {
+  it("has no accessibility violations in English", async () => {
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
+
     const { container } = render(<AlertsPanel {...defaultProps} />);
 
     const results = await axe(container);
 
     expect(results.violations).toEqual([]);
+    expect(document.documentElement).toHaveAttribute("lang", "en");
+  });
+
+  it("has no accessibility violations in Hindi", async () => {
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("hi");
+      });
+
+      expect(document.documentElement).toHaveAttribute("lang", "hi");
+
+      const { container } = render(<AlertsPanel {...defaultProps} />);
+
+      const results = await axe(container);
+
+      expect(results.violations).toEqual([]);
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+    }
   });
 
   it("announces a critical alert that arrives when an ETA update replaces the top card", () => {

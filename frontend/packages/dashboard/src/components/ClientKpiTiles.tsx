@@ -7,10 +7,12 @@ import {
 import { colors, radius, space } from "../tokens";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
+import i18n from "../i18n";
 import {
   formatNumber as formatIndianNumber,
   formatPercentage,
 } from "../utils/formatting";
+
 
 type LoadState = "loading" | "success" | "error";
 
@@ -32,10 +34,18 @@ function getChange(
   }
 
   const difference = current - previous;
-  const prefix = difference > 0 ? "+" : "";
+  const prefix = difference > 0 ? "+" : difference < 0 ? "-" : "";
+
+  const formattedDifference = new Intl.NumberFormat(
+    i18n.language === "hi" ? "hi-IN" : "en-IN",
+    {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    },
+  ).format(Math.abs(difference));
 
   return t("clientKpi.percentageChange", {
-    difference: `${prefix}${difference.toFixed(1)}`,
+    difference: `${prefix}${formattedDifference}`,
   });
 }
 

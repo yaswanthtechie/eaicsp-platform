@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { colors, radius, space } from "../tokens";
 import type { SupplierRiskItem } from "../types/dashboard";
 import Skeleton from "./Skeleton";
+import { formatPercentage } from "../utils/formatting";
 
 interface SupplierRiskProps {
   supplierRisk: SupplierRiskItem[];
@@ -187,7 +188,7 @@ function SupplierRisk({
                         marginTop: space.xs,
                       }}
                     >
-                      {(supplier.risk_score * 100).toFixed(0)}%
+                      {formatPercentage(supplier.risk_score)}
                     </div>
                   </div>
 
@@ -208,7 +209,7 @@ function SupplierRisk({
                         marginTop: space.xs,
                       }}
                     >
-                      {(supplier.confidence * 100).toFixed(0)}%
+                      {formatPercentage(supplier.confidence)}
                     </div>
                   </div>
                 </div>
@@ -234,24 +235,21 @@ function SupplierRisk({
                   >
                     <span style={{ color: colors.success }}>
                       {t("supplierRisk.positive")}{" "}
-                      {(supplier.sentiment_breakdown.positive * 100).toFixed(
-                        0,
+                      {formatPercentage(
+                        supplier.sentiment_breakdown.positive,
                       )}
-                      %
                     </span>
 
                     <span style={{ color: colors.danger }}>
                       {t("supplierRisk.negative")}{" "}
-                      {(supplier.sentiment_breakdown.negative * 100).toFixed(
-                        0,
+                      {formatPercentage(
+                        supplier.sentiment_breakdown.negative,
                       )}
-                      %
                     </span>
 
                     <span style={{ color: colors.textMuted }}>
                       {t("supplierRisk.neutral")}{" "}
-                      {(supplier.sentiment_breakdown.neutral * 100).toFixed(0)}
-                      %
+                      {formatPercentage(supplier.sentiment_breakdown.neutral)}
                     </span>
                   </div>
                 </div>

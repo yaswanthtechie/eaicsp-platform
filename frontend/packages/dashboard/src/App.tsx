@@ -6,6 +6,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -185,13 +186,14 @@ function DashboardApp({
 }: DashboardAppProps) {
   const { t, i18n } = useTranslation();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const language = getLanguagePreference(
       authUserId,
       USE_MOCK_AUTH,
     );
-
-    void i18n.changeLanguage(language);
+    if (i18n.language !== language) {
+      void i18n.changeLanguage(language);
+    }
   }, [authUserId, i18n]);
 
   const {

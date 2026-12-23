@@ -30,6 +30,7 @@ import {
   updateSupplierUrl,
   type SupplierSortKey,
 } from "../utils/dashboardUrlState";
+import { formatPercentage } from "../utils/formatting";
 
 type SortDirection = "asc" | "desc";
 
@@ -828,7 +829,7 @@ export default function SupplierScorecard({
                       <td style={tableCellStyle}>
                         {row.on_time_delivery_percent == null
                           ? t("supplierScorecard.notTracked")
-                          : `${row.on_time_delivery_percent.toFixed(1)}%`}
+                          : formatPercentage(row.on_time_delivery_percent / 100)}
                       </td>
 
                       <td style={tableCellStyle}>
