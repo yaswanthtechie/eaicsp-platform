@@ -1,5 +1,6 @@
 import { getAuthSession } from "../api/auth";
 import { MAX_SAVED_VIEWS } from "../config/savedViews";
+import i18n from "../i18n";
 
 export const SAVED_VIEWS_KEY = "dashboard_saved_views";
 export interface SavedView {
@@ -65,13 +66,17 @@ export function saveView(
   const trimmedName = name.trim();
 
   if (!trimmedName) {
-    throw new Error("Enter a name for this saved view.");
+    throw new Error(i18n.t("savedViews.errors.nameRequired"));
   }
 
   const views = readSavedViews();
 
   if (views.length >= MAX_SAVED_VIEWS) {
-    throw new Error(`You can save up to ${MAX_SAVED_VIEWS} views.`);
+    throw new Error(
+      i18n.t("savedViews.errors.limitReached", {
+        count: MAX_SAVED_VIEWS,
+      }),
+    );
   }
 
   const now = new Date().toISOString();
@@ -94,7 +99,7 @@ export function renameSavedView(id: string, name: string): SavedView[] {
   const trimmedName = name.trim();
 
   if (!trimmedName) {
-    throw new Error("Enter a name for this saved view.");
+    throw new Error(i18n.t("savedViews.errors.nameRequired"));
   }
 
   const now = new Date().toISOString();

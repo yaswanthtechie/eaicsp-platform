@@ -3,12 +3,13 @@ import { formatProductLabel, formatWarehouseLabel } from "../api/inventory";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
-
 import { memo, useState } from "react";
 import { List, type RowComponentProps } from "react-window";
 import { colors, radius, space } from "../tokens";
 import type { InventoryItem } from "../types/forecast";
 import Skeleton from "./Skeleton";
+import { useTranslation } from "react-i18next";
+import { formatDate, formatNumber } from "../utils/formatting";
 interface InventoryTableProps {
   data: InventoryItem[];
   loading?: boolean;
@@ -34,6 +35,8 @@ function InventoryTable({
   productNames = {},
   warehouseNames = {},
 }: InventoryTableProps) {
+  const { t } = useTranslation();
+
   const inventoryData = data;
   const [showLowStock, setShowLowStock] = useState(false);
   const [search, setSearch] = useState("");
@@ -43,7 +46,7 @@ function InventoryTable({
       <div
         role="status"
         aria-busy="true"
-        aria-label="Loading inventory table"
+        aria-label={t("inventoryTable.loading")}
         style={{
           padding: space.lg,
           background: colors.surface,
@@ -88,7 +91,7 @@ function InventoryTable({
           textAlign: "center",
         }}
       >
-        <h2>Something went wrong in table.</h2>
+        <h2>{t("inventoryTable.error")}</h2>
 
         <Button
           type="button"
@@ -100,7 +103,7 @@ function InventoryTable({
             cursor: "pointer",
           }}
         >
-          Retry
+          {t("app.retry")}
         </Button>
       </div>
     );
@@ -121,7 +124,7 @@ function InventoryTable({
           textAlign: "center",
         }}
       >
-        <h2>No Inventory Data Available.</h2>
+        <h2>{t("inventoryTable.noData")}</h2>
       </div>
     );
   }
@@ -211,19 +214,19 @@ function InventoryTable({
         </div>
 
         <div role="cell" style={cellStyle}>
-          {item.quantity_on_hand}
+          {formatNumber(item.quantity_on_hand)}
         </div>
 
         <div role="cell" style={cellStyle}>
-          {item.reorder_point}
+          {formatNumber(item.reorder_point)}
         </div>
 
         <div role="cell" style={cellStyle}>
-          {item.daysRemaining} days
+          {formatNumber(item.daysRemaining)} {t("inventoryTable.days")}
         </div>
 
         <div role="cell" style={cellStyle}>
-          {item.expectedOrderDate.toLocaleDateString("en-GB")}
+          {formatDate(item.expectedOrderDate)}
         </div>
 
         <div
@@ -234,16 +237,28 @@ function InventoryTable({
             fontWeight: 600,
           }}
         >
-          {item.needs_reorder ? "Low Stock" : "In Stock"}
+          {item.needs_reorder ? t("inventoryTable.lowStock") : t("inventoryTable.inStock")}
         </div>
       </div>
     );
   }
 
+  const tableHeadings = [
+    "sku",
+    "product",
+    "category",
+    "warehouse",
+    "quantity",
+    "reorderPoint",
+    "daysRemaining",
+    "expectedOrderDate",
+    "status",
+  ];
+
   return (
     <Card className="w-full mt-2">
       <CardHeader>
-        <CardTitle>Inventory Table</CardTitle>
+        <CardTitle>{t("inventoryTable.title")}</CardTitle>
       </CardHeader>
       <CardContent>
         <div
@@ -265,12 +280,12 @@ function InventoryTable({
               fontWeight: 600,
             }}
           >
-            Search inventory items by SKU or product name
+            {t("inventoryTable.searchLabel")}
           </label>
           <Input
             id="inventory-search"
             type="text"
-            placeholder="Search SKU or product"
+            placeholder={t("inventoryTable.searchPlaceholder")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-[180px]"
@@ -295,13 +310,13 @@ function InventoryTable({
                 border: `1px solid ${colors.border}`,
               }}
             />
-            Show only low stock items
+            {t("inventoryTable.showLowStockOnly")}
           </label>
         </div>
 
         <div
           role="region"
-          aria-label="Inventory table, scrollable"
+          aria-label={t("inventoryTable.scrollableRegion")}
           tabIndex={0}
           style={{
             overflowX: "auto",
@@ -312,7 +327,7 @@ function InventoryTable({
           <div style={{ minWidth: 1410 }}>
             <div
               role="table"
-              aria-label="Inventory items"
+              aria-label={t("inventoryTable.ariaLabel")}
               style={{
                 width: "100%",
                 minWidth: 1410,
@@ -328,19 +343,9 @@ function InventoryTable({
                       "100px 400px 120px 300px 100px 120px 130px 160px 120px",
                   }}
                 >
-                  {[
-                    "SKU",
-                    "Product",
-                    "Category",
-                    "Warehouse",
-                    "Quantity",
-                    "Reorder Point",
-                    "Days Remaining",
-                    "Expected Order Date",
-                    "Status",
-                  ].map((heading) => (
+                  {tableHeadings.map((heading) => (
                     <div key={heading} role="columnheader" style={headerStyle}>
-                      {heading}
+                      {t(`inventoryTable.columns.${heading}`)}
                     </div>
                   ))}
                 </div>
@@ -369,7 +374,7 @@ function InventoryTable({
               color: colors.textMuted,
             }}
           >
-            SKU Number Not Available
+            {t("inventoryTable.noSearchResults")}
           </div>
         )}
       </CardContent>

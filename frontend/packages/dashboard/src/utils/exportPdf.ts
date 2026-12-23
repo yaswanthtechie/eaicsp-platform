@@ -6,6 +6,12 @@ import {
     formatProductLabel,
     formatWarehouseLabel,
 } from "../api/inventory";
+import i18n from "../i18n";
+import {
+    formatNumber,
+    formatPercentage,
+    formatDate,
+} from "./formatting";
 interface PdfExportData {
     role: UserRole;
     inventory: InventoryItem[];
@@ -25,13 +31,81 @@ interface PdfExportData {
     }[];
 }
 
+const HINDI_FONT_NAME = "NotoSansDevanagari";
+const HINDI_FONT_FILE = "NotoSansDevanagari-Regular.ttf";
+
+const translate = (key: string): string => i18n.t(key);
+
+const isHindi = (): boolean =>
+    (i18n.resolvedLanguage ?? i18n.language)
+        .toLowerCase()
+        .startsWith("hi");
+
+const getFontName = (): string =>
+    isHindi() ? HINDI_FONT_NAME : "helvetica";
+
+const getFontStyle = (style: "normal" | "bold"): string =>
+    isHindi() ? "normal" : style;
+
+const registerHindiFont = async (doc: jsPDF): Promise<void> => {
+    const fontUrl =
+        `${import.meta.env.BASE_URL}fonts/${HINDI_FONT_FILE}`;
+
+    const response = await fetch(fontUrl);
+
+    if (!response.ok) {
+        throw new Error(
+            `Unable to load Hindi PDF font: ${response.status}`,
+        );
+    }
+
+    const fontBuffer = await response.arrayBuffer();
+    const bytes = new Uint8Array(fontBuffer);
+
+    let binary = "";
+
+    for (let index = 0; index < bytes.length; index += 1) {
+        binary += String.fromCharCode(bytes[index]);
+    }
+
+    const base64 = btoa(binary);
+
+    doc.addFileToVFS(HINDI_FONT_FILE, base64);
+    doc.addFont(
+        HINDI_FONT_FILE,
+        HINDI_FONT_NAME,
+        "normal",
+    );
+};
+
+const translateKpiTitle = (title: string): string => {
+    const knownKpiKeys: Record<string, string> = {
+        "Forecast Accuracy": "kpis.forecastAccuracy",
+    };
+
+    const translationKey = knownKpiKeys[title];
+
+    if (translationKey && i18n.exists(translationKey)) {
+        return translate(translationKey);
+    }
+
+    return title;
+};
+
+const setPdfFont = (
+    doc: jsPDF,
+    style: "normal" | "bold",
+): void => {
+    doc.setFont(getFontName(), getFontStyle(style));
+};
+
 const addSectionTitle = (
     doc: jsPDF,
     title: string,
     y: number
 ): number => {
     doc.setFontSize(14);
-    doc.setFont("helvetica", "bold");
+    setPdfFont(doc, "bold");
     doc.text(title, 20, y);
 
     return y + 8;
@@ -43,7 +117,7 @@ const addText = (
     y: number
 ): number => {
     doc.setFontSize(10);
-    doc.setFont("helvetica", "normal");
+    setPdfFont(doc, "normal");
 
     const lines = doc.splitTextToSize(text, 170);
     doc.text(lines, 20, y);
@@ -77,53 +151,65 @@ export const exportDashboardPdf = async ({
     
     const doc = new JsPdf();
 
+    if (isHindi()) {
+        await registerHindiFont(doc);
+    }
+
     let y = 20;
 
     doc.setFontSize(20);
-    doc.setFont("helvetica", "bold");
-    doc.text("Executive Dashboard Report", 20, y);
+    setPdfFont(doc, "bold");
+    doc.text(translate("pdf.title"), 20, y);
 
     y += 10;
 
     doc.setFontSize(10);
-    doc.setFont("helvetica", "normal");
+    setPdfFont(doc, "normal");
 
     const roleLabel =
         role === "ceo"
-            ? "CEO"
-            : "Warehouse Manager";
+            ? translate("roles.ceo")
+            : translate("roles.warehouseManager");
 
-    doc.text(`Role: ${roleLabel}`, 20, y);
+    doc.text(`${translate("pdf.role")}: ${roleLabel}`, 20, y);
 
     y += 12;
 
     y = addSectionTitle(
         doc,
-        "Dashboard Filters",
+        translate("pdf.dashboardFilters"),
         y
     );
 
     y = addText(
         doc,
-        `Warehouse: ${formatWarehouseLabel(filters.warehouse, warehouseNames)}`,
+        `${translate("pdf.warehouse")}: ${formatWarehouseLabel(filters.warehouse, warehouseNames)}`,
         y
     );
 
     y = addText(
         doc,
-        `Category: ${filters.category}`,
+        `${translate("pdf.category")}: ${filters.category}`,
         y
     );
 
     y = addText(
         doc,
-        `Start Date: ${filters.startDate || "Not selected"}`,
+        `${translate("pdf.startDate")}: ${
+            filters.startDate
+                ? formatDate(filters.startDate)
+                : translate("pdf.notSelected")
+        }`,
         y
     );
 
     y = addText(
         doc,
-        `End Date: ${filters.endDate || "Not selected"}`,
+        `${translate("pdf.endDate")}: ${
+            filters.endDate
+                ? formatDate(filters.endDate)
+                : translate("pdf.notSelected")
+        }`,
         y
     );
 
@@ -131,7 +217,7 @@ export const exportDashboardPdf = async ({
 
     y = addSectionTitle(
         doc,
-        "KPI Summary",
+        translate("pdf.kpiSummary"),
         y
     );
 
@@ -140,7 +226,7 @@ export const exportDashboardPdf = async ({
 
         y = addText(
             doc,
-            `${kpi.title}: ${kpi.value}`,
+            `${translateKpiTitle(kpi.title)}: ${formatNumber(kpi.value)}`,
             y
         );
     });
@@ -149,7 +235,7 @@ export const exportDashboardPdf = async ({
 
     y = addSectionTitle(
         doc,
-        "Inventory Summary",
+        translate("pdf.inventorySummary"),
         y
     );
 
@@ -159,13 +245,13 @@ export const exportDashboardPdf = async ({
 
     y = addText(
         doc,
-        `Filtered Inventory Items: ${inventory.length}`,
+        `${translate("pdf.filteredInventoryItems")}: ${formatNumber(inventory.length)}`,
         y
     );
 
     y = addText(
         doc,
-        `Low Stock Items: ${lowStockItems.length}`,
+        `${translate("pdf.lowStockItems")}: ${formatNumber(lowStockItems.length)}`,
         y
     );
 
@@ -177,7 +263,7 @@ export const exportDashboardPdf = async ({
 
     y = addText(
         doc,
-        `Total Units: ${totalUnits}`,
+        `${translate("pdf.totalUnits")}: ${formatNumber(totalUnits)}`,
         y
     );
 
@@ -185,43 +271,43 @@ export const exportDashboardPdf = async ({
 
     y = addSectionTitle(
         doc,
-        "Shipment Status",
+        translate("pdf.shipmentStatus"),
         y
     );
 
     y = addText(
         doc,
-        `Total Shipments: ${shipments.total}`,
+        `${translate("pdf.totalShipments")}: ${formatNumber(shipments.total)}`,
         y
     );
 
     y = addText(
         doc,
-        `Pending: ${shipments.pending}`,
+        `${translate("pdf.pending")}: ${formatNumber(shipments.pending)}`,
         y
     );
 
     y = addText(
         doc,
-        `In Transit: ${shipments.in_transit}`,
+        `${translate("pdf.inTransit")}: ${formatNumber(shipments.in_transit)}`,
         y
     );
 
     y = addText(
         doc,
-        `Delivered: ${shipments.delivered}`,
+        `${translate("pdf.delivered")}: ${formatNumber(shipments.delivered)}`,
         y
     );
 
     y = addText(
         doc,
-        `Delayed: ${shipments.delayed}`,
+        `${translate("pdf.delayed")}: ${formatNumber(shipments.delayed)}`,
         y
     );
 
     y = addText(
         doc,
-        `Cancelled: ${shipments.cancelled}`,
+        `${translate("pdf.cancelled")}: ${formatNumber(shipments.cancelled)}`,
         y
     );
 
@@ -232,7 +318,7 @@ export const exportDashboardPdf = async ({
 
         y = addSectionTitle(
             doc,
-            "Supplier Risk",
+            translate("pdf.supplierRisk"),
             y
         );
 
@@ -241,7 +327,7 @@ export const exportDashboardPdf = async ({
 
             y = addText(
                 doc,
-                `${supplier.supplier}: Risk ${supplier.risk_score}`,
+                `${supplier.supplier}: ${translate("pdf.risk")} ${formatPercentage(supplier.risk_score)}`,
                 y
             );
 
@@ -254,7 +340,7 @@ export const exportDashboardPdf = async ({
 
     y = addSectionTitle(
         doc,
-        "Inventory Details",
+        translate("pdf.inventoryDetails"),
         y
     );
 
@@ -269,7 +355,7 @@ export const exportDashboardPdf = async ({
         );
         const line =
             `${productLabel} | ${warehouseLabel} | ` +
-            `Qty: ${item.quantity_on_hand}`;
+            `${translate("pdf.quantity")}: ${formatNumber(item.quantity_on_hand)}`;
 
         y = addText(doc, line, y);
     });
@@ -279,7 +365,9 @@ export const exportDashboardPdf = async ({
 
         y = addText(
             doc,
-            `Showing first 40 of ${inventory.length} filtered inventory items.`,
+            translate("pdf.showingFirstItems")
+                .replace("{{count}}", formatNumber(40))
+                .replace("{{total}}", formatNumber(inventory.length)),
             y
         );
     }

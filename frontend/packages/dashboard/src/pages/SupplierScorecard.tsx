@@ -8,6 +8,7 @@ import {
   type CSSProperties,
 } from "react";
 import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import type { AuthSession } from "../api/auth";
 
 import {
@@ -53,12 +54,12 @@ interface SupplierScorecardProps {
   onLogout?: () => void;
 }
 
-const SORT_HEADERS: { key: SortKey; label: string }[] = [
-  { key: "supplier_name", label: "Supplier" },
-  { key: "score", label: "Risk score" },
-  { key: "tier", label: "Risk tier" },
-  { key: "on_time_delivery_percent", label: "On-time delivery" },
-  { key: "incident_count", label: "Incidents (12 months)" },
+const SORT_HEADERS: { key: SortKey; translationKey: string }[] = [
+  { key: "supplier_name", translationKey: "supplier" },
+  { key: "score", translationKey: "riskScore" },
+  { key: "tier", translationKey: "riskTier" },
+  { key: "on_time_delivery_percent", translationKey: "onTimeDelivery" },
+  { key: "incident_count", translationKey: "incidents" },
 ];
 
 function getIncidentCount(row: SupplierScorecardRow): number | null {
@@ -108,8 +109,31 @@ function getTierBadgeStyle(tier: string | null | undefined) {
   }
 }
 
-function getScoreDisplay(score: number | null | undefined): string {
-  return score == null ? "Unavailable" : score.toFixed(1);
+function getTierLabel(
+  tier: string | null | undefined,
+  t: (key: string) => string,
+): string {
+  if (!tier) return t("supplierScorecard.unavailable");
+
+  switch (tier) {
+    case "Low":
+      return t("supplierScorecard.tiers.low");
+    case "Medium":
+      return t("supplierScorecard.tiers.medium");
+    case "High":
+      return t("supplierScorecard.tiers.high");
+    case "Critical":
+      return t("supplierScorecard.tiers.critical");
+    default:
+      return tier;
+  }
+}
+
+function getScoreDisplay(
+  score: number | null | undefined,
+  t: (key: string) => string,
+): string {
+  return score == null ? t("supplierScorecard.unavailable") : score.toFixed(1);
 }
 
 // fetchSupplierScorecard wraps the real error, so look through the cause chain.
@@ -155,6 +179,7 @@ export default function SupplierScorecard({
   onAuthSessionRefreshed,
   onLogout,
 }: SupplierScorecardProps) {
+  const { t } = useTranslation();
 
   const initialUrlState = useMemo(
     () => parseSupplierUrlState(window.location.search),
@@ -221,7 +246,7 @@ export default function SupplierScorecard({
         } else {
           setShowingCachedData(false);
           setError(
-            err instanceof Error ? err.message : "Unable to load supplier data.",
+            err instanceof Error ? err.message : t("supplierScorecard.loadError"),
           );
         }
       } else {
@@ -229,13 +254,13 @@ export default function SupplierScorecard({
         setError(
           err instanceof Error
             ? err.message
-            : "Unable to load supplier data.",
+            : t("supplierScorecard.loadError"),
         );
       }
     } finally {
       setLoading(false);
     }
-  }, [onAuthSessionRefreshed]);
+  }, [onAuthSessionRefreshed, t]);
 
   useEffect(() => {
     let cancelled = false;
@@ -266,7 +291,7 @@ export default function SupplierScorecard({
               setError(
                 err instanceof Error
                   ? err.message
-                  : "Unable to load supplier data.",
+                  : t("supplierScorecard.loadError"),
               );
             }
           } else {
@@ -274,7 +299,7 @@ export default function SupplierScorecard({
             setError(
               err instanceof Error
                 ? err.message
-                : "Unable to load supplier data.",
+                : t("supplierScorecard.loadError"),
             );
           }
         }
@@ -290,7 +315,7 @@ export default function SupplierScorecard({
     return () => {
       cancelled = true;
     };
-  }, [onAuthSessionRefreshed]);
+  }, [onAuthSessionRefreshed, t]);
 
   const wasOffline = useRef(false);
 
@@ -476,7 +501,7 @@ export default function SupplierScorecard({
               fontWeight: 700,
             }}
           >
-            Supplier Risk Scorecard
+            {t("supplierScorecard.title")}
           </h1>
 
           <p
@@ -485,7 +510,7 @@ export default function SupplierScorecard({
               marginTop: space.xs,
             }}
           >
-            Supplier risk scores, delivery performance and incident history
+            {t("supplierScorecard.description")}
           </p>
 
           <div style={{ marginTop: space.md }}>
@@ -493,8 +518,8 @@ export default function SupplierScorecard({
               type="search"
               value={searchQuery}
               onChange={(event) => handleSearch(event.target.value)}
-              placeholder="Search supplier name or ID..."
-              aria-label="Search suppliers by name or ID"
+              placeholder={t("supplierScorecard.searchPlaceholder")}
+              aria-label={t("supplierScorecard.searchLabel")}
               style={{
                 width: "100%",
                 maxWidth: 380,
@@ -515,12 +540,16 @@ export default function SupplierScorecard({
                 marginTop: space.xs,
               }}
             >
-              Showing {sortedRows.length} of {rows.length} suppliers
+              {t("supplierScorecard.showingSuppliers", {
+                shown: sortedRows.length,
+                total: rows.length,
+              })}
             </p>
           </div>
         </div>
 
         <nav
+          aria-label={t("supplierScorecard.navigation")}
           style={{
             display: "flex",
             alignItems: "center",
@@ -535,12 +564,12 @@ export default function SupplierScorecard({
               textDecoration: "none",
             }}
           >
-            Executive Dashboard
+            {t("supplierScorecard.dashboard")}
           </Link>
 
           {onLogout && (
             <button type="button" onClick={onLogout} style={buttonStyle}>
-              Logout
+              {t("app.logout")}
             </button>
           )}
           <button
@@ -553,7 +582,7 @@ export default function SupplierScorecard({
               cursor: loading ? "not-allowed" : "pointer",
             }}
           >
-            Refresh
+            {t("supplierScorecard.refresh")}
           </button>
         </nav>
       </header>
@@ -570,6 +599,7 @@ export default function SupplierScorecard({
       {/* Loading state */}
       {loading && (
         <section
+          aria-live="polite"
           style={{
             background: colors.surface,
             border: `1px solid ${colors.border}`,
@@ -578,7 +608,7 @@ export default function SupplierScorecard({
             color: colors.textMuted,
           }}
         >
-          Loading supplier data...
+          {t("supplierScorecard.loading")}
         </section>
       )}
 
@@ -600,7 +630,7 @@ export default function SupplierScorecard({
             onClick={() => void loadData()}
             style={buttonStyle}
           >
-            Retry
+            {t("common.retry")}
           </button>
         </section>
       )}
@@ -616,8 +646,8 @@ export default function SupplierScorecard({
           }}
         >
           {rows.length === 0
-            ? "No suppliers found."
-            : "No suppliers match your search."}
+            ? t("supplierScorecard.noSuppliers")
+            : t("supplierScorecard.noSearchResults")}
         </section>
       )}
 
@@ -633,8 +663,10 @@ export default function SupplierScorecard({
             color: colors.warning,
           }}
         >
-          Risk data could not be loaded for {riskFailures} of {rows.length}{" "}
-          suppliers. On-time data is shown where available.
+          {t("supplierScorecard.riskDataWarning", {
+            failed: riskFailures,
+            total: rows.length,
+          })}
         </section>
       )}
 
@@ -656,8 +688,14 @@ export default function SupplierScorecard({
           >
             <thead>
               <tr>
-                {SORT_HEADERS.map(({ key, label }) => {
+                {SORT_HEADERS.map(({ key, translationKey }) => {
                   const active = sortConfig.key === key;
+                  const label = t(`supplierScorecard.columns.${translationKey}`);
+
+                  const sortDirectionLabel =
+                    sortConfig.direction === "asc"
+                      ? t("supplierScorecard.ascending")
+                      : t("supplierScorecard.descending");
 
                   return (
                     <th
@@ -680,11 +718,14 @@ export default function SupplierScorecard({
                       <button
                         type="button"
                         onClick={() => handleSort(key)}
-                        aria-label={`${label}, ${
-                          active
-                            ? `currently sorted ${sortConfig.direction === "asc" ? "ascending" : "descending"}`
-                            : "not sorted"
-                        }`}
+                        aria-label={t("supplierScorecard.sortColumn", {
+                          label,
+                          status: active
+                            ? t("supplierScorecard.currentlySorted", {
+                                direction: sortDirectionLabel,
+                              })
+                            : t("supplierScorecard.notSorted"),
+                        })}
                         style={{
                           background: "transparent",
                           border: "none",
@@ -722,7 +763,15 @@ export default function SupplierScorecard({
                         <button
                           type="button"
                           aria-expanded={isExpanded}
-                          aria-label={`${isExpanded ? "Hide" : "Show"} risk reasons for ${row.supplier_name}`}
+                          aria-label={t(
+                            "supplierScorecard.toggleRiskReasons",
+                            {
+                              action: isExpanded
+                                ? t("supplierScorecard.hide")
+                                : t("supplierScorecard.show"),
+                              supplier: row.supplier_name,
+                            },
+                          )}
                           onClick={() => {
                             const nextSupplier = isExpanded ? "" : row.supplier_id;
                               setExpandedSupplier(nextSupplier || null);
@@ -757,7 +806,7 @@ export default function SupplierScorecard({
                       </td>
 
                       <td style={tableCellStyle}>
-                        {getScoreDisplay(row.risk?.score)}
+                        {getScoreDisplay(row.risk?.score, t)}
                       </td>
 
                       <td style={tableCellStyle}>
@@ -772,18 +821,18 @@ export default function SupplierScorecard({
                             whiteSpace: "nowrap",
                           }}
                         >
-                          {tier ?? "Unavailable"}
+                          {getTierLabel(tier, t)}
                         </span>
                       </td>
 
                       <td style={tableCellStyle}>
                         {row.on_time_delivery_percent == null
-                          ? "Not tracked"
+                          ? t("supplierScorecard.notTracked")
                           : `${row.on_time_delivery_percent.toFixed(1)}%`}
                       </td>
 
                       <td style={tableCellStyle}>
-                        {incidentCount == null ? "Unavailable" : incidentCount}
+                        {incidentCount == null ? t("supplierScorecard.unavailable") : incidentCount}
                       </td>
                     </tr>
 
@@ -803,7 +852,7 @@ export default function SupplierScorecard({
                               fontSize: 15,
                             }}
                           >
-                            Top risk reasons
+                            {t("supplierScorecard.topRiskReasons")}
                           </h3>
 
                           {row.risk?.top_reasons?.length ? (
@@ -821,7 +870,7 @@ export default function SupplierScorecard({
                             </ol>
                           ) : (
                             <p style={{ color: colors.textMuted }}>
-                              {row.risk_error ?? "No risk reasons available."}
+                              {row.risk_error ?? t("supplierScorecard.noRiskReasons")}
                             </p>
                           )}
                         </td>
@@ -850,7 +899,11 @@ export default function SupplierScorecard({
                 fontSize: 13,
               }}
             >
-              Page {validPage} of {totalPages} · {sortedRows.length} suppliers
+              {t("supplierScorecard.pagination", {
+                page: validPage,
+                totalPages,
+                count: sortedRows.length,
+              })}
             </span>
 
             <div
@@ -869,7 +922,7 @@ export default function SupplierScorecard({
                   cursor: validPage === 1 ? "not-allowed" : "pointer",
                 }}
               >
-                Previous
+                {t("supplierScorecard.previous")}
               </button>
 
               <button
@@ -882,7 +935,7 @@ export default function SupplierScorecard({
                   cursor: validPage >= totalPages ? "not-allowed" : "pointer",
                 }}
               >
-                Next
+                {t("supplierScorecard.next")}
               </button>
             </div>
           </div>

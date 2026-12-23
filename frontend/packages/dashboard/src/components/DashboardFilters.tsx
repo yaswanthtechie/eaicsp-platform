@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/select";
 import { formatWarehouseLabel } from "../api/inventory";
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import type { InventoryItem } from "../types/forecast";
 
 interface DashboardFiltersProps {
@@ -36,6 +37,7 @@ function DashboardFilters({
   inventory,
   warehouseNames = {},
 }: DashboardFiltersProps) {
+  const { t } = useTranslation();
 
   const warehouses = useMemo(
     () =>
@@ -78,12 +80,12 @@ function DashboardFilters({
       >
         <SelectTrigger
           className="w-[250px] cursor-pointer"
-          aria-label="Warehouse filter"
+          aria-label={t("filters.warehouse")}
         >
           <SelectValue>
             {(value: string) =>
               value === "All"
-                ? "All Warehouses"
+                ? t("filters.allWarehouses")
                 : formatWarehouseLabel(value, warehouseNames)
             }
           </SelectValue>
@@ -91,7 +93,7 @@ function DashboardFilters({
 
         <SelectContent>
           <SelectItem value="All">
-            All Warehouses
+            {t("filters.allWarehouses")}
           </SelectItem>
 
           {warehouses.map((warehouseId) => (
@@ -118,16 +120,16 @@ function DashboardFilters({
       >
         <SelectTrigger
           className="w-[180px] cursor-pointer"
-          aria-label="Category filter"
+          aria-label={t("filters.category")}
         >
           <SelectValue>
-            {(value: string) => (value === "All" ? "All Categories" : value)}
+            {(value: string) => (value === "All" ? t("filters.allCategories") : value)}
           </SelectValue>
         </SelectTrigger>
 
         <SelectContent>
           <SelectItem value="All">
-            All Categories
+            {t("filters.allCategories")}
           </SelectItem>
 
           {categories.map((categoryName) => (
@@ -151,7 +153,7 @@ function DashboardFilters({
           });
         }}
         className="w-[180px]"
-        aria-label="Start date"
+        aria-label={t("filters.startDate")}
       />
 
       <Input
@@ -164,7 +166,7 @@ function DashboardFilters({
           });
         }}
         className="w-[180px]"
-        aria-label="End date"
+        aria-label={t("filters.endDate")}
       />
     </CardContent>
   </Card>

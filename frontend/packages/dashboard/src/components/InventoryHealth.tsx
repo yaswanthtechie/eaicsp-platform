@@ -7,6 +7,8 @@ import {
 } from "../api/inventory";
 import type { InventoryItem } from "../types/forecast";
 import { colors, radius, space } from "../tokens";
+import { useTranslation } from "react-i18next";
+import { formatNumber } from "../utils/formatting";
 
 type HealthStatus = "Healthy" | "Low" | "Critical";
 type FilterType = HealthStatus | "Reorder";
@@ -31,6 +33,8 @@ function InventoryHealth({
   productNames = {},
   warehouseNames = {},
 }: InventoryHealthProps) {
+  const { t } = useTranslation();
+
   const [activeFilter, setActiveFilter] =
     useState<FilterType | null>(null);
 
@@ -97,27 +101,30 @@ function InventoryHealth({
     );
   };
 
+  const getStatusLabel = (status: HealthStatus) =>
+    t(`inventoryHealth.status.${status.toLowerCase()}`);
+
   const kpis = [
     {
-      label: "Healthy",
+      label: t("inventoryHealth.healthy"),
       value: healthyCount,
       filter: "Healthy" as FilterType,
       color: colors.success,
     },
     {
-      label: "Low Stock",
+      label: t("inventoryHealth.lowStock"),
       value: lowCount,
       filter: "Low" as FilterType,
       color: colors.warning,
     },
     {
-      label: "Critical",
+      label: t("inventoryHealth.critical"),
       value: criticalCount,
       filter: "Critical" as FilterType,
       color: colors.danger,
     },
     {
-      label: "Need Reorder",
+      label: t("inventoryHealth.needReorder"),
       value: reorderCount,
       filter: "Reorder" as FilterType,
       color: colors.primary,
@@ -127,10 +134,10 @@ function InventoryHealth({
   return (
     <Card className="w-full">
       <CardHeader>
-        <CardTitle>Inventory Health</CardTitle>
+        <CardTitle>{t("inventoryHealth.title")}</CardTitle>
           
         <p className="text-sm text-muted-foreground">
-          Click a health metric to view affected inventory
+          {t("inventoryHealth.description")}
         </p>
       </CardHeader>
 
@@ -170,7 +177,7 @@ function InventoryHealth({
                   fontWeight: 700,
                 }}
               >
-                {kpi.value}
+                {formatNumber(kpi.value)}
               </div>
             </Button>
           );
@@ -202,8 +209,8 @@ function InventoryHealth({
               }}
             >
               {activeFilter === "Reorder"
-                ? "Items Needing Reorder"
-                : `${activeFilter} Inventory`}
+                ? t("inventoryHealth.itemsNeedingReorder")
+                : getStatusLabel(activeFilter)}
             </h3>
 
             <Button
@@ -212,7 +219,7 @@ function InventoryHealth({
               size="sm"
               onClick={() => setActiveFilter(null)}
             >
-              Clear
+              {t("common.clear")}
             </Button>
           </div>
 
@@ -223,7 +230,7 @@ function InventoryHealth({
                 fontSize: "13px",
               }}
             >
-              No inventory items found.
+              {t("inventoryHealth.noItems")}
             </p>
           ) : (
             <div
@@ -278,7 +285,7 @@ function InventoryHealth({
                         fontSize: "11px",
                       }}
                     >
-                      Stock
+                      {t("inventoryHealth.stock")}
                     </div>
 
                     <div
@@ -288,7 +295,7 @@ function InventoryHealth({
                         fontWeight: 600,
                       }}
                     >
-                      {item.quantity_on_hand}
+                      {formatNumber(item.quantity_on_hand)}
                     </div>
                   </div>
 
@@ -299,7 +306,7 @@ function InventoryHealth({
                         fontSize: "11px",
                       }}
                     >
-                      Days Remaining
+                      {t("inventoryHealth.daysRemaining")}
                     </div>
 
                     <div
@@ -310,8 +317,8 @@ function InventoryHealth({
                       }}
                     >
                       {Number.isFinite(item.daysRemaining)
-                        ? `${item.daysRemaining.toFixed(1)} days`
-                        : "N/A"}
+                        ? `${formatNumber(item.daysRemaining)} ${t("inventoryHealth.days")}`
+                        : t("common.notAvailable")}
                     </div>
                   </div>
 
@@ -329,7 +336,7 @@ function InventoryHealth({
                         fontWeight: 600,
                       }}
                     >
-                      {item.health}
+                      {getStatusLabel(item.health)}
                     </span>
                   </div>
                 </div>

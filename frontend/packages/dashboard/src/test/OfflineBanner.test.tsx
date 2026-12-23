@@ -17,12 +17,7 @@ describe("OfflineBanner", () => {
       screen.getByRole("status"),
     ).toHaveTextContent("Offline, data from");
 
-    expect(screen.getByRole("status")).toHaveTextContent(
-      new Date("2026-12-01T16:30:00").toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-    );
+    expect(screen.getByRole("status")).toHaveTextContent("4:30 pm");
 
     vi.useRealTimers();
   });

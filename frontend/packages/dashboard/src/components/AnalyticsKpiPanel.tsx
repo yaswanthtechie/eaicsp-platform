@@ -1,23 +1,51 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { colors, radius, space } from "../tokens";
-import { fetchKpiDashboard, mapKpiResponse, type AnalyticsKpi, type KpiQueryFilters } from "../api/kpis";
+import {
+  fetchKpiDashboard,
+  mapKpiResponse,
+  type AnalyticsKpi,
+  type KpiQueryFilters,
+} from "../api/kpis";
 import Skeleton from "./Skeleton";
 import {
   readAnalyticsKpiSnapshot,
   saveAnalyticsKpiSnapshot,
 } from "../utils/analyticsKpiSnapshot";
 import { useOnlineStatus } from "../hooks/useOnlineStatus";
+import { useTranslation } from "react-i18next";
+import {
+  formatNumber,
+  formatPercentage,
+  formatTime,
+} from "../utils/formatting";
 
 type KpiPanelState = "error" | "empty" | null;
 
-function formatValue(kpi: AnalyticsKpi) {
+function formatValue(kpi: AnalyticsKpi, noDataLabel: string): string {
   if (kpi.value === null) {
-    return "No data";
+    return noDataLabel;
   }
+
   return kpi.format === "percent"
-    ? `${kpi.value}%`
-    : new Intl.NumberFormat("en-US").format(kpi.value);
+    ? formatPercentage(kpi.value / 100)
+    : formatNumber(kpi.value);
+}
+
+function getTranslatedKpiTitle(
+  title: string,
+  t: (key: string) => string,
+): string {
+  const translationKeys: Record<string, string> = {
+    "Order Fill Rate": "analyticsKpi.metrics.orderFillRate",
+    "Inventory Stockouts": "analyticsKpi.metrics.inventoryStockouts",
+    "Open Purchase Orders": "analyticsKpi.metrics.openPurchaseOrders",
+    "On-Time Delivery": "analyticsKpi.metrics.onTimeDelivery",
+  };
+
+  const translationKey = translationKeys[title];
+
+  return translationKey ? t(translationKey) : title;
 }
 
 function getStatusColor(status?: string): string {
@@ -44,7 +72,11 @@ interface AnalyticsKpiPanelProps {
   filters?: KpiQueryFilters;
 }
 
-export default function AnalyticsKpiPanel({ filters }: AnalyticsKpiPanelProps = {}) {
+export default function AnalyticsKpiPanel({
+  filters,
+}: AnalyticsKpiPanelProps = {}) {
+  const { t } = useTranslation();
+
   const [kpis, setKpis] = useState<AnalyticsKpi[] | null>(null);
   const [state, setState] = useState<KpiPanelState>(null);
   const [errorMessage, setErrorMessage] = useState("");
@@ -54,44 +86,43 @@ export default function AnalyticsKpiPanel({ filters }: AnalyticsKpiPanelProps = 
   const isOnline = useOnlineStatus();
   const wasOffline = useRef(false);
 
-  const loadKpis = useCallback(async (refresh = false) => {
-    if (refresh) {
-      setIsLoading(true);
-      setState(null);
-      setErrorMessage("");
-      setShowingSnapshot(false);
-    }
-
-    try {
-      const response = await fetchKpiDashboard(filters);
-      const data = mapKpiResponse(response);
-      setLastRefreshedAt(new Date().toISOString());
-      setKpis(data);
-
-      setState(data.length === 0 ? "empty" : null);
-      setShowingSnapshot(false);
-
-      if (data.length > 0) {
-        saveAnalyticsKpiSnapshot(data);
+  const loadKpis = useCallback(
+    async (refresh = false) => {
+      if (refresh) {
+        setIsLoading(true);
+        setState(null);
+        setErrorMessage("");
+        setShowingSnapshot(false);
       }
-    } catch (error: unknown) {
-      const snapshot = readAnalyticsKpiSnapshot();
 
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Unable to load analytics KPIs.",
-      );
-      setKpis(snapshot?.kpis ?? null);
-      setLastRefreshedAt(
-        snapshot ? new Date(snapshot.savedAt).toLocaleTimeString() : null,
-      );
-      setShowingSnapshot(snapshot !== null && snapshot.kpis.length > 0);
-      setState("error");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [filters]);
+      try {
+        const response = await fetchKpiDashboard(filters);
+        const data = mapKpiResponse(response);
+        setLastRefreshedAt(new Date().toISOString());
+        setKpis(data);
+
+        setState(data.length === 0 ? "empty" : null);
+        setShowingSnapshot(false);
+
+        if (data.length > 0) {
+          saveAnalyticsKpiSnapshot(data);
+        }
+      } catch (error: unknown) {
+        const snapshot = readAnalyticsKpiSnapshot();
+
+        setErrorMessage(
+          error instanceof Error ? error.message : t("analyticsKpi.loadError"),
+        );
+        setKpis(snapshot?.kpis ?? null);
+        setLastRefreshedAt(snapshot?.savedAt ?? null);
+        setShowingSnapshot(snapshot !== null && snapshot.kpis.length > 0);
+        setState("error");
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [filters, t],
+  );
 
   useEffect(() => {
     if (!isOnline) {
@@ -128,14 +159,10 @@ export default function AnalyticsKpiPanel({ filters }: AnalyticsKpiPanelProps = 
         const snapshot = readAnalyticsKpiSnapshot();
 
         setErrorMessage(
-          error instanceof Error
-            ? error.message
-            : "Unable to load analytics KPIs.",
+          error instanceof Error ? error.message : t("analyticsKpi.loadError"),
         );
         setKpis(snapshot?.kpis ?? null);
-        setLastRefreshedAt(
-          snapshot ? new Date(snapshot.savedAt).toLocaleTimeString() : null,
-        );
+        setLastRefreshedAt(snapshot?.savedAt ?? null);
         setShowingSnapshot(snapshot !== null && snapshot.kpis.length > 0);
         setState("error");
       } finally {
@@ -150,7 +177,7 @@ export default function AnalyticsKpiPanel({ filters }: AnalyticsKpiPanelProps = 
     return () => {
       cancelled = true;
     };
-  }, [filters]);
+  }, [filters, t]);
 
   const hasKpis = kpis !== null && kpis.length > 0;
 
@@ -177,18 +204,17 @@ export default function AnalyticsKpiPanel({ filters }: AnalyticsKpiPanelProps = 
               marginBottom: space.sm,
             }}
           >
-            Supply Chain Performance
+            {t("analyticsKpi.title")}
           </h2>
           <p style={{ color: colors.textMuted, margin: 0 }}>
-            Analytics KPIs from the Gateway
+            {t("analyticsKpi.description")}
           </p>
 
           {lastRefreshedAt && (
             <p role="status" style={{ color: colors.textMuted, fontSize: 12 }}>
-                Last refreshed: {new Date(lastRefreshedAt).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
+              {t("analyticsKpi.lastRefreshed", {
+                time: formatTime(lastRefreshedAt),
+              })}
             </p>
           )}
         </div>
@@ -199,9 +225,9 @@ export default function AnalyticsKpiPanel({ filters }: AnalyticsKpiPanelProps = 
           size="lg"
           onClick={() => void loadKpis(true)}
           disabled={isLoading}
-          aria-label="Refresh analytics KPIs"
+          aria-label={t("analyticsKpi.refresh")}
         >
-          {isLoading ? "Refreshing..." : "Refresh"}
+          {isLoading ? t("analyticsKpi.refreshing") : t("analyticsKpi.refresh")}
         </Button>
       </div>
 
@@ -244,7 +270,7 @@ export default function AnalyticsKpiPanel({ filters }: AnalyticsKpiPanelProps = 
         >
           <p>
             {showingSnapshot
-              ? "KPI service unavailable. Showing the last saved values."
+              ? t("analyticsKpi.snapshotUnavailable")
               : errorMessage}
           </p>
           <Button
@@ -254,14 +280,14 @@ export default function AnalyticsKpiPanel({ filters }: AnalyticsKpiPanelProps = 
             onClick={() => void loadKpis(true)}
             disabled={isLoading}
           >
-            Retry
+            {t("app.retry")}
           </Button>
         </div>
       )}
 
       {!isLoading && state === "empty" && !hasKpis && (
         <p role="status" style={{ color: colors.textMuted }}>
-          No analytics KPI data available.
+          {t("analyticsKpi.noData")}
         </p>
       )}
 
@@ -273,46 +299,53 @@ export default function AnalyticsKpiPanel({ filters }: AnalyticsKpiPanelProps = 
             gap: space.md,
           }}
         >
-          {kpis.map((kpi) => (
-            <article
-              key={kpi.title}
-              tabIndex={0}
-              aria-label={`${kpi.title}: ${formatValue(kpi)}`}
-              style={{
-                padding: space.lg,
-                border: `1px solid ${colors.border}`,
-                borderRadius: radius.md,
-                background: colors.surface,
-              }}
-            >
-              <p
+          {kpis.map((kpi) => {
+            const value = formatValue(kpi, t("common.notAvailable"));
+            const translatedTitle = getTranslatedKpiTitle(kpi.title, t);
+            return (
+              <article
+                key={kpi.title}
+                tabIndex={0}
+                aria-label={t("analyticsKpi.itemLabel", {
+                  title: translatedTitle,
+                  value,
+                })}
                 style={{
-                  color: colors.textMuted,
-                  marginTop: 0,
-                  marginBottom: space.sm,
-                  textAlign: "center",
+                  padding: space.lg,
+                  border: `1px solid ${colors.border}`,
+                  borderRadius: radius.md,
+                  background: colors.surface,
                 }}
               >
-                {kpi.title}
-              </p>
-              <p
-                style={{
-                  color: getStatusColor(kpi.status),
-                  fontSize: 28,
-                  fontWeight: 600,
-                  margin: 0,
-                  textAlign: "center",
-                }}
-              >
-                {formatValue(kpi)}
-              </p>
-              {showingSnapshot && (
-                <p style={{ color: colors.textMuted, fontSize: 12 }}>
-                  Last saved value
+                <p
+                  style={{
+                    color: colors.textMuted,
+                    marginTop: 0,
+                    marginBottom: space.sm,
+                    textAlign: "center",
+                  }}
+                >
+                  {translatedTitle}
                 </p>
-              )}
-            </article>
-          ))}
+                <p
+                  style={{
+                    color: getStatusColor(kpi.status),
+                    fontSize: 28,
+                    fontWeight: 600,
+                    margin: 0,
+                    textAlign: "center",
+                  }}
+                >
+                  {value}
+                </p>
+                {showingSnapshot && (
+                  <p style={{ color: colors.textMuted, fontSize: 12 }}>
+                    {t("analyticsKpi.lastSavedValue")}
+                  </p>
+                )}
+              </article>
+            );
+          })}
         </div>
       )}
     </section>

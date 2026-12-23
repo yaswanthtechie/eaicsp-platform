@@ -159,7 +159,7 @@ describe("Incidents page", () => {
       name: /INC-a1b2c3d4e5f6/,
     });
 
-    expect(within(row).getByText("acknowledged")).toBeTruthy();
+    expect(within(row).getByText("Unknown (acknowledged)")).toBeTruthy();
   });
 
   it("opens the incident detail drawer when an incident is clicked", () => {

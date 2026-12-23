@@ -5,40 +5,55 @@ import {
   type ClientKpiDashboardResponse,
 } from "../api/clientKpis";
 import { colors, radius, space } from "../tokens";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
+import {
+  formatNumber as formatIndianNumber,
+  formatPercentage,
+} from "../utils/formatting";
 
 type LoadState = "loading" | "success" | "error";
 
 function formatPercent(value: number | null): string {
-  return value === null ? "—" : `${value.toFixed(1)}%`;
+  return value === null ? "—" : formatPercentage(value / 100);
 }
 
 function formatNumber(value: number | null): string {
-  return value === null ? "—" : value.toLocaleString();
+  return value === null ? "—" : formatIndianNumber(value);
 }
 
-function getChange(current: number | null, previous: number | null): string {
+function getChange(
+  current: number | null,
+  previous: number | null,
+  t: TFunction,
+): string {
   if (current === null || previous === null) {
-    return "No comparison available";
+    return t("clientKpi.noComparison");
   }
 
   const difference = current - previous;
   const prefix = difference > 0 ? "+" : "";
 
-  return `${prefix}${difference.toFixed(1)} percentage points vs last month`;
+  return t("clientKpi.percentageChange", {
+    difference: `${prefix}${difference.toFixed(1)}`,
+  });
 }
 
 function getUnitsChange(
   current: number | null,
   previous: number | null,
+  t: TFunction,
 ): string {
   if (current === null || previous === null) {
-    return "No comparison available";
+    return t("clientKpi.noComparison");
   }
 
   const difference = current - previous;
   const prefix = difference > 0 ? "+" : "";
 
-  return `${prefix}${difference.toLocaleString()} vs previous 7 days`;
+  return t("clientKpi.unitsChange", {
+    difference: `${prefix}${formatIndianNumber(difference)}`,
+  });
 }
 
 const cardStyle: CSSProperties = {
@@ -76,6 +91,8 @@ const emptyStyle: CSSProperties = {
 };
 
 export default function ClientKpiTiles() {
+  const { t } = useTranslation();
+
   const [data, setData] = useState<ClientKpiDashboardResponse | null>(null);
   const [state, setState] = useState<LoadState>("loading");
   const [error, setError] = useState("");
@@ -93,11 +110,11 @@ export default function ClientKpiTiles() {
       setError(
         err instanceof ClientKpiApiError
           ? err.message
-          : "Unable to load client KPIs data.",
+          : t("clientKpi.loadError"),
       );
       setState("error");
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     let cancelled = false;
@@ -117,7 +134,7 @@ export default function ClientKpiTiles() {
         setError(
           err instanceof ClientKpiApiError
             ? err.message
-            : "Unable to load client KPIs data.",
+            : t("clientKpi.loadError"),
         );
         setState("error");
       }
@@ -128,17 +145,17 @@ export default function ClientKpiTiles() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [t]);
 
   if (state === "loading") {
     return (
       <section
-        aria-label="Client data readiness KPIs"
+        aria-label={t("clientKpi.accessibilityLabel")}
         aria-busy="true"
         style={{ ...cardStyle, marginBottom: space.lg }}
       >
         <p role="status" style={{ color: colors.text }}>
-          Loading client KPIs...
+          {t("clientKpi.loading")}
         </p>
       </section>
     );
@@ -147,7 +164,7 @@ export default function ClientKpiTiles() {
   if (state === "error") {
     return (
       <section
-        aria-label="Client data readiness KPIs"
+        aria-label={t("clientKpi.accessibilityLabel")}
         style={{ ...cardStyle, marginBottom: space.lg }}
       >
         <div
@@ -175,7 +192,7 @@ export default function ClientKpiTiles() {
             cursor: "pointer",
           }}
         >
-          Retry
+          {t("app.retry")}
         </button>
       </section>
     );
@@ -184,15 +201,15 @@ export default function ClientKpiTiles() {
   if (!data) {
     return (
       <section
-        aria-label="Client data readiness KPIs"
+        aria-label={t("clientKpi.accessibilityLabel")}
         style={{ ...cardStyle, marginBottom: space.lg }}
       >
         <p style={{ color: colors.textMuted }}>
-          No client KPI data available.
+          {t("clientKpi.noData")}
         </p>
 
         <button type="button" onClick={() => void loadData()}>
-          Retry
+          {t("app.retry")}
         </button>
       </section>
     );
@@ -214,7 +231,7 @@ export default function ClientKpiTiles() {
 
   return (
     <section
-      aria-label="Client data readiness KPIs"
+      aria-label={t("clientKpi.accessibilityLabel")}
       style={{ marginBottom: space.lg }}
     >
       <div style={{ marginBottom: space.md }}>
@@ -225,7 +242,7 @@ export default function ClientKpiTiles() {
             fontWeight: 700,
           }}
         >
-          Client Data Readiness Overview
+          {t("clientKpi.title")}
         </h2>
 
         <p
@@ -237,9 +254,7 @@ export default function ClientKpiTiles() {
             marginBottom: 0,
           }}
         >
-          Monitor stock availability, supplier delivery performance, and recent
-          sales trends to identify inventory risks and support timely business
-          decisions.
+          {t("clientKpi.description")}
         </p>
       </div>
 
@@ -255,9 +270,8 @@ export default function ClientKpiTiles() {
             color: colors.warning,
           }}
         >
-          <strong>Data quality warning:</strong>{" "}
-          {trust.message ??
-            "The latest client data is not trusted. KPI values may be incomplete or stale."}
+          <strong>{t("clientKpi.dataQualityWarning")}</strong>{" "}
+          {trust.message ?? t("clientKpi.untrustedData")}
         </div>
       )}
 
@@ -271,7 +285,7 @@ export default function ClientKpiTiles() {
       >
         {stockCover.status === "error" ? (
           <div style={cardStyle}>
-            <p style={labelStyle}>SKUs under 7 days stock cover</p>
+            <p style={labelStyle}>{t("clientKpi.stockCoverTitle")}</p>
 
             <p role="alert" style={errorStyle}>
               {stockCover.message}
@@ -291,7 +305,7 @@ export default function ClientKpiTiles() {
             }}
           >
             <span style={{ ...labelStyle, display: "block" }}>
-              SKUs under 7 days stock cover
+              {t("clientKpi.stockCoverTitle")}
             </span>
 
             <span
@@ -306,7 +320,7 @@ export default function ClientKpiTiles() {
 
             {stockCover.status === "empty" && (
               <span style={{ ...emptyStyle, display: "block" }}>
-                No SKUs need attention.
+                {t("clientKpi.noSkusNeedAttention")}
               </span>
             )}
 
@@ -318,20 +332,20 @@ export default function ClientKpiTiles() {
                 marginTop: space.md,
               }}
             >
-              {showSkus ? "Hide SKU list ▲" : "View SKU list ▼"}
+              {showSkus ? t("clientKpi.hideSkuList") : t("clientKpi.viewSkuList")}
             </span>
           </button>
         )}
 
         <div style={cardStyle}>
-          <p style={labelStyle}>Supplier on-time delivery</p>
+          <p style={labelStyle}>{t("clientKpi.supplierDelivery")}</p>
 
           {supplier.status === "error" ? (
             <p role="alert" style={errorStyle}>
               {supplier.message}
             </p>
           ) : supplier.status === "empty" ? (
-            <p style={emptyStyle}>No supplier data available.</p>
+            <p style={emptyStyle}>{t("clientKpi.noSupplierData")}</p>
           ) : (
             <>
               <div style={valueStyle}>
@@ -342,11 +356,12 @@ export default function ClientKpiTiles() {
                 {getChange(
                   supplierData?.this_month_percent ?? null,
                   supplierData?.last_month_percent ?? null,
+                  t,
                 )}
               </p>
 
               <p style={{ color: colors.textMuted, fontSize: 12 }}>
-                Last month:{" "}
+                {t("clientKpi.lastMonth")}:{" "}
                 {formatPercent(supplierData?.last_month_percent ?? null)}
               </p>
             </>
@@ -354,14 +369,14 @@ export default function ClientKpiTiles() {
         </div>
 
         <div style={cardStyle}>
-          <p style={labelStyle}>Units sold (last 7 days)</p>
+          <p style={labelStyle}>{t("clientKpi.unitsSold")}</p>
 
           {sales.status === "error" ? (
             <p role="alert" style={errorStyle}>
               {sales.message}
             </p>
           ) : sales.status === "empty" ? (
-            <p style={emptyStyle}>No sales data available.</p>
+            <p style={emptyStyle}>{t("clientKpi.noSalesData")}</p>
           ) : (
             <>
               <div style={valueStyle}>
@@ -372,11 +387,12 @@ export default function ClientKpiTiles() {
                 {getUnitsChange(
                   salesData?.last_7_days ?? null,
                   salesData?.previous_7_days ?? null,
+                  t,
                 )}
               </p>
 
               <p style={{ color: colors.textMuted, fontSize: 12 }}>
-                Previous 7 days:{" "}
+                {t("clientKpi.previous7Days")}:{" "}
                 {formatNumber(salesData?.previous_7_days ?? null)}
               </p>
             </>
@@ -393,12 +409,12 @@ export default function ClientKpiTiles() {
           }}
         >
           <h3 style={{ color: colors.text, marginTop: 0 }}>
-            SKUs with less than 7 days of stock cover
+            {t("clientKpi.skuListTitle")}
           </h3>
 
           {stockCoverData?.skus.length === 0 ? (
             <p style={{ color: colors.textMuted }}>
-              No SKUs are below 7 days of stock cover.
+              {t("clientKpi.noSkusBelowCover")}
             </p>
           ) : (
             <div style={{ overflowX: "auto" }}>
@@ -417,15 +433,15 @@ export default function ClientKpiTiles() {
                     </th>
 
                     <th style={{ textAlign: "left", padding: space.sm }}>
-                      Product name
+                      {t("clientKpi.productName")}
                     </th>
 
                     <th style={{ textAlign: "left", padding: space.sm }}>
-                      Warehouse
+                      {t("clientKpi.warehouse")}
                     </th>
 
                     <th style={{ textAlign: "right", padding: space.sm }}>
-                      Days cover
+                      {t("clientKpi.daysCover")}
                     </th>
                   </tr>
                 </thead>
@@ -442,7 +458,8 @@ export default function ClientKpiTiles() {
                       </td>
 
                       <td style={{ padding: space.sm, textAlign: "right" }}>
-                        {sku.days_of_cover} days
+                        {sku.days_of_cover} {" "}
+                        {t("clientKpi.days")}
                       </td>
                     </tr>
                   ))}

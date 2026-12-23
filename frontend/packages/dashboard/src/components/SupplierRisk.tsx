@@ -1,5 +1,6 @@
 import { Card, CardContent, CardHeader, CardTitle} from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { useTranslation } from "react-i18next";
 import { colors, radius, space } from "../tokens";
 import type { SupplierRiskItem } from "../types/dashboard";
 import Skeleton from "./Skeleton";
@@ -17,7 +18,7 @@ function SupplierRisk({
   error,
   onRetry,
 }: SupplierRiskProps) {
-
+  const { t } = useTranslation();
 
   if (loading) {
     return (
@@ -40,6 +41,7 @@ function SupplierRisk({
   if (error) {
     return (
       <div
+        role="alert"
         style={{
           background: colors.surface,
           borderRadius: radius.lg,
@@ -47,7 +49,7 @@ function SupplierRisk({
           color: colors.danger,
         }}
       >
-        <div>Failed to load supplier risk.</div>
+        <div>{t("supplierRisk.error")}</div>
 
         <Button
           type="button"
@@ -55,7 +57,7 @@ function SupplierRisk({
           onClick={onRetry}
           style={{ marginTop: space.md }}
         >
-          Retry
+          {t("common.retry")}
         </Button>
       </div>
     );
@@ -72,7 +74,7 @@ function SupplierRisk({
           color: colors.textMuted,
         }}
       >
-        No supplier risk data available.
+        {t("supplierRisk.empty")}
       </div>
     );
   }
@@ -91,23 +93,23 @@ function SupplierRisk({
 
   const getRiskLevel = (riskScore: number) => {
     if (riskScore >= 0.7) {
-      return "High";
+      return t("supplierRisk.high");
     }
 
     if (riskScore >= 0.4) {
-      return "Medium";
+      return t("supplierRisk.medium");
     }
 
-    return "Low";
+    return t("supplierRisk.low");
   };
 
   return (
     <Card className="w-full">
       <CardHeader>
-        <CardTitle>Supplier Risk Summary</CardTitle>
+        <CardTitle>{t("supplierRisk.title")}</CardTitle>
 
         <p className="text-sm text-muted-foreground">
-          Risk score and model confidence by supplier
+          {t("supplierRisk.description")}
         </p>
       </CardHeader>
 
@@ -135,13 +137,16 @@ function SupplierRisk({
                   style={{
                     display: "flex",
                     justifyContent: "space-between",
+                    gap: space.sm,
                     marginBottom: space.md,
+                    flexWrap: "wrap",
                   }}
                 >
                   <div
                     style={{
                       color: colors.textMuted,
                       fontWeight: 700,
+                      overflowWrap: "anywhere",
                     }}
                   >
                     {supplier.supplier}
@@ -154,14 +159,14 @@ function SupplierRisk({
                       fontWeight: 600,
                     }}
                   >
-                    {riskLevel} Risk
+                    {t("supplierRisk.riskLevel", { level: riskLevel })}
                   </div>
                 </div>
 
                 <div
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "1fr 1fr",
+                    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
                     gap: space.md,
                   }}
                 >
@@ -172,7 +177,7 @@ function SupplierRisk({
                         fontSize: 12,
                       }}
                     >
-                      Risk Score
+                      {t("supplierRisk.riskScore")}
                     </div>
 
                     <div
@@ -193,7 +198,7 @@ function SupplierRisk({
                         fontSize: 12,
                       }}
                     >
-                      Confidence
+                      {t("supplierRisk.confidence")}
                     </div>
 
                     <div
@@ -216,18 +221,19 @@ function SupplierRisk({
                       marginBottom: space.xs,
                     }}
                   >
-                    Sentiment
+                    {t("supplierRisk.sentiment")}
                   </div>
 
                   <div
                     style={{
                       display: "flex",
+                      flexWrap: "wrap",
                       gap: space.md,
                       fontSize: 12,
                     }}
                   >
                     <span style={{ color: colors.success }}>
-                      Positive{" "}
+                      {t("supplierRisk.positive")}{" "}
                       {(supplier.sentiment_breakdown.positive * 100).toFixed(
                         0,
                       )}
@@ -235,7 +241,7 @@ function SupplierRisk({
                     </span>
 
                     <span style={{ color: colors.danger }}>
-                      Negative{" "}
+                      {t("supplierRisk.negative")}{" "}
                       {(supplier.sentiment_breakdown.negative * 100).toFixed(
                         0,
                       )}
@@ -243,7 +249,7 @@ function SupplierRisk({
                     </span>
 
                     <span style={{ color: colors.textMuted }}>
-                      Neutral{" "}
+                      {t("supplierRisk.neutral")}{" "}
                       {(supplier.sentiment_breakdown.neutral * 100).toFixed(0)}
                       %
                     </span>

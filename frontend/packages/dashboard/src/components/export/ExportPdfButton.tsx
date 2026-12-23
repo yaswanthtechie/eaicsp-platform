@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { InventoryItem } from "../../types/forecast";
 import type {
     SupplierRiskItem,
@@ -38,6 +39,7 @@ const ExportPdfButton = ({
     filters,
     kpis,
 }: ExportPdfButtonProps) => {
+    const { t } = useTranslation();
     const [exporting, setExporting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -57,7 +59,7 @@ const ExportPdfButton = ({
                 kpis,
             });
         } catch {
-            setError("PDF export failed. Please try again.");
+            setError(t("exportPdf.error"));
         } finally {
             setExporting(false);
         }
@@ -73,7 +75,7 @@ const ExportPdfButton = ({
                 disabled={exporting}
                 aria-busy={exporting}
             >
-                {exporting ? "Exporting..." : "Export PDF"}
+                {exporting ? t("exportPdf.exporting") : t("exportPdf.button")}
             </Button>
 
             {error && (

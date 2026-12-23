@@ -30,7 +30,7 @@ describe("InventoryHeatmap", () => {
     ).toBeInTheDocument();
 
     expect(
-      screen.getByRole("button", { name: "Retry" })
+      screen.getByRole("button", { name: "Retry loading inventory heatmap" })
     ).toBeInTheDocument();
   });
 

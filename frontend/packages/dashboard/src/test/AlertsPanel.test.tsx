@@ -160,7 +160,7 @@ describe("AlertsPanel", () => {
 
     render(<AlertsPanel {...defaultProps} alerts={[testAlert]} />);
 
-    expect(screen.getByText("Critical")).toBeInTheDocument();
+    expect(screen.getByText("Critical", { selector: '[data-slot="badge"]' })).toBeInTheDocument();
   });
 
   it("displays the Warning severity badge", () => {
@@ -171,7 +171,7 @@ describe("AlertsPanel", () => {
 
     render(<AlertsPanel {...defaultProps} alerts={[testAlert]} />);
 
-    expect(screen.getByText("Warning")).toBeInTheDocument();
+    expect(screen.getByText("Warning", { selector: '[data-slot="badge"]' })).toBeInTheDocument();
   });
 
   it("displays the Info severity badge", () => {
@@ -182,7 +182,9 @@ describe("AlertsPanel", () => {
 
     render(<AlertsPanel {...defaultProps} alerts={[testAlert]} />);
 
-    expect(screen.getByText("Info")).toBeInTheDocument();
+    expect(
+      screen.getByText("Info", { selector: '[data-slot="badge"]' }),
+    ).toBeInTheDocument();
   });
 
   it("defaults missing severity to Info", () => {
@@ -193,7 +195,9 @@ describe("AlertsPanel", () => {
 
     render(<AlertsPanel {...defaultProps} alerts={[testAlert]} />);
 
-    expect(screen.getByText("Info")).toBeInTheDocument();
+    expect(
+      screen.getByText("Info", { selector: '[data-slot="badge"]' }),
+    ).toBeInTheDocument();
   });
 
   it("sorts Critical alerts before Warning and Info", () => {
@@ -222,9 +226,9 @@ describe("AlertsPanel", () => {
 
     render(<AlertsPanel {...defaultProps} alerts={alerts} />);
 
-    act(() => {
-      screen.getByRole("button", { name: "warning" }).click();
-    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Warning", pressed: false }),
+    );
 
     const alertItems = screen.getAllByRole("button", {
       name: /press enter to view details/i,
@@ -526,7 +530,7 @@ describe("AlertsPanel", () => {
 
       const text = liveRegion("polite").textContent ?? "";
 
-      expect(text).toMatch(/^30 new alerts\. Latest: warning alert: .*warning message 31\.$/);
+      expect(text).toMatch(/^30 new alerts\. Latest: Warning alert: .*warning message 31\.$/);
       expect(text.match(/alert:/g)).toHaveLength(1);
     });
 

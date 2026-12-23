@@ -1,6 +1,7 @@
 import { Component, type ReactNode } from "react";
 
 import { colors, radius, space } from "../tokens";
+import i18n from "../i18n";
 
 interface Props {
   children: ReactNode;
@@ -39,13 +40,13 @@ export default class ErrorBoundary extends Component<Props, State> {
             color: colors.text,
           }}
         >
-          <h2>Something went wrong</h2>
+          <h2>{i18n.t("errorBoundary.title")}</h2>
 
           <p style={{ color: colors.textMuted }}>
-            Unable to load this widget.
+            {i18n.t("errorBoundary.description")}
           </p>
 
-          <button onClick={this.handleRetry}>Retry</button>
+          <button onClick={this.handleRetry}>{i18n.t("app.retry")}</button>
         </div>
       );
     }

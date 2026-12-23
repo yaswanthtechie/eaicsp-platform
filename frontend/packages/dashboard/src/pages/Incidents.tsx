@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import type { Incident } from "../types/incident";
 import { formatProductLabel, formatWarehouseLabel } from "../api/inventory";
@@ -19,40 +21,40 @@ interface IncidentsProps {
 type StateFilter = "all" | "open" | "updated" | "resolved";
 type SeverityFilter = "all" | "high" | "medium" | "low";
 
-function getStateLabel(state: string): string {
+function getStateLabel(state: string, t:TFunction): string {
   switch (state) {
     case "open":
-      return "Open";
+      return t("incidents.states.open");
     case "updated":
-      return "Updated";
+      return t("incidents.states.updated");
     case "resolved":
-      return "Resolved";
+      return t("incidents.states.resolved");
     default:
-      return state;
+      return t("incidents.unknownValue", { value: state });
   }
 }
 
-function getSeverityLabel(severity: string): string {
+function getSeverityLabel(severity: string, t:TFunction): string {
   switch (severity) {
     case "high":
-      return "High";
+      return t("incidents.severities.high");
     case "medium":
-      return "Medium";
+      return t("incidents.severities.medium");
     case "low":
-      return "Low";
+      return t("incidents.severities.low");
     default:
-      return `Unknown (${severity})`;
+      return t("incidents.unknownValue", { value: severity });
   }
 }
 
-function getTypeLabel(type: string): string {
+function getTypeLabel(type: string, t:TFunction): string {
   switch (type) {
     case "spike":
-      return "Spike";
+      return t("incidents.types.spike");
     case "drop":
-      return "Drop";
+      return t("incidents.types.drop");
     default:
-      return `Unknown (${type})`;
+      return t("incidents.unknownValue", { value: type });
   }
 }
 
@@ -87,6 +89,8 @@ export default function Incidents({
   productNames,
   warehouseNames,
 }: IncidentsProps) {
+  const { t } = useTranslation();
+
   const [initialUrlState] = useState(() =>
     parseIncidentUrlState(window.location.search),
   );
@@ -354,6 +358,106 @@ export default function Incidents({
     flex: "1 1 150px",
   };
 
+  const summaryItems = [
+    { key: "total", label: t("incidents.summary.total"), count: totalIncidents },
+    { key: "open", label: t("incidents.summary.open"), count: openIncidents },
+    {
+      key: "updated",
+      label: t("incidents.summary.updated"),
+      count: updatedIncidents,
+    },
+    {
+      key: "resolved",
+      label: t("incidents.summary.resolved"),
+      count: resolvedIncidents,
+    },
+  ];
+
+  const tableHeadings = [
+    { key: "incident", label: t("incidents.table.incident") },
+    { key: "sku", label: t("incidents.table.sku") },
+    { key: "warehouse", label: t("incidents.table.warehouse") },
+    { key: "type", label: t("incidents.table.type") },
+    { key: "state", label: t("incidents.table.state") },
+    { key: "severity", label: t("incidents.table.severity") },
+    { key: "anomalyCount", label: t("incidents.table.anomalyCount") },
+    { key: "firstSeen", label: t("incidents.table.firstSeen") },
+    { key: "lastSeen", label: t("incidents.table.lastSeen") },
+  ];
+
+  const detailItems: { key: string; label: string; value: string }[] =
+    selectedIncident
+      ? [
+          {
+            key: "incidentId",
+            label: t("incidents.details.incidentId"),
+            value: selectedIncident.incident_id,
+          },
+          {
+            key: "sku",
+            label: t("incidents.details.sku"),
+            value: selectedIncident.sku_id
+              ? formatProductLabel(selectedIncident.sku_id, productNames)
+              : "—",
+          },
+          {
+            key: "warehouse",
+            label: t("incidents.details.warehouse"),
+            value: selectedIncident.warehouse_id
+              ? formatWarehouseLabel(
+                  selectedIncident.warehouse_id,
+                  warehouseNames,
+                )
+              : "—",
+          },
+          {
+            key: "warehouseId",
+            label: t("incidents.details.warehouseId"),
+            value: selectedIncident.warehouse_id ?? "—",
+          },
+          {
+            key: "type",
+            label: t("incidents.details.type"),
+            value: getTypeLabel(selectedIncident.type, t),
+          },
+          {
+            key: "state",
+            label: t("incidents.details.state"),
+            value: getStateLabel(selectedIncident.state, t),
+          },
+          {
+            key: "severity",
+            label: t("incidents.details.severity"),
+            value: getSeverityLabel(selectedIncident.severity, t),
+          },
+          {
+            key: "firstSeen",
+            label: t("incidents.details.firstSeen"),
+            value: selectedIncident.first_seen,
+          },
+          {
+            key: "lastSeen",
+            label: t("incidents.details.lastSeen"),
+            value: selectedIncident.last_seen,
+          },
+          {
+            key: "anomalyCount",
+            label: t("incidents.details.anomalyCount"),
+            value: String(selectedIncident.anomaly_count),
+          },
+          {
+            key: "lastEventId",
+            label: t("incidents.details.lastEventId"),
+            value: selectedIncident.event_id,
+          },
+          {
+            key: "lastEventTime",
+            label: t("incidents.details.lastEventTime"),
+            value: selectedIncident.occurred_at,
+          },
+        ]
+      : [];
+
   return (
     <main
       style={{
@@ -383,7 +487,7 @@ export default function Incidents({
               lineHeight: 1.2,
             }}
           >
-            Anomaly Incidents
+            {t("incidents.title")}
           </h1>
 
           <p
@@ -393,7 +497,7 @@ export default function Incidents({
               margin: `${space.sm}px 0 0`,
             }}
           >
-            Monitor grouped anomaly incidents and their latest status.
+            {t("incidents.description")}
           </p>
         </div>
 
@@ -410,12 +514,12 @@ export default function Incidents({
             fontSize: 14,
           }}
         >
-          ← Dashboard
+          {t("incidents.dashboard")}
         </Link>
       </header>
 
       <section
-        aria-label="Incident summary"
+        aria-label={t("incidents.summaryLabel")}
         style={{
           display: "flex",
           flexWrap: "wrap",
@@ -423,12 +527,7 @@ export default function Incidents({
           marginBottom: space.lg,
         }}
       >
-        {[
-          { label: "Total incidents", count: totalIncidents },
-          { label: "Open", count: openIncidents },
-          { label: "Updated", count: updatedIncidents },
-          { label: "Resolved", count: resolvedIncidents },
-        ].map((item) => (
+        {summaryItems.map((item) => (
           <div key={item.label} style={summaryCardStyle}>
             <p
               style={{
@@ -464,11 +563,11 @@ export default function Incidents({
           fontSize: 13,
         }}
       >
-        Live only: history not available yet
+        {t("incidents.liveOnly")}
       </div>
 
       <section
-        aria-label="Incident filters"
+        aria-label={t("incidents.filtersLabel")}
         style={{
           display: "flex",
           flexWrap: "wrap",
@@ -486,7 +585,7 @@ export default function Incidents({
               fontWeight: 500,
             }}
           >
-            Search
+            {t("incidents.search")}
           </span>
           <input
             type="text"
@@ -496,7 +595,7 @@ export default function Incidents({
               setSearchQuery(value);
               updateIncidentUrl({ search: value }, "replace");
             }}
-            placeholder="Search incidents..."
+            placeholder={t("incidents.searchPlaceholder")}
             style={{
               ...selectStyle,
               width: 220,
@@ -514,7 +613,7 @@ export default function Incidents({
               fontWeight: 500,
             }}
           >
-            State
+            {t("incidents.state")}
           </span>
           <select
             value={stateFilter}
@@ -525,10 +624,10 @@ export default function Incidents({
             }
             style={selectStyle}
           >
-            <option value="all">All states</option>
-            <option value="open">Open</option>
-            <option value="updated">Updated</option>
-            <option value="resolved">Resolved</option>
+            <option value="all">{t("incidents.allStates")}</option>
+            <option value="open">{t("incidents.states.open")}</option>
+            <option value="updated">{t("incidents.states.updated")}</option>
+            <option value="resolved">{t("incidents.states.resolved")}</option>
           </select>
         </label>
 
@@ -541,7 +640,7 @@ export default function Incidents({
               fontWeight: 500,
             }}
           >
-            Severity
+            {t("incidents.severity")}
           </span>
           <select
             value={severityFilter}
@@ -552,17 +651,17 @@ export default function Incidents({
             }
             style={selectStyle}
           >
-            <option value="all">All severities</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
+            <option value="all">{t("incidents.allSeverities")}</option>
+            <option value="high">{t("incidents.severities.high")}</option>
+            <option value="medium">{t("incidents.severities.medium")}</option>
+            <option value="low">{t("incidents.severities.low")}</option>
           </select>
         </label>
         <label>
           <span
             style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}
           >
-            Warehouse
+            {t("incidents.warehouse")}
           </span>
           <select
             value={warehouseFilter}
@@ -571,7 +670,7 @@ export default function Incidents({
             }
             style={selectStyle}
           >
-            <option value="All">All warehouses</option>
+            <option value="All">{t("incidents.allWarehouses")}</option>
             {[
               ...new Set(
                 incidents
@@ -595,7 +694,7 @@ export default function Incidents({
           <span
             style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}
           >
-            Start date
+            {t("incidents.startDate")}
           </span>
           <input
             type="date"
@@ -612,7 +711,7 @@ export default function Incidents({
           <span
             style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}
           >
-            End date
+            {t("incidents.endDate")}
           </span>
           <input
             type="date"
@@ -629,7 +728,7 @@ export default function Incidents({
           <span
             style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}
           >
-            Sort by
+            {t("incidents.sortBy")}
           </span>
           <select
             value={sortOrder}
@@ -640,16 +739,16 @@ export default function Incidents({
             }
             style={selectStyle}
           >
-            <option value="lastSeen-desc">Latest first</option>
-            <option value="lastSeen-asc">Oldest first</option>
-            <option value="severity-desc">Highest severity first</option>
-            <option value="severity-asc">Lowest severity first</option>
+            <option value="lastSeen-desc">{t("incidents.sort.latest")}</option>
+            <option value="lastSeen-asc">{t("incidents.sort.oldest")}</option>
+            <option value="severity-desc">{t("incidents.sort.highestSeverity")}</option>
+            <option value="severity-asc">{t("incidents.sort.lowestSeverity")}</option>
           </select>
         </label>
       </section>
 
       <section
-        aria-label="Incident list"
+        aria-label={t("incidents.listLabel")}
         style={{
           background: colors.surface,
           border: `1px solid ${colors.border}`,
@@ -666,19 +765,9 @@ export default function Incidents({
         >
           <thead>
             <tr>
-              {[
-                "Incident",
-                "SKU",
-                "Warehouse",
-                "Type",
-                "State",
-                "Severity",
-                "Anomaly count",
-                "First seen",
-                "Last seen",
-              ].map((heading) => (
-                <th key={heading} scope="col" style={headerCellStyle}>
-                  {heading}
+              {tableHeadings.map((heading) => (
+                <th key={heading.key} scope="col" style={headerCellStyle}>
+                  {heading.label}
                 </th>
               ))}
             </tr>
@@ -701,7 +790,9 @@ export default function Incidents({
                       font: "inherit",
                       fontWeight: 600,
                     }}
-                    aria-label={`View incident ${incident.incident_id}`}
+                    aria-label={t("incidents.viewIncident", {
+                      id: incident.incident_id,
+                    })}
                   >
                     {incident.incident_id}
                   </button>
@@ -730,15 +821,15 @@ export default function Incidents({
                     {incident.warehouse_id ?? "—"}
                   </span>
                 </td>
-                <td style={bodyCellStyle}>{getTypeLabel(incident.type)}</td>
+                <td style={bodyCellStyle}>{getTypeLabel(incident.type, t)}</td>
                 <td style={bodyCellStyle}>
                   <span style={badgeStyle(getStateColor(incident.state))}>
-                    {getStateLabel(incident.state)}
+                    {getStateLabel(incident.state, t)}
                   </span>
                 </td>
                 <td style={bodyCellStyle}>
                   <span style={badgeStyle(getSeverityColor(incident.severity))}>
-                    {getSeverityLabel(incident.severity)}
+                    {getSeverityLabel(incident.severity, t)}
                   </span>
                 </td>
                 <td style={bodyCellStyle}>{incident.anomaly_count}</td>
@@ -759,8 +850,8 @@ export default function Incidents({
             }}
           >
             {incidents.length === 0
-              ? "No incidents received yet."
-              : "No incidents match the selected filters or search."}
+              ? t("incidents.emptyInitial")
+              : t("incidents.emptyFiltered")}
           </p>
         )}
       </section>
@@ -772,7 +863,10 @@ export default function Incidents({
           fontSize: 13,
         }}
       >
-        Showing {sortedIncidents.length} of {incidents.length} incidents
+        {t("incidents.showingCount", {
+          shown: sortedIncidents.length,
+          total: incidents.length,
+        })}
       </p>
 
       {selectedIncident && (
@@ -807,20 +901,21 @@ export default function Incidents({
                 justifyContent: "space-between",
                 alignItems: "center",
                 gap: space.md,
+                flexWrap: "wrap",
               }}
             >
               <h2
                 id="incident-detail-title"
                 style={{ fontSize: 20, margin: 0 }}
               >
-                Incident Details
+                {t("incidents.detailsTitle")}
               </h2>
 
               <button
                 ref={closeButtonRef}
                 type="button"
                 onClick={closeIncident}
-                aria-label="Close incident details"
+                aria-label={t("incidents.closeDetails")}
                 style={{
                   background: colors.surface,
                   color: colors.text,
@@ -831,40 +926,14 @@ export default function Incidents({
                   fontSize: 14,
                 }}
               >
-                Close
+                {t("incidents.close")}
               </button>
             </div>
 
             <dl>
-              {[
-                ["Incident ID", selectedIncident.incident_id],
-                [
-                  "SKU",
-                  selectedIncident.sku_id
-                    ? formatProductLabel(selectedIncident.sku_id, productNames)
-                    : "—",
-                ],
-                [
-                  "Warehouse",
-                  selectedIncident.warehouse_id
-                    ? formatWarehouseLabel(
-                        selectedIncident.warehouse_id,
-                        warehouseNames,
-                      )
-                    : "—",
-                ],
-                ["Warehouse ID", selectedIncident.warehouse_id ?? "—"],
-                ["Type", getTypeLabel(selectedIncident.type)],
-                ["State", getStateLabel(selectedIncident.state)],
-                ["Severity", getSeverityLabel(selectedIncident.severity)],
-                ["First seen", selectedIncident.first_seen],
-                ["Last seen", selectedIncident.last_seen],
-                ["Anomaly count", String(selectedIncident.anomaly_count)],
-                ["Last event ID", selectedIncident.event_id],
-                ["Last event time", selectedIncident.occurred_at],
-              ].map(([label, value]) => (
+              {detailItems.map((item) => (
                 <div
-                  key={label}
+                  key={item.key}
                   style={{
                     padding: `${space.md}px 0`,
                     borderBottom: `1px solid ${colors.border}`,
@@ -876,7 +945,7 @@ export default function Incidents({
                       fontSize: 13,
                     }}
                   >
-                    {label}
+                    {item.label}
                   </dt>
                   <dd
                     style={{
@@ -885,7 +954,7 @@ export default function Incidents({
                       overflowWrap: "anywhere",
                     }}
                   >
-                    {value}
+                    {item.value}
                   </dd>
                 </div>
               ))}
@@ -908,10 +977,10 @@ export default function Incidents({
             padding: space.lg,
           }}
         >
-          <p>Incident "{selectedIncidentId}" was not found.</p>
+          <p>{t("incidents.notFound", { id: selectedIncidentId })}</p>
 
           <button type="button" onClick={closeIncident}>
-            Close
+            {t("incidents.close")}
           </button>
         </div>
       )}

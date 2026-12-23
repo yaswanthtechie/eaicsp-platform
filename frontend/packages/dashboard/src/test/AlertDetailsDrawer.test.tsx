@@ -209,7 +209,7 @@ describe("C6 - Alert Details Drawer", () => {
     const { dialog } = openAlert({ ...base, traceId: "trace-1", payload });
 
     const row = within(dialog).getByText("Top Features").parentElement;
-    expect(row).toHaveTextContent("Not available");
+    expect(row).toHaveTextContent("N/A");
     expect(dialog).not.toHaveTextContent("undefined");
   });
 

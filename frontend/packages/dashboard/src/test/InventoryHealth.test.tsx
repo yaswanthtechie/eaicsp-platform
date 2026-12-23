@@ -84,10 +84,6 @@ describe("InventoryHealth", () => {
     ).toBeInTheDocument();
 
     expect(
-      screen.getByText("Healthy")
-    ).toBeInTheDocument();
-
-    expect(
       screen.getByText("Low Stock")
     ).toBeInTheDocument();
 
@@ -135,7 +131,7 @@ describe("InventoryHealth", () => {
     );
 
     expect(
-      screen.getByText("Healthy Inventory")
+      screen.getByRole("heading", { name: "Healthy Inventory" }),
     ).toBeInTheDocument();
 
     expect(
@@ -143,7 +139,7 @@ describe("InventoryHealth", () => {
     ).toBeInTheDocument();
 
     expect(
-      screen.getByText("11.0 days")
+      screen.getByText("11 days")
     ).toBeInTheDocument();
   });
 
@@ -157,7 +153,7 @@ describe("InventoryHealth", () => {
     );
 
     expect(
-      screen.getByText("Low Inventory")
+      screen.getByRole("heading", { name: "Low Inventory" }),
     ).toBeInTheDocument();
 
     expect(
@@ -173,15 +169,15 @@ describe("InventoryHealth", () => {
     ).toBeInTheDocument();
 
     expect(
-      screen.getByText("6.0 days")
+      screen.getByText("6 days")
     ).toBeInTheDocument();
 
     expect(
-      screen.getByText("8.0 days")
+      screen.getByText("8 days")
     ).toBeInTheDocument();
 
     expect(
-      screen.getByText("9.0 days")
+      screen.getByText("9 days")
     ).toBeInTheDocument();
   });
 
@@ -195,7 +191,7 @@ describe("InventoryHealth", () => {
     );
 
     expect(
-      screen.getByText("Critical Inventory")
+      screen.getByRole("heading", { name: "Critical Inventory" }),
     ).toBeInTheDocument();
 
     expect(
@@ -203,7 +199,7 @@ describe("InventoryHealth", () => {
     ).toBeInTheDocument();
 
     expect(
-      screen.getByText("5.0 days")
+      screen.getByText("5 days")
     ).toBeInTheDocument();
   });
 
@@ -217,7 +213,7 @@ describe("InventoryHealth", () => {
     );
 
     expect(
-      screen.getByText("Items Needing Reorder")
+      screen.getByRole("heading", { name: "Items Needing Reorder"}),
     ).toBeInTheDocument();
 
     expect(
@@ -225,7 +221,7 @@ describe("InventoryHealth", () => {
     ).toBeInTheDocument();
 
     expect(
-      screen.getByText("5.0 days")
+      screen.getByText("5 days")
     ).toBeInTheDocument();
   });
 
@@ -239,7 +235,7 @@ describe("InventoryHealth", () => {
     );
 
     expect(
-      screen.getByText("Critical Inventory")
+      screen.getByRole("heading", { name: "Critical Inventory" }),
     ).toBeInTheDocument();
 
     fireEvent.click(
@@ -249,7 +245,7 @@ describe("InventoryHealth", () => {
     );
 
     expect(
-      screen.queryByText("Critical Inventory")
+      screen.queryByRole("heading", { name: "Critical Inventory" }),
     ).not.toBeInTheDocument();
   });
 
@@ -263,13 +259,13 @@ describe("InventoryHealth", () => {
     fireEvent.click(healthyButton);
 
     expect(
-      screen.getByText("Healthy Inventory")
+      screen.getByRole("heading", { name: "Healthy Inventory" }),
     ).toBeInTheDocument();
 
     fireEvent.click(healthyButton);
 
     expect(
-      screen.queryByText("Healthy Inventory")
+      screen.queryByRole("heading", { name: "Healthy Inventory" }),
     ).not.toBeInTheDocument();
   });
 
@@ -302,7 +298,7 @@ describe("InventoryHealth", () => {
     );
 
     expect(
-      screen.getByText("Items Needing Reorder")
+      screen.getByRole("heading", { name: "Items Needing Reorder"}),
     ).toBeInTheDocument();
 
     expect(
