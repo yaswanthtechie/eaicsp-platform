@@ -49,6 +49,7 @@ import numpy as np
 import pandas as pd
 
 from . import config
+from . import explanation as explain_shape
 from .sales_anomaly_tracking import safe_log_run
 
 log = logging.getLogger("stock_shrinkage")
@@ -93,6 +94,7 @@ FLAG_COLUMNS = [
     "gap",
     "gap_pct",
     "severity",
+    "explanation",
 ]
 
 REQUIRED = {
@@ -321,20 +323,27 @@ def check(inventory, sales, orders, start, end):
             result.above_expected += 1
 
         if is_flagged(gap, gap_pct):
+            row = {
+                "product_code": key[0],
+                "warehouse_code": key[1],
+                "start_date": start.date().isoformat(),
+                "end_date": end.date().isoformat(),
+                "start_on_hand": start_on_hand,
+                "received": units_received,
+                "sold": units_sold,
+                "expected": expected,
+                "actual": actual,
+                "gap": gap,
+                "gap_pct": round(gap_pct, 4),
+                "severity": severity(gap, gap_pct),
+            }
             flagged.append(
                 {
-                    "product_code": key[0],
-                    "warehouse_code": key[1],
-                    "start_date": start.date().isoformat(),
-                    "end_date": end.date().isoformat(),
-                    "start_on_hand": start_on_hand,
-                    "received": units_received,
-                    "sold": units_sold,
-                    "expected": expected,
-                    "actual": actual,
-                    "gap": gap,
-                    "gap_pct": round(gap_pct, 4),
-                    "severity": severity(gap, gap_pct),
+                    **row,
+                    # Why it fired (R16-K10), from the numbers above.
+                    "explanation": explain_shape.dumps(
+                        explain_shape.shrinkage_window(row)
+                    ),
                 }
             )
 
@@ -469,6 +478,7 @@ def incident_anomalies(flags):
             "gap_pct": flags["gap_pct"],
             "expected": flags["expected"],
             "actual": flags["actual"],
+            "explanation": flags["explanation"],
         }
     )
 
@@ -498,6 +508,7 @@ def track_incidents(
         dry_run=dry_run,
         settings=sales_incidents.shrinkage_settings(),
         family=sales_incidents.SHRINKAGE,
+        require_explanation=True,
     )
 
 

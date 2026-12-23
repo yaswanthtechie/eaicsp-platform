@@ -30,7 +30,13 @@ import numpy as np
 import pandas as pd
 
 from . import config
-from .sales_anomaly import _score_series, classify, explain, run_starts
+from .sales_anomaly import (
+    _score_series,
+    classify,
+    explain,
+    explanations,
+    run_starts,
+)
 from .scale_state import load_shard, peak_rss_mb, save_arrays, write_json_atomic
 
 log = logging.getLogger(__name__)
@@ -50,6 +56,7 @@ ANOMALY_FIELDS = (
     "direction",
     "run_start",
     "reason",
+    "explanation",
 )
 
 
@@ -65,8 +72,11 @@ def day_dates(days):
     return pd.to_datetime(np.asarray(days, dtype="int64"), unit="D")
 
 
-def _score(values, tail_start, version, calendar):
-    """expected, scale, z, direction, severity, run_start, reasons for a series."""
+def _score(values, tail_start, version, calendar, emit_from=0):
+    """
+    expected, scale, z, direction, severity, run_start, reasons and explanations
+    (JSON text, R16-K10) for a series.
+    """
 
     if version == "v1":
         expected, scale, z, weeks = _score_series(values)
@@ -74,6 +84,9 @@ def _score(values, tail_start, version, calendar):
         starts = run_starts(direction)
         flagged = np.flatnonzero(direction != "")
         reasons = np.full(len(values), "", dtype=object)
+        why = np.full(len(values), "", dtype=object)
+
+        fresh = flagged[flagged >= emit_from]  # only the new days get a JSON
 
         if len(flagged):
             reasons[flagged] = explain(
@@ -84,14 +97,26 @@ def _score(values, tail_start, version, calendar):
                 weeks[flagged],
             )
 
-        return expected, scale, z, direction, severity, starts, reasons
+        if len(fresh):
+            why[fresh] = explanations(
+                values[fresh],
+                expected[fresh],
+                scale[fresh],
+                z[fresh],
+                direction[fresh],
+                severity[fresh],
+                weeks[fresh],
+            )
 
-    from .sales_anomaly_v2 import _explain_v2, _score_series_v2
+        return expected, scale, z, direction, severity, starts, reasons, why
+
+    from .sales_anomaly_v2 import _explain_v2, _explanations_v2, _score_series_v2
 
     dates = day_dates(tail_start + np.arange(len(values)))
     result = _score_series_v2(values, dates, calendar)
     direction, severity = classify(values, result["expected"], result["z"])
     reasons = _explain_v2(values, result, direction)
+    fresh = np.where(np.arange(len(direction)) >= emit_from, direction, "")
 
     return (
         result["expected"],
@@ -101,6 +126,7 @@ def _score(values, tail_start, version, calendar):
         severity,
         run_starts(direction),
         reasons,
+        _explanations_v2(values, result, fresh, severity),
     )
 
 
@@ -114,7 +140,7 @@ def advance_series(prev, rows, warehouse, version, calendar):
     numbers on which the warehouse sent any row. Returns (state, emitted) with
     state = (tail, tail_start, n_days, eligible) and emitted = (days,
     quantity, expected, scale, score, direction, severity, run_start, reason,
-    scored_days) for the flagged new days.
+    explanation, scored_days) for the flagged new days.
     """
 
     if prev is None:
@@ -161,8 +187,8 @@ def advance_series(prev, rows, warehouse, version, calendar):
         return (values, tail_start, n_days, False), None
 
     emit_from = len(tail) if eligible else 0
-    expected, scale, z, direction, severity, starts, reasons = _score(
-        values, tail_start, version, calendar
+    expected, scale, z, direction, severity, starts, reasons, why = _score(
+        values, tail_start, version, calendar, emit_from
     )
     flagged = np.flatnonzero(direction != "")
     flagged = flagged[flagged >= emit_from]
@@ -178,6 +204,7 @@ def advance_series(prev, rows, warehouse, version, calendar):
         direction[flagged],
         starts[flagged],
         reasons[flagged],
+        why[flagged],
         scored_days,
     )
 
@@ -307,13 +334,13 @@ def score_shard(task):
         if found is None:
             continue
 
-        stats["days_scored"] += found[9]
+        stats["days_scored"] += found[10]
         stats["anomalies"] += len(found[0])
         count_found = len(found[0])
         emitted["product"].append(np.full(count_found, sku))
         emitted["warehouse"].append(np.full(count_found, wh))
 
-        for name, column in zip(ANOMALY_FIELDS[2:], found[:9], strict=True):
+        for name, column in zip(ANOMALY_FIELDS[2:], found[:10], strict=True):
             emitted[name].append(np.asarray(column))
 
     save_arrays(
@@ -336,6 +363,7 @@ def score_shard(task):
         out[name] = np.concatenate(parts) if parts else np.array([])
 
     out["reason"] = out["reason"].astype("U")
+    out["explanation"] = out["explanation"].astype("U")
     save_arrays(task["out_anomalies"], out)
 
     stats["seconds"] = round(time.perf_counter() - started, 3)

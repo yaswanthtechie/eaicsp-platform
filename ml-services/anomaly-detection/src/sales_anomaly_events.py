@@ -15,6 +15,8 @@ import re
 import uuid
 from datetime import UTC, date, datetime
 
+from . import explanation as explain_shape
+
 EVENT_TYPE = "anomaly.sales.detected"
 PRODUCER = "anomaly-detection-service"
 EVENT_VERSION = 1
@@ -79,6 +81,7 @@ def build_sales_anomaly_event(
     event_id=None,
     occurred_at=None,
     cause=None,
+    explanation=None,
 ):
     """
     Build one anomaly.sales.detected event.
@@ -89,6 +92,10 @@ def build_sales_anomaly_event(
     cause is optional (stockout_driven, demand_driven or unknown, set only for
     drops). When it is None or empty the field is left out, so events from
     before R16-K2 and events without inventory data look the same as before.
+
+    explanation is optional (R16-K10): why the anomaly fired, the object from
+    src/explanation.py (a JSON text from a results frame is accepted). When it
+    is None or empty the field is left out.
     """
 
     if not SKU_PATTERN.fullmatch(str(sku_id)):
@@ -119,6 +126,11 @@ def build_sales_anomaly_event(
             raise ValueError(f"cause must be one of {CAUSE_VALUES}.")
 
         payload["cause"] = cause
+
+    why = explain_shape.loads(explanation)
+
+    if why is not None:
+        payload["explanation"] = why
 
     return {
         "event_id": event_id or str(uuid.uuid4()),

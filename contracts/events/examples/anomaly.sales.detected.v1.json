@@ -12,6 +12,40 @@
     "actual_quantity": 0.0,
     "score": -3.1,
     "severity": "high",
-    "cause": "stockout_driven"
+    "cause": "stockout_driven",
+    "explanation": {
+      "context": {
+        "baseline": "same_weekday_median",
+        "baseline_weeks": 8,
+        "cause": "stockout_driven",
+        "detector": "sales_v1",
+        "direction": "drop",
+        "drop_min_expected": 15.0,
+        "on_hand_min": 0.0,
+        "scale": 16.7742,
+        "severity": "high",
+        "stockout_floor": 0.0,
+        "stockout_window_days": 1,
+        "threshold_source": "default",
+        "z_score": -3.1
+      },
+      "deviation": {
+        "unit": "pct",
+        "value": -100.0
+      },
+      "expected": 52.0,
+      "observed": 0.0,
+      "summary": "Sales drop: sold 0 vs about 52 expected (-100.0%, same weekday median of the last 8 weeks). Stockout driven: on hand fell to 0.",
+      "threshold_used": {
+        "metric": "share_of_expected",
+        "value": 0.2
+      },
+      "top_factors": [
+        {
+          "contribution": 1.0,
+          "name": "stockout"
+        }
+      ]
+    }
   }
 }

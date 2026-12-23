@@ -14,6 +14,7 @@ import re
 import uuid
 from datetime import UTC, datetime
 
+from . import explanation as explain_shape
 from .sales_anomaly_events import (
     SEVERITY_VALUES,
     SKU_PATTERN,
@@ -85,7 +86,7 @@ def make_incident_id(
     return "INC-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
-def incident_payload(
+def _incident_payload(
     *,
     incident_id,
     sku_id,
@@ -236,6 +237,23 @@ def incident_payload(
         **common,
         **(numbers if shrinkage else {}),
     }
+
+
+def incident_payload(*, explanation=None, **fields):
+    """
+    The validated payload of one anomaly.incident event (see _incident_payload
+    for the fields). explanation (R16-K10) is optional: why the incident's
+    latest day fired, the object from src/explanation.py. It is left out when it
+    is None, so events from before R16-K10 and callers without one look as they
+    did.
+    """
+
+    payload = _incident_payload(**fields)
+
+    if explanation is not None:
+        payload["explanation"] = explain_shape.validate(explanation)
+
+    return payload
 
 
 def _check_shrinkage_numbers(numbers):

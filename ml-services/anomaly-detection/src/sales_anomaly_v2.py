@@ -41,6 +41,7 @@ import numpy as np
 import pandas as pd
 
 from . import config
+from . import explanation as explain_shape
 from .festival_calendar import load_calendar
 from .sales_anomaly import (
     OUTPUT_COLUMNS,
@@ -184,6 +185,9 @@ def _score_series_v2(values, dates, calendar):
         "festival": festival,
         "lift": lift,
         "source": source,
+        # What the model multiplied: expected = baseline x yearly x lift.
+        "baseline": base_expected,
+        "yearly": yearly,
     }
 
 
@@ -206,6 +210,33 @@ def _explain_v2(quantity, result, direction):
             )
 
     return reasons
+
+
+def _explanations_v2(quantity, result, direction, severity, z_spike=None):
+    """The structured explanation per day (src/explanation.py, JSON text)."""
+
+    out = np.full(len(direction), "", dtype=object)
+
+    for i in np.flatnonzero(direction != ""):
+        out[i] = explain_shape.dumps(
+            explain_shape.sales_day(
+                direction=str(direction[i]),
+                quantity=quantity[i],
+                expected=result["expected"][i],
+                scale=result["scale"][i],
+                z=result["z"][i],
+                weeks=result["weeks"][i],
+                severity=str(severity[i]),
+                z_spike=z_spike,
+                festival=str(result["festival"][i]),
+                festival_lift=result["lift"][i],
+                lift_source=str(result["source"][i]),
+                baseline=result["baseline"][i],
+                yearly=result["yearly"][i],
+            )
+        )
+
+    return out
 
 
 def detect(df, fill_missing_as_zero=True, z_spike=None, calendar=None):
@@ -275,6 +306,9 @@ def detect(df, fill_missing_as_zero=True, z_spike=None, calendar=None):
                     "direction": direction,
                     "run_start": run_starts(direction),
                     "reason": _explain_v2(quantity, result, direction),
+                    "explanation": _explanations_v2(
+                        quantity, result, direction, severity, z_spike
+                    ),
                     "festival": result["festival"],
                     "festival_lift": result["lift"],
                     "lift_source": result["source"],
