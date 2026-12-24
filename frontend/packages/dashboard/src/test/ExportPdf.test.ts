@@ -139,7 +139,9 @@ describe("exportDashboardPdf", () => {
         );
 
         expect(textMock).toHaveBeenCalledWith(
-            ["Kestrel Sticky Notes - Pack of 10 1 (SKU-000001) | Bangalore Warehouse (WH-BLR-01) | Qty: 100"],
+            [
+                "Kestrel Sticky Notes - Pack of 10 1 (SKU-000001) | Bangalore Warehouse (WH-BLR-01) | Quantity: 100",
+            ],
             20,
             190
         );

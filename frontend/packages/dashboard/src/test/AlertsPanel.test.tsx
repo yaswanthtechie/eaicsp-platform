@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import i18n from "../i18n";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 import AlertsPanel from "../components/AlertsPanel";
@@ -116,6 +117,48 @@ describe("AlertsPanel", () => {
     expect(screen.getByText("Product ABC is running low.")).toBeInTheDocument();
   });
 
+  it("translates live WebSocket alert titles and messages into Hindi", async () => {
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("hi");
+      });
+
+      const liveAlert = getMockAlert();
+
+      render(
+        <AlertsPanel
+          {...defaultProps}
+          alerts={[liveAlert]}
+          productNames={{ "SKU-000123": "Product ABC" }}
+          warehouseNames={{ "WH-BLR-01": "Bengaluru Warehouse" }}
+        />,
+      );
+
+      expect(
+        screen.getByText(i18n.t("alerts.titles.lowStock")),
+      ).toBeInTheDocument();
+
+      expect(
+        screen.getByText(
+          i18n.t("alerts.messages.lowStockWithReorderPoint", {
+            sku: "Product ABC",
+            warehouse: "Bengaluru Warehouse",
+            quantity: 35,
+            reorderPoint: 15,
+          }),
+        ),
+      ).toBeInTheDocument();
+
+      expect(
+        screen.queryByText("Low Stock Item Alert"),
+      ).not.toBeInTheDocument();
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+    }
+  });
+
   it("shows forecast change alert", () => {
     const forecastAlert: AlertMessage = {
       ...alert,
@@ -160,7 +203,7 @@ describe("AlertsPanel", () => {
 
     render(<AlertsPanel {...defaultProps} alerts={[testAlert]} />);
 
-    expect(screen.getByText("Critical")).toBeInTheDocument();
+    expect(screen.getByText("Critical", { selector: '[data-slot="badge"]' })).toBeInTheDocument();
   });
 
   it("displays the Warning severity badge", () => {
@@ -171,7 +214,7 @@ describe("AlertsPanel", () => {
 
     render(<AlertsPanel {...defaultProps} alerts={[testAlert]} />);
 
-    expect(screen.getByText("Warning")).toBeInTheDocument();
+    expect(screen.getByText("Warning", { selector: '[data-slot="badge"]' })).toBeInTheDocument();
   });
 
   it("displays the Info severity badge", () => {
@@ -182,7 +225,9 @@ describe("AlertsPanel", () => {
 
     render(<AlertsPanel {...defaultProps} alerts={[testAlert]} />);
 
-    expect(screen.getByText("Info")).toBeInTheDocument();
+    expect(
+      screen.getByText("Info", { selector: '[data-slot="badge"]' }),
+    ).toBeInTheDocument();
   });
 
   it("defaults missing severity to Info", () => {
@@ -193,7 +238,9 @@ describe("AlertsPanel", () => {
 
     render(<AlertsPanel {...defaultProps} alerts={[testAlert]} />);
 
-    expect(screen.getByText("Info")).toBeInTheDocument();
+    expect(
+      screen.getByText("Info", { selector: '[data-slot="badge"]' }),
+    ).toBeInTheDocument();
   });
 
   it("sorts Critical alerts before Warning and Info", () => {
@@ -222,9 +269,9 @@ describe("AlertsPanel", () => {
 
     render(<AlertsPanel {...defaultProps} alerts={alerts} />);
 
-    act(() => {
-      screen.getByRole("button", { name: "warning" }).click();
-    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Warning", pressed: false }),
+    );
 
     const alertItems = screen.getAllByRole("button", {
       name: /press enter to view details/i,
@@ -243,7 +290,7 @@ describe("AlertsPanel", () => {
         title: `Virtual Alert ${index}`,
         message: `Synthetic alert ${index}`,
         timestamp: new Date(
-        Date.UTC(2026, 9, 15, 0, 0, index),
+          Date.UTC(2026, 9, 15, 0, 0, index),
         ).toISOString(),
       }),
     );
@@ -259,8 +306,18 @@ describe("AlertsPanel", () => {
 
     expect(
       screen.getByRole("button", {
-        name: /Virtual Alert 0/,
+        name: /Synthetic alert 0.*press enter to view details/i,
       }),
+    ).toBeInTheDocument();
+
+    expect(
+      screen.queryByRole("button", {
+        name: /Synthetic alert 9999.*press enter to view details/i,
+      }),
+    ).not.toBeInTheDocument();
+
+    expect(
+      screen.getByText("Showing 10,000 of 10,000 alerts"),
     ).toBeInTheDocument();
   });
 
@@ -526,7 +583,7 @@ describe("AlertsPanel", () => {
 
       const text = liveRegion("polite").textContent ?? "";
 
-      expect(text).toMatch(/^30 new alerts\. Latest: warning alert: .*warning message 31\.$/);
+      expect(text).toMatch(/^30 new alerts\. Latest: Warning alert: .*warning message 31\.$/);
       expect(text.match(/alert:/g)).toHaveLength(1);
     });
 
@@ -584,12 +641,37 @@ describe("AlertsPanel", () => {
     expect(alertButton).toHaveFocus();
   });
 
-  it("has no accessibility violations", async () => {
+  it("has no accessibility violations in English", async () => {
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
+
     const { container } = render(<AlertsPanel {...defaultProps} />);
 
     const results = await axe(container);
 
     expect(results.violations).toEqual([]);
+    expect(document.documentElement).toHaveAttribute("lang", "en");
+  });
+
+  it("has no accessibility violations in Hindi", async () => {
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("hi");
+      });
+
+      expect(document.documentElement).toHaveAttribute("lang", "hi");
+
+      const { container } = render(<AlertsPanel {...defaultProps} />);
+
+      const results = await axe(container);
+
+      expect(results.violations).toEqual([]);
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+    }
   });
 
   it("announces a critical alert that arrives when an ETA update replaces the top card", () => {

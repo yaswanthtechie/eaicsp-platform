@@ -5,10 +5,19 @@ import type {
     SupplierRiskItem,
 } from "../types/dashboard";
 import { exportDashboardCsv } from "../utils/exportCsv";
+import i18n from "../i18n";
+import {
+    formatNumber,
+    formatPercentage,
+} from "../utils/formatting";
+
+const initialLanguage = i18n.language;
 
 describe("exportDashboardCsv", () => {
-    afterEach(() => {
+    afterEach(async() => {
         vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+        await i18n.changeLanguage(initialLanguage);
     });
 
     it("creates and downloads the inventory CSV file", async () => {
@@ -230,7 +239,7 @@ describe("exportDashboardCsv", () => {
         expect(csv).toContain("'@SUM(A1:A2)");
     });
 
-    it("exports supplier data", async () => {
+    it("exports supplier data with percentage formatting", async () => {
         const suppliers: SupplierRiskItem[] = [
             {
                 supplier: "Big Basket",
@@ -261,14 +270,28 @@ describe("exportDashboardCsv", () => {
 
         expect(link.download).toBe("suppliers-export.csv");
         expect(csv).toContain(
-            "Supplier,Risk Score,Confidence,Positive Sentiment,Negative Sentiment,Neutral Sentiment"
+            [
+                i18n.t("export.supplier"),
+                i18n.t("export.riskScore"),
+                i18n.t("export.confidence"),
+                i18n.t("export.positiveSentiment"),
+                i18n.t("export.negativeSentiment"),
+                i18n.t("export.neutralSentiment"),
+            ].join(","),
         );
         expect(csv).toContain(
-            "Big Basket,0.81,0.94,0.1,0.7,0.2"
+            [
+                "Big Basket",
+                formatPercentage(0.81),
+                formatPercentage(0.94),
+                formatPercentage(0.1),
+                formatPercentage(0.7),
+                formatPercentage(0.2),
+            ].join(","),
         );
     });
 
-    it("exports shipment data", async () => {
+    it("exports shipment data with translated labels", async () => {
         const shipments: ShipmentStatus = {
             total: 150,
             pending: 20,
@@ -294,13 +317,136 @@ describe("exportDashboardCsv", () => {
         const csv = await blob.text();
 
         expect(link.download).toBe("shipments-export.csv");
-        expect(csv).toContain("Metric,Value");
-        expect(csv).toContain("Total Shipments,150");
-        expect(csv).toContain("Pending,20");
-        expect(csv).toContain("In Transit,28");
-        expect(csv).toContain("Delivered,82");
-        expect(csv).toContain("Delayed,10");
-        expect(csv).toContain("Cancelled,10");
+        expect(csv).toContain(
+            `${i18n.t("export.metric")},${i18n.t("export.value")}`,
+        );
+        expect(csv).toContain(
+            `${i18n.t("export.totalShipments")},${formatNumber(150)}`,
+        );
+        expect(csv).toContain(
+            `${i18n.t("export.pending")},${formatNumber(20)}`,
+        );
+        expect(csv).toContain(
+            `${i18n.t("export.inTransit")},${formatNumber(28)}`,
+        );
+        expect(csv).toContain(
+            `${i18n.t("export.delivered")},${formatNumber(82)}`,
+        );
+        expect(csv).toContain(
+            `${i18n.t("export.delayed")},${formatNumber(10)}`,
+        );
+        expect(csv).toContain(
+            `${i18n.t("export.cancelled")},${formatNumber(10)}`,
+        );
+    });
+
+    it("uses Hindi translations and Indian number formatting", async () => {
+        await i18n.changeLanguage("hi");
+
+        const inventory: InventoryItem[] = [
+            {
+                sku_id: "SKU-000001",
+                product_name: "Widget",
+                category: "Stationery",
+                warehouse_id: "WH-BLR-01",
+                quantity_on_hand: 1234567,
+                reorder_point: 20000,
+                needs_reorder: true,
+                avg_daily_demand: 1234.5,
+            },
+        ];
+
+        const createObjectURL = vi.fn();
+
+        vi.stubGlobal("URL", {
+            createObjectURL,
+            revokeObjectURL: vi.fn(),
+        });
+
+        const link = document.createElement("a");
+        vi.spyOn(document, "createElement").mockReturnValue(link);
+
+        exportDashboardCsv("inventory", inventory);
+
+        const blob = createObjectURL.mock.calls[0][0] as Blob;
+        const csv = await blob.text();
+        const headers = csv.split("\n")[0];
+
+        expect(headers).toBe(
+            [
+                "export.sku",
+                "export.product",
+                "export.category",
+                "export.warehouse",
+                "export.quantityOnHand",
+                "export.reorderPoint",
+                "export.needsReorder",
+                "export.averageDailyDemand",
+            ]
+                .map((key) => i18n.t(key))
+                .join(","),
+        );
+
+        expect(csv).toContain(formatNumber(1234567));
+        expect(csv).toContain(formatNumber(20000));
+        expect(csv).toContain(formatNumber(1234.5));
+        expect(csv).toContain(i18n.t("common.yes"));
+    });
+
+    it("uses Hindi translations and percentage formatting for supplier exports", async () => {
+        await i18n.changeLanguage("hi");
+
+        const suppliers: SupplierRiskItem[] = [
+            {
+                supplier: "Big Basket",
+                risk_score: 0.81,
+                confidence: 0.94,
+                sentiment_breakdown: {
+                    positive: 0.1,
+                    negative: 0.7,
+                    neutral: 0.2,
+                },
+            },
+        ];
+
+        const createObjectURL = vi.fn();
+
+        vi.stubGlobal("URL", {
+            createObjectURL,
+            revokeObjectURL: vi.fn(),
+        });
+
+        const link = document.createElement("a");
+        vi.spyOn(document, "createElement").mockReturnValue(link);
+
+        exportDashboardCsv("suppliers", suppliers);
+
+        const blob = createObjectURL.mock.calls[0][0] as Blob;
+        const csv = await blob.text();
+
+        expect(csv.split("\n")[0]).toBe(
+            [
+                "export.supplier",
+                "export.riskScore",
+                "export.confidence",
+                "export.positiveSentiment",
+                "export.negativeSentiment",
+                "export.neutralSentiment",
+            ]
+                .map((key) => i18n.t(key))
+                .join(","),
+        );
+
+        expect(csv).toContain(
+            [
+                "Big Basket",
+                formatPercentage(0.81),
+                formatPercentage(0.94),
+                formatPercentage(0.1),
+                formatPercentage(0.7),
+                formatPercentage(0.2),
+            ].join(","),
+        );
     });
 
     it("does not prefix negative numbers", async () => {
@@ -335,9 +481,8 @@ describe("exportDashboardCsv", () => {
         const csv = await createObjectURL.mock.calls[0][0].text();
 
         expect(csv).toContain(",-5,");
-        expect(csv).not.toContain("'-5");
+        expect(csv).not.toContain(",'-5,");
     });
-
 
     it("exports product and warehouse names along with their IDs", async () => {
         const inventory: InventoryItem[] = [

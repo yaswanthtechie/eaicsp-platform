@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import { formatProductLabel, formatWarehouseLabel } from "../api/inventory";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import i18n from "../i18n";
 import { List, type RowComponentProps } from "react-window";
 import { colors, radius, space } from "../tokens";
 import type { AlertMessage } from "../types/forecast";
@@ -23,6 +25,11 @@ import {
   parseAlertUrlState,
   updateAlertUrl,
 } from "../utils/dashboardUrlState";
+import {
+  formatDateTime,
+  formatTime,
+  formatNumber,
+} from "../utils/formatting";
 
 interface AlertsPanelProps {
   alerts: AlertMessage[];
@@ -118,31 +125,25 @@ const EVENT_PAYLOAD_FIELDS: Record<string, string[]> = {
 };
 
 function formatFieldLabel(key: string): string {
-  return key
+  const fallback =  key
     .replace(/_/g, " ")
     .replace(/\b\w/g, (character) => character.toUpperCase());
+
+  return i18n.t(`alerts.payloadFields.${key}`, {
+    defaultValue: fallback,
+  });
 }
 
 function formatFieldValue(value: unknown): string {
   if (value === undefined || value === null || value === "") {
-    return "Not available";
+    return i18n.t("common.notAvailable");
   }
 
   if (typeof value === "object") {
-    return JSON.stringify(value, null, 2) ?? "Not available";
+    return JSON.stringify(value, null, 2) ?? i18n.t("common.notAvailable");
   }
 
   return String(value);
-}
-
-function formatDateTime(timestamp: string | undefined): string {
-  if (!timestamp) {
-    return "Not available";
-  }
-
-  const date = new Date(timestamp);
-
-  return Number.isNaN(date.getTime()) ? "Not available" : date.toLocaleString();
 }
 
 function formatAlertMessage(
@@ -150,27 +151,132 @@ function formatAlertMessage(
   productNames: Record<string, string>,
   warehouseNames: Record<string, string>,
 ): string {
-  let message = alert.message;
   const payload = alert.payload ?? {};
 
-  const skuId = payload.sku_id;
-  const warehouseId = payload.warehouse_id;
+  const getText = (key: string, fallback = "Unknown"): string => {
+    const value = payload[key];
+    return typeof value === "string" && value.length > 0
+      ? value
+      : fallback;
+  };
 
-  if (typeof skuId === "string" && productNames[skuId]) {
+  const getNumeric = (key: string): number | undefined => {
+    const value = payload[key];
+    return typeof value === "number" && Number.isFinite(value)
+      ? value
+      : undefined;
+  };
+
+  const sku = getText("sku_id");
+  const warehouse = getText("warehouse_id");
+
+  const values = {
+    sku:
+      productNames[sku] ??
+      formatProductLabel(sku, productNames),
+    warehouse:
+      warehouseNames[warehouse] ??
+      formatWarehouseLabel(warehouse, warehouseNames),
+    quantity: getNumeric("quantity_on_hand"),
+    reorderPoint: getNumeric("reorder_point"),
+    supplier: getText("supplier"),
+    newTier: getText("new_tier"),
+    shipmentId: getText("shipment_id"),
+    etaDays: getNumeric("eta_days"),
+    runId: getText("run_id"),
+    status: getText("status"),
+  };
+
+  const translations: Record<string, () => string> = {
+    "inventory.stock.low": () =>
+      i18n.t(
+        values.reorderPoint === undefined
+          ? "alerts.messages.lowStock"
+          : "alerts.messages.lowStockWithReorderPoint",
+        {
+          ...values,
+          quantity: values.quantity ?? i18n.t("common.notAvailable"),
+          reorderPoint: values.reorderPoint,
+        },
+      ),
+
+    "iot.anomaly.detected": () =>
+      i18n.t("alerts.messages.coldChainAnomaly", {
+        warehouse: values.warehouse,
+      }),
+
+    "supplierrisk.score.changed": () =>
+      i18n.t("alerts.messages.supplierRiskChange", {
+        supplier: values.supplier,
+        newTier: values.newTier,
+      }),
+
+    "eta.shipment.predicted": () =>
+      i18n.t(
+        values.etaDays === undefined
+          ? "alerts.messages.shipmentEta"
+          : "alerts.messages.shipmentEtaWithDays",
+        {
+          shipmentId: values.shipmentId,
+          etaDays: values.etaDays,
+        },
+      ),
+
+    "forecast.batch.completed": () =>
+      i18n.t("alerts.messages.forecastBatchCompleted", {
+        runId: values.runId,
+        status: values.status,
+      }),
+
+    "data.pipeline.completed": () =>
+      i18n.t("alerts.messages.dataPipelineCompleted", {
+        runId: values.runId,
+        status: values.status,
+      }),
+  };
+
+  const translate = translations[alert.eventType ?? ""];
+
+  if (translate) {
+    return translate();
+  }
+
+  let message = alert.message;
+
+  if (typeof payload.skuId === "string" && productNames[payload.skuId]) {
     message = message.replaceAll(
-      skuId,
-      formatProductLabel(skuId, productNames),
+      payload.skuId,
+      formatProductLabel(payload.skuId, productNames),
     );
   }
 
-  if (typeof warehouseId === "string" && warehouseNames[warehouseId]) {
+  if (typeof payload.warehouseId === "string" && warehouseNames[payload.warehouseId]) {
     message = message.replaceAll(
-      warehouseId,
-      formatWarehouseLabel(warehouseId, warehouseNames),
+      payload.warehouseId,
+      formatWarehouseLabel(payload.warehouseId, warehouseNames),
     );
   }
 
   return message;
+}
+
+function getTitle(alert: AlertMessage): string {
+  const titleKeys: Record<string, string> = {
+    "low-stock": "alerts.titles.lowStock",
+    "forecast-change": "alerts.titles.forecastChange",
+    "cold-chain-anomaly": "alerts.titles.coldChainAnomaly",
+    "supplier-risk-change": "alerts.titles.supplierRiskChange",
+    "shipment-eta-update": "alerts.titles.shipmentEtaUpdate",
+    "forecast-batch-completed": "alerts.titles.forecastBatchCompleted",
+    "data-pipeline-completed": "alerts.titles.dataPipelineCompleted",
+    system: "alerts.titles.systemStatus",
+  };
+
+  const titleKey = titleKeys[alert.type];
+
+  return titleKey
+    ? i18n.t(titleKey)
+    :  alert.title || i18n.t("alerts.titles.systemStatus");
 }
 
 function normalizeSeverity(
@@ -188,41 +294,29 @@ function normalizeSeverity(
   return "info";
 }
 
-function getTitle(alert: AlertMessage): string {
-  if (alert.title) return alert.title;
-  if (alert.type === "low-stock") return "Low Stock Item Alert";
-  if (alert.type === "forecast-change") return "Forecast Change";
-  if (alert.type === "cold-chain-anomaly") return "Cold-Chain Anomaly";
-  if (alert.type === "supplier-risk-change") return "Supplier Risk Change";
-  if (alert.type === "shipment-eta-update") return "Shipment ETA Update";
-  if (alert.type === "forecast-batch-completed") return "Forecast Batch Done";
-  if (alert.type === "data-pipeline-completed") return "Data Ingestion Sync";
-  return "System Status";
-}
-
 function getAlertSeverityBadge(severity: AlertMessage["severity"]) {
   switch (normalizeSeverity(severity)) {
     case "critical":
       return {
-        label: "Critical",
+        label: i18n.t("alerts.severity.critical"),
         icon: ShieldAlert,
         color: colors.danger,
       };
     case "warning":
       return {
-        label: "Warning",
+        label: i18n.t("alerts.severity.warning"),
         icon: AlertTriangle,
         color: colors.warning,
       };
     case "success":
       return {
-        label: "Success",
+        label: i18n.t("alerts.severity.success"),
         icon: CheckCircle2,
         color: colors.success,
       };
     default:
       return {
-        label: "Info",
+        label: i18n.t("alerts.severity.info"),
         icon: Info,
         color: colors.info,
       };
@@ -238,6 +332,8 @@ function AlertPayloadDetails({
   productNames: Record<string, string>;
   warehouseNames: Record<string, string>;
 }) {
+  const { t } = useTranslation();
+
   const eventType = alert.eventType ?? "";
   const payload = alert.payload ?? {};
 
@@ -251,7 +347,7 @@ function AlertPayloadDetails({
 
   if (displayedFields.length === 0) {
     return (
-      <p style={{ color: colors.textMuted }}>No event details available.</p>
+      <p style={{ color: colors.textMuted }}>{t("alerts.noEventDetails")}</p>
     );
   }
 
@@ -315,6 +411,7 @@ function AlertAnnouncer({
   productNames = EMPTY_NAMES,
   warehouseNames = EMPTY_NAMES,
 }: AlertAnnouncerProps) {
+  const { t } = useTranslation();
   const [criticalText, setCriticalText] = useState("");
   const [politeText, setPoliteText] = useState("");
   const seenIds = useRef(new Set(alerts.map((alert) => alert.id)));
@@ -381,16 +478,23 @@ function AlertAnnouncer({
     };
 
     const describe = (alert: AlertMessage) =>
-      `${normalizeSeverity(alert.severity)} alert: ${getTitle(alert)}. ${formatAlertMessage(
-        alert,
-        names.current.productNames,
-        names.current.warehouseNames,
-      )}`;
+      t("alerts.announcement", {
+        severity: t(`alerts.severity.${normalizeSeverity(alert.severity)}`),
+        title: getTitle(alert),
+        message: formatAlertMessage(
+          alert,
+          names.current.productNames,
+          names.current.warehouseNames,
+        ),
+      });
 
     const summarize = (count: number, latest: AlertMessage) =>
       count === 1
         ? describe(latest)
-        : `${count} new alerts. Latest: ${describe(latest)}`;
+        : t("alerts.newAlertsSummary", {
+            count: formatNumber(count),
+            latest: describe(latest),
+          });
 
     // Clear first, then write, so identical text is still a change that gets read.
     const announce = (setText: (text: string) => void, text: string) => {
@@ -435,7 +539,7 @@ function AlertAnnouncer({
       politeScheduled.current = true;
       later(flush, wait);
     }
-  }, [alerts]);
+  }, [alerts, t]);
 
   return (
     <>
@@ -468,6 +572,7 @@ function AlertRow({
   fadingAlertIds,
   onOpen,
 }: RowComponentProps<AlertRowProps>) {
+  const { t } = useTranslation();
   const alert = items[index];
   const isFading = fadingAlertIds.has(alert.id);
 
@@ -517,7 +622,10 @@ function AlertRow({
           type="button"
           tabIndex={isFading ? -1 : 0}
           aria-haspopup="dialog"
-          aria-label={`${getTitle(alert)}: ${displayMessage}. Press Enter to view details`}
+          aria-label={t("alerts.viewDetailsAria", {
+            title: getTitle(alert),
+            message: displayMessage,
+          })}
           onClick={(event) => onOpen(alert, event.currentTarget)}
           style={{
             display: "block",
@@ -573,7 +681,7 @@ function AlertRow({
               fontSize: "12px",
             }}
           >
-            {new Date(alert.timestamp).toLocaleTimeString("en-GB")}
+            {formatTime(alert.timestamp)}
           </span>
         </button>
       </div>
@@ -591,6 +699,8 @@ function AlertsPanelBody({
   productNames = EMPTY_NAMES,
   warehouseNames = EMPTY_NAMES,
 }: AlertsPanelProps) {
+  const { t } = useTranslation();
+
   const [severityFilter, setSeverityFilter] = useState<
   "all" | "critical" | "warning" | "info"
 >(() => parseAlertUrlState(window.location.search).alertSeverity);
@@ -769,6 +879,13 @@ function AlertsPanelBody({
     selectedAlert?.severity ?? "info",
   );
 
+  const filterOptions = [
+    { value: "all", label: t("alerts.filters.all") },
+    { value: "critical", label: t("alerts.severity.critical") },
+    { value: "warning", label: t("alerts.severity.warning") },
+    { value: "info", label: t("alerts.severity.info") },
+  ] as const;
+
   return (
     <>
       {/* Show paused status in all disconnected states, not just the alerts card. */}
@@ -787,7 +904,7 @@ function AlertsPanelBody({
             border: `1px solid ${colors.warning}`,
           }}
         >
-          Live updates paused
+          {t("alerts.liveUpdatesPaused")}
         </p>
       )}
 
@@ -795,7 +912,7 @@ function AlertsPanelBody({
         <div
           role="status"
           aria-busy="true"
-          aria-label="Loading live alerts"
+          aria-label={t("alerts.loadingLiveAlerts")}
           style={{
             background: colors.surface,
             padding: space.md,
@@ -837,7 +954,7 @@ function AlertsPanelBody({
               marginBottom: space.sm,
             }}
           >
-            Unable to connect to the alerts service.
+            {t("alerts.connectionErrorTitle")}
           </h2>
 
           <p
@@ -846,7 +963,7 @@ function AlertsPanelBody({
               margin: 0,
             }}
           >
-            Connection failed after multiple retry attempts.
+            {t("alerts.connectionErrorDescription")}
           </p>
 
           {onRetry && (
@@ -863,7 +980,7 @@ function AlertsPanelBody({
                 cursor: "pointer",
               }}
             >
-              Retry connection
+              {t("alerts.retryConnection")}
             </button>
           )}
         </div>
@@ -878,10 +995,10 @@ function AlertsPanelBody({
           }}
         >
           <h2 style={{ color: colors.text, margin: 0 }}>
-            Alert not found.
+            {t("alerts.alertNotFoundTitle")}
           </h2>
           <p style={{ color: colors.textMuted }}>
-            The requested alert is unavailable or no longer exists.
+            {t("alerts.alertNotFoundDescription")}
           </p>
         </div>
       ) : alerts.length === 0 ? (
@@ -898,7 +1015,7 @@ function AlertsPanelBody({
               margin: 0,
             }}
           >
-            No Alerts Available.
+            {t("alerts.noAlerts")}
           </h2>
 
           {!connected && onRetry && (
@@ -915,7 +1032,7 @@ function AlertsPanelBody({
                 cursor: "pointer",
               }}
             >
-              Retry connection
+              {t("alerts.retryConnection")}
             </button>
           )}
         </div>
@@ -928,7 +1045,7 @@ function AlertsPanelBody({
             }
           }}
         >
-          <Card aria-label="Live alerts">
+          <Card aria-label={t("alerts.liveAlerts")}>
             <CardHeader>
               <div
                 style={{
@@ -939,7 +1056,7 @@ function AlertsPanelBody({
                 }}
               >
                 <div>
-                  <CardTitle>Live Alerts</CardTitle>
+                  <CardTitle>{t("alerts.liveAlerts")}</CardTitle>
                   <p
                     style={{
                       margin: 0,
@@ -948,7 +1065,10 @@ function AlertsPanelBody({
                       fontSize: "12px",
                     }}
                   >
-                    Showing {filteredAlerts.length} of {alerts.length} alerts
+                    {t("alerts.showingAlerts", {
+                      visible: formatNumber(filteredAlerts.length),
+                      total: formatNumber(alerts.length),
+                    })}
                   </p>
                 </div>
 
@@ -963,10 +1083,10 @@ function AlertsPanelBody({
                   }}
                 >
                   {isConnecting
-                    ? "Connecting…"
+                    ? t("alerts.connectionStatus.connecting")
                     : connected
-                      ? "Connected"
-                      : "Disconnected"}
+                      ? t("alerts.connectionStatus.connected")
+                      : t("alerts.connectionStatus.disconnected")}
                 </Badge>
               </div>
             </CardHeader>
@@ -979,36 +1099,34 @@ function AlertsPanelBody({
                   marginBottom: space.md,
                 }}
               >
-                {(["all", "critical", "warning", "info"] as const).map(
-                  (filter) => (
+                {filterOptions.map((filter) => (
                     <button
-                      key={filter}
+                      key={filter.value}
                       type="button"
                       onClick={() => {
-                        setSeverityFilter(filter);
-                        updateAlertUrl({ alertSeverity: filter }, "push");
+                        setSeverityFilter(filter.value);
+                        updateAlertUrl({ alertSeverity: filter.value }, "push");
                       }}
-                      aria-pressed={severityFilter === filter}
+                      aria-pressed={severityFilter === filter.value}
                       style={{
                         padding: `${space.xs}px ${space.md}px`,
                         borderRadius: radius.sm,
                         border: `1px solid ${
-                          severityFilter === filter
+                          severityFilter === filter.value
                             ? colors.primary
                             : colors.border
                         }`,
                         background:
-                          severityFilter === filter
+                          severityFilter === filter.value
                             ? colors.primary
                             : colors.surface,
                         color:
-                          severityFilter === filter ? colors.bg : colors.text,
+                          severityFilter === filter.value ? colors.bg : colors.text,
                         cursor: "pointer",
                         fontWeight: 600,
-                        textTransform: "capitalize",
                       }}
                     >
-                      {filter === "all" ? "All" : filter}
+                      {filter.label}
                     </button>
                   ),
                 )}
@@ -1016,14 +1134,18 @@ function AlertsPanelBody({
 
               {filteredAlerts.length === 0 ? (
                 <p style={{ color: colors.textMuted }}>
-                  No {severityFilter === "all" ? "" : severityFilter + " "}
-                  alerts available.
+                  {t("alerts.noFilteredAlerts", {
+                    severity:
+                      severityFilter === "all"
+                        ? ""
+                        : `${t(`alerts.severity.${severityFilter}`)} `,
+                  })}
                 </p>
               ) : (
                 <div
                   ref={alertListContainerRef}
                   role="region"
-                  aria-label="Live alerts list"
+                  aria-label={t("alerts.liveAlertsList")}
                   tabIndex={0}
                   style={{
                     border: `1px solid ${colors.border}`,
@@ -1033,7 +1155,7 @@ function AlertsPanelBody({
                 >
                   <List
                     role="list"
-                    aria-label="Live alerts"
+                    aria-label={t("alerts.liveAlertsList")}
                     rowComponent={AlertRow}
                     rowCount={filteredAlerts.length}
                     rowHeight={156}
@@ -1103,7 +1225,7 @@ function AlertsPanelBody({
                           margin: 0,
                         }}
                       >
-                        Alert Details
+                        {t("alerts.detailsTitle")}
                       </Dialog.Title>
 
                       <Dialog.Description
@@ -1113,13 +1235,13 @@ function AlertsPanelBody({
                           marginTop: space.xs,
                         }}
                       >
-                        Details explaining why this alert was generated.
+                        {t("alerts.detailsDescription")}
                       </Dialog.Description>
                     </div>
 
                     <button
                       type="button"
-                      aria-label="Close alert details"
+                      aria-label={t("alerts.closeDetails")}
                       onClick={closeAlert}
                       style={{
                         border: `1px solid ${colors.border}`,
@@ -1142,6 +1264,7 @@ function AlertsPanelBody({
                     style={{
                       color: colors.textMuted,
                       lineHeight: 1.5,
+                      overflowWrap: "anywhere",
                     }}
                   >
                     {formatAlertMessage(
@@ -1160,7 +1283,7 @@ function AlertsPanelBody({
                     }}
                   >
                     <div>
-                      <strong>Severity</strong>
+                      <strong>{t("alerts.fields.severity")}</strong>
                       <div style={{ marginTop: space.xs }}>
                         <Badge
                           className="px-3 py-1.5 text-sm font-semibold"
@@ -1177,37 +1300,37 @@ function AlertsPanelBody({
                     </div>
 
                     <div>
-                      <strong>Timestamp</strong>
+                      <strong>{t("alerts.fields.timestamp")}</strong>
                       <p style={{ margin: 0, color: colors.textMuted }}>
                         {formatDateTime(selectedAlert.timestamp)}
                       </p>
                     </div>
 
                     <div>
-                      <strong>Event Type</strong>
+                      <strong>{t("alerts.fields.eventType")}</strong>
                       <p style={{ margin: 0, color: colors.textMuted }}>
-                        {selectedAlert.eventType || "Not available"}
+                        {selectedAlert.eventType || t("common.notAvailable")}
                       </p>
                     </div>
 
                     <div>
-                      <strong>Producer</strong>
+                      <strong>{t("alerts.fields.producer")}</strong>
                       <p style={{ margin: 0, color: colors.textMuted }}>
-                        {selectedAlert.producer || "Not available"}
+                        {selectedAlert.producer || t("common.notAvailable")}
                       </p>
                     </div>
 
                     <div>
-                      <strong>Event Version</strong>
+                      <strong>{t("alerts.fields.eventVersion")}</strong>
                       <p style={{ margin: 0, color: colors.textMuted }}>
-                        {selectedAlert.eventVersion ?? "Not available"}
+                        {selectedAlert.eventVersion ?? t("common.notAvailable")}
                       </p>
                     </div>
 
                     <div>
-                      <strong>Trace ID</strong>
+                      <strong>{t("alerts.fields.traceId")}</strong>
                       <p style={{ margin: 0, color: colors.textMuted }}>
-                        {selectedAlert.traceId || "Not available"}
+                        {selectedAlert.traceId || t("common.notAvailable")}
                       </p>
                     </div>
                   </div>
@@ -1219,7 +1342,7 @@ function AlertsPanelBody({
                     }}
                   >
                     <h3 style={{ marginTop: 0, marginBottom: space.md }}>
-                      Event Payload
+                      {t("alerts.eventPayload")}
                     </h3>
 
                     <AlertPayloadDetails

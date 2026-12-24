@@ -12,8 +12,13 @@ import {
 } from "recharts";
 import { Button } from "@/components/ui/button";
 import { memo, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { colors, space } from "../tokens";
 import type { ForecastPoint } from "../types/forecast";
+import {
+  formatDate,
+  formatNumber,
+} from "../utils/formatting";
 import Skeleton from "./Skeleton";
 import { visuallyHidden } from "./visuallyHidden";
 interface ForecastChartProps {
@@ -33,6 +38,7 @@ function ForecastChart({
   error,
   onRetry,
 }: ForecastChartProps) {
+  const { t } = useTranslation();
   
   const [zoomStart, setZoomStart] = useState<number | null>(null);
   const [zoomEnd, setZoomEnd] = useState<number | null>(null);
@@ -81,7 +87,7 @@ function ForecastChart({
           padding: space.lg,
         }}
         aria-busy="true"
-        aria-label="Loading sales forecast"
+        aria-label={t("forecastChart.loading")}
       >
         <Skeleton width="35%" height={28} />
         <div style={{ marginTop: space.sm }}>
@@ -107,16 +113,16 @@ function ForecastChart({
           padding: space.lg,
         }}
       >
-        <p>Something went wrong.</p>
+        <p>{t("forecastChart.errorTitle")}</p>
 
         <Button 
           type="button"
           variant="outline"
           size="lg" 
           onClick={onRetry}
-          aria-label="Retry loading sales forecast"
-        >  
-          Retry
+          aria-label={t("forecastChart.retry")}
+        >
+          {t("app.retry")}
         </Button>
       </div>
     );
@@ -130,7 +136,7 @@ function ForecastChart({
           padding: space.lg,
         }}
       >
-        No forecast data available.
+        {t("forecastChart.noData")}
       </div>
     );
   }
@@ -143,7 +149,7 @@ function ForecastChart({
           padding: space.lg,
         }}
       >
-        No forecast data for the selected date range.
+        {t("forecastChart.noDataForRange")}
       </div>
     );
   }
@@ -155,6 +161,8 @@ function ForecastChart({
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
+          flexWrap: "wrap",
+          gap: space.md,
           marginBottom: space.md,
         }}
       >
@@ -166,7 +174,7 @@ function ForecastChart({
               marginBottom: space.sm,
             }}
           >
-            Sales Forecast
+            {t("forecastChart.title")}
           </h2>
 
           <div
@@ -175,7 +183,13 @@ function ForecastChart({
               fontSize: 14,
             }}
           >
-            {startDate || "Start"} → {endDate || "End"}
+            {startDate
+              ? formatDate(startDate)
+              : t("forecastChart.start")}
+            {" "}{String.fromCharCode(8594)}{" "}
+            {endDate
+              ? formatDate(endDate)
+              : t("forecastChart.end")}
           </div>
         </div>
 
@@ -184,15 +198,15 @@ function ForecastChart({
           variant="outline"
           size="lg"
           onClick={handleResetZoom}
-          aria-label="Reset sales forecast zoom"
+          aria-label={t("forecastChart.resetZoom")}
         >
-          Reset Zoom
+          {t("forecastChart.resetZoom")}
         </Button>
       </div>
 
       <div
         role="img"
-        aria-label="Sales forecast chart showing predicted and actual values with a confidence band"
+        aria-label={t("forecastChart.chartLabel")}
         style={{
           width: "100%",
           height: 400,
@@ -205,13 +219,41 @@ function ForecastChart({
             <XAxis
               dataKey="date"
               stroke={colors.textMuted}
+              tickFormatter={(value: string) => formatDate(value)}
             />
 
-            <YAxis stroke={colors.textMuted} />
+            <YAxis
+              stroke={colors.textMuted}
+              tickFormatter={(value: number) => formatNumber(value)}
+            />
 
-            <Tooltip />
+            <Tooltip
+              labelFormatter={(label) => formatDate(String(label))}
+              formatter={(value, name) => [
+                value === null || value === undefined
+                  ? t("common.notAvailable")
+                  : formatNumber(Number(value)),
+                name === "predicted"
+                  ? t("forecastChart.predicted")
+                  : name === "actual"
+                    ? t("forecastChart.actual")
+                    : String(name),
+              ]}
+            />
 
-            <Legend />
+            <Legend
+              formatter={(value) => {
+                if (value === "predicted") {
+                  return t("forecastChart.predicted");
+                }
+
+                if (value === "actual") {
+                  return t("forecastChart.actual");
+                }
+
+                return value;
+              }}
+            />
 
             <Area
               type="monotone"
@@ -262,24 +304,28 @@ function ForecastChart({
       </div>
 
       <table style={visuallyHidden}>
-        <caption>Sales forecast data</caption>
+        <caption>{t("forecastChart.tableCaption")}</caption>
         <thead>
           <tr>
-            <th scope="col">Date</th>
-            <th scope="col">Predicted</th>
-            <th scope="col">Actual</th>
-            <th scope="col">Lower Bound</th>
-            <th scope="col">Upper Bound</th>
+            <th scope="col">{t("forecastChart.date")}</th>
+            <th scope="col">{t("forecastChart.predicted")}</th>
+            <th scope="col">{t("forecastChart.actual")}</th>
+            <th scope="col">{t("forecastChart.lowerBound")}</th>
+            <th scope="col">{t("forecastChart.upperBound")}</th>
           </tr>
         </thead>
         <tbody>
           {filteredData.map((item) => (
             <tr key={item.date}>
-              <td>{item.date}</td>
-              <td>{item.predicted}</td>
-              <td>{item.actual}</td>
-              <td>{item.lower_bound}</td>
-              <td>{item.upper_bound}</td>
+              <td>{formatDate(item.date)}</td>
+              <td>{formatNumber(item.predicted)}</td>
+              <td>
+                {item.actual === null || item.actual === undefined
+                  ? t("common.notAvailable")
+                  : formatNumber(item.actual)}
+              </td>
+              <td>{formatNumber(item.lower_bound)}</td>
+              <td>{formatNumber(item.upper_bound)}</td>
             </tr>
           ))}
         </tbody>
@@ -289,4 +335,3 @@ function ForecastChart({
 }
 
 export default memo(ForecastChart);
-

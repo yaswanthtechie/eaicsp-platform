@@ -7,6 +7,11 @@ import {
     formatProductLabel,
     formatWarehouseLabel,
 } from "../api/inventory";
+import i18n from "../i18n";
+import {
+    formatNumber,
+    formatPercentage,
+} from "./formatting";
 
 export type CsvExportView =
     | "inventory"
@@ -24,7 +29,15 @@ const escapeCsvValue = (
 ): string => {
     let stringValue = String(value);
 
-    if (typeof value === "string" && FORMULA_PREFIX.test(value)) {
+    const isNegativeNumber =
+        typeof value === "string" &&
+        /^-\d+(?:\.\d+)?$/.test(value);
+
+    if (
+        typeof value === "string" && 
+        FORMULA_PREFIX.test(value) &&
+        !isNegativeNumber
+    ) {
         stringValue = `'${stringValue}`;
     }
 
@@ -54,8 +67,15 @@ const downloadCsv = (
         )
         .join("\n");
 
+    const BOM = "\uFEFF";
+
+    const csvWithBom =
+        i18n.language.startsWith("hi")
+            ? BOM + csvContent
+            : csvContent;
+
     const blob = new Blob(
-        [csvContent],
+        [csvWithBom],
         {
             type: "text/csv;charset=utf-8;",
         }
@@ -74,6 +94,9 @@ const downloadCsv = (
 
     URL.revokeObjectURL(url);
 };
+
+const translate = (key: string): string =>
+    i18n.t(key);
 
 export function exportDashboardCsv(
     view: "inventory",
@@ -103,14 +126,14 @@ export function exportDashboardCsv(
         const inventory = data as InventoryItem[];
 
         const headers = [
-            "SKU",
-            "Product",
-            "Category",
-            "Warehouse",
-            "Quantity On Hand",
-            "Reorder Point",
-            "Needs Reorder",
-            "Average Daily Demand",
+            translate("export.sku"),
+            translate("export.product"),
+            translate("export.category"),
+            translate("export.warehouse"),
+            translate("export.quantityOnHand"),
+            translate("export.reorderPoint"),
+            translate("export.needsReorder"),
+            translate("export.averageDailyDemand"),
         ];
 
         const rows = inventory.map((item) => [
@@ -122,10 +145,10 @@ export function exportDashboardCsv(
             ),
             item.category,
             formatWarehouseLabel(item.warehouse_id, names?.warehouseNames ?? {}),
-            item.quantity_on_hand,
-            item.reorder_point,
-            item.needs_reorder,
-            item.avg_daily_demand,
+            formatNumber(item.quantity_on_hand),
+            formatNumber(item.reorder_point),
+            item.needs_reorder ? translate("common.yes") : translate("common.no"),
+            formatNumber(item.avg_daily_demand),
         ]);
 
         downloadCsv(
@@ -141,21 +164,21 @@ export function exportDashboardCsv(
         const suppliers = data as SupplierRiskItem[];
 
         const headers = [
-            "Supplier",
-            "Risk Score",
-            "Confidence",
-            "Positive Sentiment",
-            "Negative Sentiment",
-            "Neutral Sentiment",
+            translate("export.supplier"),
+            translate("export.riskScore"),
+            translate("export.confidence"),
+            translate("export.positiveSentiment"),
+            translate("export.negativeSentiment"),
+            translate("export.neutralSentiment"),
         ];
 
         const rows = suppliers.map((supplier) => [
             supplier.supplier,
-            supplier.risk_score,
-            supplier.confidence,
-            supplier.sentiment_breakdown.positive,
-            supplier.sentiment_breakdown.negative,
-            supplier.sentiment_breakdown.neutral,
+            formatPercentage(supplier.risk_score),
+            formatPercentage(supplier.confidence),
+            formatPercentage(supplier.sentiment_breakdown.positive),
+            formatPercentage(supplier.sentiment_breakdown.negative),
+            formatPercentage(supplier.sentiment_breakdown.neutral),
         ]);
 
         downloadCsv(
@@ -170,17 +193,17 @@ export function exportDashboardCsv(
     const shipments = data as ShipmentStatus;
 
     const headers = [
-        "Metric",
-        "Value",
+        translate("export.metric"),
+        translate("export.value"),
     ];
 
     const rows = [
-        ["Total Shipments", shipments.total],
-        ["Pending", shipments.pending],
-        ["In Transit", shipments.in_transit],
-        ["Delivered", shipments.delivered],
-        ["Delayed", shipments.delayed],
-        ["Cancelled", shipments.cancelled],
+        [translate("export.totalShipments"), formatNumber(shipments.total)],
+        [translate("export.pending"), formatNumber(shipments.pending)],
+        [translate("export.inTransit"), formatNumber(shipments.in_transit)],
+        [translate("export.delivered"), formatNumber(shipments.delivered)],
+        [translate("export.delayed"), formatNumber(shipments.delayed)],
+        [translate("export.cancelled"), formatNumber(shipments.cancelled)],
     ];
 
     downloadCsv(

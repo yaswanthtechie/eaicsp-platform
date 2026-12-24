@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
   CartesianGrid,
@@ -12,6 +13,11 @@ import {
 import { colors, radius, space } from "../tokens";
 import Skeleton from "./Skeleton";
 import { visuallyHidden } from "./visuallyHidden";
+import {
+  formatDate,
+  formatNumber,
+  formatPercentage,
+} from "../utils/formatting";
 
 export interface ForecastAccuracyPoint {
   date: string;
@@ -35,6 +41,7 @@ function ForecastAccuracy({
   error,
   onRetry,
 }: ForecastAccuracyProps) {
+  const { t } = useTranslation();
 
   const filteredForecastAccuracy = useMemo(
     () =>
@@ -59,7 +66,7 @@ function ForecastAccuracy({
           width: "100%",
         }}
         aria-busy="true"
-        aria-label="Loading forecast accuracy"
+        aria-label={t("forecastAccuracy.loading")}
       >
         <Skeleton width="35%" height={24} />
 
@@ -104,7 +111,7 @@ function ForecastAccuracy({
             margin: 0,
           }}
         >
-          Something went wrong.
+          {t("forecastAccuracy.errorTitle")}
         </h3>
 
         <p
@@ -113,7 +120,7 @@ function ForecastAccuracy({
             margin: 0,
           }}
         >
-          Unable to load forecast accuracy data.
+          {t("forecastAccuracy.errorDescription")}
         </p>
 
         <Button
@@ -122,12 +129,11 @@ function ForecastAccuracy({
           size="lg" 
           onClick={onRetry}
         >
-          Retry
+          {t("app.retry")}
         </Button>
       </div>
     );
   }
-
 
   if (filteredForecastAccuracy.length === 0) {
     return (
@@ -143,7 +149,7 @@ function ForecastAccuracy({
           color: colors.textMuted,
         }}
       >
-        No forecast accuracy data for the selected dates.
+        {t("forecastAccuracy.noData")}
       </div>
     );
   }
@@ -166,7 +172,7 @@ function ForecastAccuracy({
           marginBottom: space.xs,
         }}
       >
-        Forecast Accuracy
+        {t("forecastAccuracy.title")}
       </h2>
 
       <div
@@ -176,12 +182,12 @@ function ForecastAccuracy({
           marginBottom: space.lg,
         }}
       >
-        Historical forecast accuracy against the 90% target
+        {t("forecastAccuracy.description")}
       </div>
 
       <div
         role="img"
-        aria-label="Forecast accuracy chart showing historical accuracy and the 90 percent target"
+        aria-label={t("forecastAccuracy.chartLabel")}
         style={{ width: "100%", height: 280 }}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart
@@ -204,7 +210,7 @@ function ForecastAccuracy({
                 fill: colors.textMuted,
                 fontSize: 12,
               }}
-              tickFormatter={(date) => date.slice(5)}
+              tickFormatter={(date: string) => formatDate(date)}
             />
 
             <YAxis
@@ -213,7 +219,7 @@ function ForecastAccuracy({
                 fill: colors.textMuted,
                 fontSize: 12,
               }}
-              tickFormatter={(value) => `${value}%`}
+              tickFormatter={(value: number) => `${formatNumber(value)}%`}
             />
 
             <Tooltip
@@ -223,9 +229,12 @@ function ForecastAccuracy({
                 borderRadius: radius.sm,
                 color: colors.text,
               }}
+              labelFormatter={(label) =>
+                formatDate(String(label))
+              }
               formatter={(value, name) => [
-                `${Number(value).toFixed(2)}%`,
-                name === "accuracy" ? "Accuracy" : "Target",
+                formatPercentage(Number(value) / 100),
+                name === "accuracy" ? t("forecastAccuracy.accuracy") : t("forecastAccuracy.target"),
               ]}
             />
 
@@ -251,20 +260,20 @@ function ForecastAccuracy({
       </div>
 
       <table style={visuallyHidden}>
-        <caption>Forecast accuracy data</caption>
+        <caption>{t("forecastAccuracy.tableCaption")}</caption>
         <thead>
           <tr>
-            <th scope="col">Date</th>
-            <th scope="col">Accuracy</th>
-            <th scope="col">Target</th>
+            <th scope="col">{t("forecastAccuracy.date")}</th>
+            <th scope="col">{t("forecastAccuracy.accuracy")}</th>
+            <th scope="col">{t("forecastAccuracy.target")}</th>
           </tr>
         </thead>
         <tbody>
           {filteredForecastAccuracy.map((point) => (
             <tr key={point.date}>
-              <td>{point.date}</td>
-              <td>{point.accuracy}%</td>
-              <td>{point.target}%</td>
+              <td>{formatDate(point.date)}</td>
+              <td>{formatPercentage(point.accuracy / 100)}</td>
+              <td>{formatPercentage(point.target / 100)}</td>
             </tr>
           ))}
         </tbody>

@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { login, saveAuthSession } from "../api/auth";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Input } from "./ui/input";
 import { colors, radius, space } from "../tokens";
+import { translateApiError } from "../utils/apiErrorTranslation";
 
 interface LoginProps {
   onLogin: () => void;
@@ -11,6 +13,8 @@ interface LoginProps {
 }
 
 export default function Login({ onLogin, errorMessage }: LoginProps) {
+  const { t } = useTranslation();
+
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState(errorMessage ?? "");
@@ -28,9 +32,7 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
       onLogin();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Login failed. Please try again.",
+        translateApiError(err, t, "auth.loginFailed"),
       );
     } finally {
       setLoading(false);
@@ -55,7 +57,7 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
         }}
       >
         <CardHeader>
-          <CardTitle>Executive Dashboard</CardTitle>
+          <CardTitle>{t("app.title")}</CardTitle>
         </CardHeader>
 
         <CardContent>
@@ -68,7 +70,8 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
           >
             <Input
               type="email"
-              placeholder="Email"
+              placeholder={t("auth.email")}
+              aria-label={t("auth.email")}
               value={username}
               onChange={(event) => setUsername(event.target.value)}
               autoComplete="username"
@@ -77,7 +80,8 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
 
             <Input
               type="password"
-              placeholder="Password"
+              placeholder={t("auth.password")}
+              aria-label={t("auth.password")}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               autoComplete="current-password"
@@ -100,7 +104,7 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
               type="submit"
               disabled={loading}
             >
-              {loading ? "Signing in..." : "Sign in"}
+              {loading ? t("auth.signingIn") : t("auth.signIn")}
             </Button>
           </form>
         </CardContent>

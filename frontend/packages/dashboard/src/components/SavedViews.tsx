@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { colors, radius, space } from "../tokens";
 import {
@@ -11,6 +12,7 @@ import {
 } from "../utils/savedViews";
 
 export default function SavedViews() {
+  const { t } = useTranslation();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -32,7 +34,9 @@ export default function SavedViews() {
       setNewName("");
       setError("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to save view.");
+      setError(
+        err instanceof Error ? err.message : t("savedViews.saveError"),
+      );
     }
   };
 
@@ -53,7 +57,9 @@ export default function SavedViews() {
       setEditingName("");
       setError("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to rename view.");
+      setError(
+        err instanceof Error ? err.message : t("savedViews.renameError"),
+      );
     }
   };
 
@@ -89,22 +95,27 @@ export default function SavedViews() {
             padding: space.md,
             marginBottom: space.sm,
             boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
+            boxSizing: "border-box",
           }}
         >
-          <h2 style={{ marginTop: 0, fontSize: 18 }}>Saved views</h2>
+          <h2 style={{ marginTop: 0, fontSize: 18 }}>{t("savedViews.title")}</h2>
 
           <form
             onSubmit={(event) => {
               event.preventDefault();
               handleSave();
             }}
-            style={{ display: "flex", gap: space.sm }}
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: space.sm,
+            }}
           >
             <input
-              aria-label="Saved view name"
+              aria-label={t("savedViews.nameLabel")}
               value={newName}
               onChange={(event) => setNewName(event.target.value)}
-              placeholder="Name this view"
+              placeholder={t("savedViews.namePlaceholder")}
               maxLength={80}
               style={{
                 minWidth: 0,
@@ -116,7 +127,7 @@ export default function SavedViews() {
                 color: colors.text,
               }}
             />
-            <Button type="submit">Save</Button>
+            <Button type="submit">{t("savedViews.save")}</Button>
           </form>
 
           {error && (
@@ -126,7 +137,7 @@ export default function SavedViews() {
           )}
 
           {views.length === 0 ? (
-            <p style={{ color: colors.textMuted }}>No saved views yet.</p>
+            <p style={{ color: colors.textMuted }}>{t("savedViews.empty")}</p>
           ) : (
             <ul
               style={{
@@ -152,7 +163,9 @@ export default function SavedViews() {
                       }}
                     >
                       <input
-                        aria-label={`Rename ${view.name}`}
+                        aria-label={t("savedViews.renameLabel", {
+                          name: view.name,
+                        })}
                         value={editingName}
                         onChange={(event) =>
                           setEditingName(event.target.value)
@@ -169,14 +182,17 @@ export default function SavedViews() {
                           borderRadius: radius.sm,
                         }}
                       />
-                      <div style={{ display: "flex", gap: space.sm, marginTop: space.sm }}>
-                        <Button type="submit">Save name</Button>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: space.sm, marginTop: space.sm }}>
+                        <Button type="submit">{t("savedViews.saveName")}</Button>
                         <Button
                           type="button"
                           variant="outline"
-                          onClick={() => setEditingId(null)}
+                          onClick={() => {
+                            setEditingId(null);
+                             setEditingName("");
+                          }}
                         >
-                          Cancel
+                          {t("savedViews.cancel")}
                         </Button>
                       </div>
                     </form>
@@ -188,13 +204,14 @@ export default function SavedViews() {
                           color: colors.textMuted,
                           fontSize: 12,
                           margin: `${space.xs}px 0`,
+                          overflowWrap: "anywhere",
                         }}
                       >
                         {view.pathname}
                       </p>
                       <div style={{ display: "flex", flexWrap: "wrap", gap: space.sm }}>
                         <Button type="button" size="sm" onClick={() => handleOpen(view)}>
-                          Open
+                          {t("savedViews.open")}
                         </Button>
                         <Button
                           type="button"
@@ -206,7 +223,7 @@ export default function SavedViews() {
                             setError("");
                           }}
                         >
-                          Rename
+                          {t("savedViews.rename")}
                         </Button>
                         <Button
                           type="button"
@@ -214,7 +231,7 @@ export default function SavedViews() {
                           variant="outline"
                           onClick={() => handleDelete(view.id)}
                         >
-                          Delete
+                          {t("savedViews.delete")}
                         </Button>
                       </div>
                     </>
@@ -227,8 +244,17 @@ export default function SavedViews() {
       )}
 
       <div style={{ display: "flex", justifyContent: "flex-end" }}>
-        <Button type="button" onClick={() => setOpen((value) => !value)}>
-          {open ? "Close saved views" : `Saved views (${views.length})`}
+        <Button
+          type="button"
+          onClick={() => setOpen((value) => !value)}
+          aria-expanded={open}
+          aria-label={
+            open
+              ? t("savedViews.closeButton")
+              : t("savedViews.openButton", { count: views.length })
+          }
+        >
+          {open ? t("savedViews.closeButton") : t("savedViews.button", { count: views.length })}
         </Button>
       </div>
     </div>

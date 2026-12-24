@@ -4,11 +4,11 @@ import OfflineBanner from "../components/OfflineBanner";
 
 describe("OfflineBanner", () => {
   it("shows the offline message with the saved timestamp", () => {
-    vi.setSystemTime(new Date("2026-12-01T16:30:00"));
+    vi.setSystemTime(new Date("2026-12-01T11:00:00.000Z"));
 
     render(
       <OfflineBanner
-        savedAt="2026-12-01T16:30:00"
+        savedAt="2026-12-01T11:00:00.000Z"
         isOnline={false}
       />,
     );
@@ -17,12 +17,7 @@ describe("OfflineBanner", () => {
       screen.getByRole("status"),
     ).toHaveTextContent("Offline, data from");
 
-    expect(screen.getByRole("status")).toHaveTextContent(
-      new Date("2026-12-01T16:30:00").toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-    );
+    expect(screen.getByRole("status")).toHaveTextContent("4:30 pm");
 
     vi.useRealTimers();
   });
@@ -32,7 +27,7 @@ describe("OfflineBanner", () => {
 
     render(
       <OfflineBanner
-        savedAt="2026-12-01T16:30:00"
+        savedAt="2026-12-01T11:00:00.000Z"
         isOnline
         hasServerError
         onRetry={onRetry}

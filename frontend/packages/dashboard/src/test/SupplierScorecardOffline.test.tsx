@@ -72,7 +72,7 @@ describe("Supplier Scorecard with the real API layer", () => {
 
     renderPage();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Request failed (403)");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unable to load supplier data.");
     expect(screen.queryByText("ALPHA SANCTIONS CORP")).not.toBeInTheDocument();
   });
 });

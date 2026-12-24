@@ -145,7 +145,7 @@ describe("AnalyticsKpiPanel", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument();
 
     expect(
-      screen.getByText("KPI service unavailable"),
+      screen.getByText("The service is temporarily unavailable. Please try again later."),
     ).toBeInTheDocument();
   });
 
@@ -157,7 +157,7 @@ describe("AnalyticsKpiPanel", () => {
     render(<AnalyticsKpiPanel />);
 
     expect(
-      await screen.findByText("Temporary failure"),
+      await screen.findByText("Unable to load analytics KPIs."),
     ).toBeInTheDocument();
 
     fireEvent.click(
@@ -182,7 +182,7 @@ describe("AnalyticsKpiPanel", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Refresh analytics KPIs",
+        name: "Refresh",
       }),
     );
 
@@ -223,7 +223,7 @@ describe("AnalyticsKpiPanel", () => {
     );
 
     apiMocks.fetchKpiDashboard.mockRejectedValue(
-      new Error("KPI service unavailable"),
+      new Error("The service is temporarily unavailable. Please try again later."),
     );
 
     render(<AnalyticsKpiPanel />);
@@ -231,7 +231,7 @@ describe("AnalyticsKpiPanel", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument();
 
     expect(
-      screen.getByText("KPI service unavailable"),
+      screen.getByText("The service is temporarily unavailable. Please try again later."),
     ).toBeInTheDocument();
   });
 
@@ -267,18 +267,18 @@ describe("AnalyticsKpiPanel", () => {
 
     expect(
       await screen.findByRole("article", {
-        name: "Order Fill Rate: No data",
+        name: "Order Fill Rate: N/A",
       }),
     ).toBeInTheDocument();
 
     expect(
       screen.getByRole("article", {
-        name: "On-Time Delivery: No data",
+        name: "On-Time Delivery: N/A",
       }),
     ).toBeInTheDocument();
 
     expect(screen.queryByText("0%")).not.toBeInTheDocument();
-    expect(screen.getAllByText("No data")).toHaveLength(2);
+    expect(screen.getAllByText("N/A")).toHaveLength(2);
   });
 
   it("has no accessibility violations", async () => {

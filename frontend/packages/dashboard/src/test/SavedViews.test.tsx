@@ -118,11 +118,11 @@ describe("SavedViews component", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
 
-    fireEvent.change(screen.getByLabelText("Rename Old name"), {
+    fireEvent.change(screen.getByLabelText("Rename saved view: Old name"), {
       target: { value: "New name" },
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Name" }));
 
     expect(screen.getByText("New name")).toBeTruthy();
   });

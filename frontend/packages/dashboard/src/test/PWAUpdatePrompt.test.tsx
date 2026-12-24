@@ -38,9 +38,13 @@ describe("PWAUpdatePrompt", () => {
 
     render(<PWAUpdatePrompt />);
 
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Update available, reload",
-    );
+    expect(
+      screen.getByText("A new update is available."),
+    ).toBeInTheDocument();
+
+    expect(
+      screen.getByRole("button", { name: "Reload" }),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
 

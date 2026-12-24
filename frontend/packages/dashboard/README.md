@@ -2415,3 +2415,64 @@ Added tests covering:
 ### Outcome
 
 The Executive Dashboard now supports shareable URLs, URL-based filters and sorting, deep links to alert and incident details, browser navigation, and user-specific Saved Views.
+
+# R16 [C8] — English and Hindi Localisation
+
+## Overview
+
+Implemented English and Hindi localisation in the Executive Dashboard.
+
+The dashboard now supports switching between English and Hindi, with Indian number, currency, and date/time formatting.
+
+### 1. Internationalisation (i18n)
+
+- Integrated `react-i18next` for translations.
+- Added English (`en`) and Hindi (`hi`) translation catalogs.
+- Moved user-visible text, labels, messages, and accessibility text into translation catalogs.
+- Added English as the default fallback language.
+- Handles missing translation keys with English fallback.
+
+### 2. Language Preference
+
+- Added a language switcher in the dashboard header.
+- Saves the selected language separately for each user.
+- Uses the browser language as the initial preference when supported.
+- Clears language preference during logout.
+- Updates the HTML `lang` attribute based on the selected language.
+
+### 3. Indian Number and Date Formatting
+
+- Added a central formatting utility.
+- Supports Indian number grouping (12,34,567).
+- Supports INR currency formatting.
+- Supports percentage formatting.
+- Formats dates and times using IST.
+- Supports both `en-IN` and `hi-IN` locales.
+
+### 4. CSV and PDF Exports
+
+- Updated CSV export to use the central formatting utility.
+- Updated PDF export to use the same formatting rules.
+- Keeps exported values consistent with dashboard formatting.
+
+### 5. Layout and Accessibility
+
+- Updated dashboard components to support Hindi text.
+- Checked KPI tiles, badges, and detail drawers for text overflow.
+- Updated accessibility labels and messages for both languages.
+- Added an ESLint rule to help prevent new hardcoded strings in JSX.
+
+### 6. Testing
+
+Added tests covering:
+
+- Language switching between English and Hindi.
+- Indian number grouping and currency formatting.
+- IST date and time formatting.
+- Missing translation fallback.
+- Export formatting.
+- Localisation component behaviour.
+
+### Outcome
+
+The Executive Dashboard now supports English and Hindi, user-specific language preferences, Indian number and currency formatting, IST date/time display, and consistent localisation across dashboard components and CSV/PDF exports.

@@ -1,6 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { InventoryItem } from "../types/forecast";
 import type { SupplierRiskItem, ShipmentStatus } from "../types/dashboard";
+import { useTranslation } from "react-i18next";
 
 import {
     generateInventoryInsight,
@@ -24,10 +25,12 @@ export default function NarrativeInsights({
     shipments,
     showSupplierInsight,
 }: NarrativeInsightsProps) {
+    const { t } = useTranslation();
+
     return (
         <Card className="w-full">
             <CardHeader>
-                <CardTitle>Dashboard Insights</CardTitle>
+                <CardTitle>{t("narrativeInsights.title")}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
                 <p className="text-sm text-muted-foreground">

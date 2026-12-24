@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next";
+import { formatTime } from "../utils/formatting";
 import { colors, radius, space } from "../tokens";
 
 interface OfflineBannerProps {
@@ -8,14 +10,13 @@ interface OfflineBannerProps {
 }
 
 function OfflineBanner({ savedAt, isOnline, hasServerError = false, onRetry }: OfflineBannerProps) {
+  const { t } = useTranslation();
+
   if (isOnline && !hasServerError) {
     return null;
   }
 
-  const time = new Date(savedAt).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const time = formatTime(savedAt);
 
   return (
     <div
@@ -32,13 +33,14 @@ function OfflineBanner({ savedAt, isOnline, hasServerError = false, onRetry }: O
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
+        flexWrap: "wrap",
         gap: space.sm,
       }}
     >
       <span>
         {isOnline
-          ? `Couldn't reach the server — showing data from ${time}`
-          : `Offline, data from ${time}`}
+          ? t("offlineBanner.serverError", { time })
+          : t("offlineBanner.offline", { time })}
       </span>
 
       {isOnline && hasServerError && onRetry && (
@@ -54,7 +56,7 @@ function OfflineBanner({ savedAt, isOnline, hasServerError = false, onRetry }: O
             cursor: "pointer",
           }}
         >
-          Retry
+          {t("app.retry")}
         </button>
       )}
     </div>

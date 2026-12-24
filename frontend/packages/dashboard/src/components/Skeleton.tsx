@@ -14,6 +14,7 @@ export default function Skeleton({
 }: SkeletonProps) {
   return (
     <div
+      aria-hidden="true"
       style={{
         width,
         height,
