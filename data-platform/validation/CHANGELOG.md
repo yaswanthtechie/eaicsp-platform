@@ -7,7 +7,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 ### Added
 - `quarantine_file`, `QuarantineConfig`, and `QuarantineResult` in `data_validator/quarantine.py` to split incoming client CSV files into clean (`.clean.csv`) and quarantined (`.quarantine.csv`) outputs with row numbers, sorted reason codes (`non_canonical_id`, `missing_required`, `invalid_type_or_date`, `out_of_range`, `unmasked_pii`), configurable file-level failure thresholds, and deterministic JSON/Markdown reject reports with PII masked via `profiling/src/pii.py`.
 - `quarantine` subcommand in `data_validator/validate_cli.py` with CI/CD exit codes (`0` pass, `2` quarantine threshold breached, `1` runtime/config error).
-- Quarantine threshold and canonical ID column configuration in `config/quarantine.yaml`.
+- Quarantine threshold and canonical ID column configuration in `configs/dev/quarantine.yaml`.
 - Unit and CLI test suite (`tests/test_quarantine.py`) covering all reason codes, multi-reason rows, threshold breaches, byte-identical re-runs, and masked PII reporting at 100% coverage.
 
 ### Changed

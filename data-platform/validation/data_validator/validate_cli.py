@@ -99,7 +99,7 @@ def _add_quarantine_subparser(subparsers: argparse._SubParsersAction) -> None:
     q_parser.add_argument("--spec", required=True, type=Path, help="Path to read-only spec.yaml.")
     q_parser.add_argument(
         "--config",
-        default=PROJECT_ROOT / "config" / "dev" / "quarantine.yaml",
+        default=PROJECT_ROOT / "configs" / "dev" / "quarantine.yaml",
         type=Path,
         help="Path to quarantine.yaml.",
     )
