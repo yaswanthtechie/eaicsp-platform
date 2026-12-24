@@ -17,6 +17,14 @@ from app.services.compliance_client import (
     ComplianceBlockedError,
     ComplianceServiceError,
 )
+from app.services.lot_service import (
+    InsufficientLotStockError,
+    _product_tracks_expiry,
+    add_unallocated_lot_stock,
+    consume_lots_fefo,
+    has_lots,
+    validate_positive_lot_input,
+)
 from app.services.outbox_service import record_event
 from app.services.purchase_order_service import (
     create_draft_po_for_inventory,
@@ -237,12 +245,18 @@ def create_inventory(
     ):
         raise ValueError("parent_warehouse_id cannot be the warehouse itself")
 
+    opening_qty = int(inventory.quantity_on_hand)
+    if opening_qty > 0 and _product_tracks_expiry(db, inventory.sku_id):
+        raise ValueError(
+            "Initial stock for expiry-tracked products must be received via goods receipts with lot_number and expiry_date"
+        )
+
     item = Inventory(
         sku_id=inventory.sku_id,
         product_name=inventory.product_name,
         warehouse_id=inventory.warehouse_id,
         category=inventory.category,
-        quantity_on_hand=inventory.quantity_on_hand,
+        quantity_on_hand=0,
         lead_time_days=inventory.lead_time_days,
         safety_stock=inventory.safety_stock,
         warehouse_type=inventory.warehouse_type,
@@ -255,11 +269,17 @@ def create_inventory(
         db.flush()
 
         # -------------------------------------------------
-        # MILESTONE 3:
-        # Opening stock gets a cost layer.
+        # MILESTONE 3 & R16-B10:
+        # Opening stock gets a cost layer and an opening lot.
         # -------------------------------------------------
 
-        if item.quantity_on_hand > 0:
+        if opening_qty > 0:
+            add_unallocated_lot_stock(
+                db=db,
+                inventory=item,
+                quantity=opening_qty,
+                reason="opening_stock",
+            )
             opening_unit_cost = inventory.unit_cost
 
             if opening_unit_cost is None:
@@ -275,7 +295,7 @@ def create_inventory(
                     sku_id=item.sku_id,
                     warehouse_id=item.warehouse_id,
                     category=item.category,
-                    quantity=item.quantity_on_hand,
+                    quantity=opening_qty,
                     unit_cost=opening_unit_cost,
                 )
 
@@ -429,12 +449,22 @@ def update_inventory(
                 detail="Cannot reduce quantity below reserved_quantity",
             )
 
+    tracks_expiry = False
+    cleaned_lot: str | None = None
+    if quantity_delta > 0:
+        tracks_expiry, cleaned_lot = validate_positive_lot_input(
+            db=db,
+            sku_id=sku_id,
+            lot_number=inventory.lot_number,
+            expiry_date=inventory.expiry_date,
+        )
+
     # -----------------------------------------------------
     # Apply normal field updates.
     # -----------------------------------------------------
 
     for key, value in data.items():
-        if key == "quantity_on_hand":
+        if key in {"quantity_on_hand", "lot_number", "expiry_date"}:
             continue
         setattr(
             item,
@@ -442,13 +472,48 @@ def update_inventory(
             value,
         )
 
-    if quantity_delta != 0:
-        apply_stock_change(
-            db=db,
-            inventory=item,
-            delta=quantity_delta,
-            reason="inventory_update",
-        )
+    if quantity_delta < 0:
+        try:
+            consumed_lots = consume_lots_fefo(
+                db=db,
+                inventory=item,
+                quantity=abs(quantity_delta),
+                reason="inventory_update",
+            )
+        except InsufficientLotStockError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=str(exc),
+            ) from exc
+        if consumed_lots is None:
+            apply_stock_change(
+                db=db,
+                inventory=item,
+                delta=quantity_delta,
+                reason="inventory_update",
+            )
+    elif quantity_delta > 0:
+        if (
+            tracks_expiry
+            or has_lots(db, sku_id, warehouse_id)
+            or cleaned_lot is not None
+            or inventory.expiry_date is not None
+        ):
+            add_unallocated_lot_stock(
+                db=db,
+                inventory=item,
+                quantity=quantity_delta,
+                reason="inventory_update",
+                lot_number=cleaned_lot,
+                expiry_date=inventory.expiry_date,
+            )
+        else:
+            apply_stock_change(
+                db=db,
+                inventory=item,
+                delta=quantity_delta,
+                reason="inventory_update",
+            )
 
     try:
         # -------------------------------------------------
@@ -770,6 +835,16 @@ def bulk_update_inventory(
                         f"{update.warehouse_id}"
                     )
 
+            tracks_expiry = False
+            cleaned_lot: str | None = None
+            if update.quantity_delta > 0:
+                tracks_expiry, cleaned_lot = validate_positive_lot_input(
+                    db=db,
+                    sku_id=update.sku_id,
+                    lot_number=update.lot_number,
+                    expiry_date=update.expiry_date,
+                )
+
             # -------------------------------------------------
             # MILESTONE 3:
             # Handle cost layers before changing quantity.
@@ -812,12 +887,45 @@ def bulk_update_inventory(
                         unit_cost=unit_cost,
                     )
 
-            apply_stock_change(
-                db=db,
-                inventory=item,
-                delta=update.quantity_delta,
-                reason="bulk_update",
-            )
+            if update.quantity_delta < 0:
+                try:
+                    consumed_lots = consume_lots_fefo(
+                        db=db,
+                        inventory=item,
+                        quantity=abs(update.quantity_delta),
+                        reason="bulk_update",
+                    )
+                except InsufficientLotStockError as exc:
+                    raise ValueError(str(exc)) from exc
+                if consumed_lots is None:
+                    apply_stock_change(
+                        db=db,
+                        inventory=item,
+                        delta=update.quantity_delta,
+                        reason="bulk_update",
+                    )
+            elif update.quantity_delta > 0:
+                if (
+                    tracks_expiry
+                    or has_lots(db, update.sku_id, update.warehouse_id)
+                    or cleaned_lot is not None
+                    or update.expiry_date is not None
+                ):
+                    add_unallocated_lot_stock(
+                        db=db,
+                        inventory=item,
+                        quantity=update.quantity_delta,
+                        reason="bulk_update",
+                        lot_number=cleaned_lot,
+                        expiry_date=update.expiry_date,
+                    )
+                else:
+                    apply_stock_change(
+                        db=db,
+                        inventory=item,
+                        delta=update.quantity_delta,
+                        reason="bulk_update",
+                    )
 
             item.version += 1
 
@@ -1070,3 +1178,106 @@ def what_if_simulation(
         ),
         "details": result,
     }
+
+
+def decrement_stock(
+    db: Session,
+    *,
+    sku_id: str,
+    warehouse_id: str,
+    quantity: int,
+) -> Inventory:
+    """
+    Decrement stock for a SKU/warehouse under row lock: expires stale holds,
+    consumes FIFO cost layers, consumes lots FEFO (or legacy stock when no lots
+    exist for non-expiry products), increments version, records low-stock event,
+    and triggers automatic draft PO check after commit.
+    """
+    from app.services.reservation_service import (
+        InsufficientAvailableStockError,
+        ensure_available_stock,
+    )
+
+    if quantity <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Quantity must be greater than zero",
+        )
+
+    try:
+        item = (
+            db.query(Inventory)
+            .filter(
+                Inventory.sku_id == sku_id,
+                Inventory.warehouse_id == warehouse_id,
+            )
+            .with_for_update()
+            .first()
+        )
+        if item is None:
+            raise HTTPException(status_code=404, detail="Inventory not found")
+
+        try:
+            ensure_available_stock(db=db, inventory=item, quantity=quantity)
+        except InsufficientAvailableStockError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+        consumed_layers = consume_cost_layers(
+            db=db,
+            sku_id=sku_id,
+            warehouse_id=warehouse_id,
+            quantity=quantity,
+        )
+        consumed_quantity = sum(
+            layer_quantity for layer_quantity, _unit_cost in consumed_layers
+        )
+        uncosted_quantity = quantity - consumed_quantity
+        if uncosted_quantity > 0:
+            logger.warning(
+                "Decrement of %s units of %s at %s exceeded available cost layers "
+                "by %s units; valuation for this SKU is incomplete until stock is "
+                "received against a PO.",
+                quantity,
+                sku_id,
+                warehouse_id,
+                uncosted_quantity,
+            )
+
+        old_quantity = int(item.quantity_on_hand)
+        try:
+            consumed_lots = consume_lots_fefo(
+                db=db,
+                inventory=item,
+                quantity=quantity,
+                reason="decrement",
+            )
+        except InsufficientLotStockError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+        if consumed_lots is None:
+            apply_stock_change(
+                db=db,
+                inventory=item,
+                delta=-quantity,
+                reason="decrement",
+            )
+
+        item.version += 1
+        check_and_record_low_stock(db=db, item=item, previous_quantity=old_quantity)
+
+        db.commit()
+        db.refresh(item)
+        invalidate_inventory_cache(sku_id, warehouse_id, version=item.version)
+
+        try:
+            generate_draft_po_if_required(db=db, inventory=item)
+        except ValueError:
+            pass
+
+        return item
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise

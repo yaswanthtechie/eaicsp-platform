@@ -74,11 +74,13 @@ const mockSuppliers: SupplierScorecardRow[] = [
 
 describe("C8 Supplier Risk Scorecard", () => {
   beforeEach(() => {
+    window.history.replaceState({}, "", "/suppliers");
     vi.mocked(fetchSupplierScorecard).mockResolvedValue(mockSuppliers);
   });
 
   afterEach(() => {
     cleanup();
+    window.history.replaceState({}, "", "/suppliers");
     vi.clearAllMocks();
   });
 

@@ -46,6 +46,13 @@ class Product(Base):
         default=True,
     )
 
+    tracks_expiry: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+    )
+
     unit_price: Mapped[float] = mapped_column(
         Float,
         nullable=False,

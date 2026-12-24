@@ -55,6 +55,7 @@ describe("C7 Inventory name lookups", () => {
             {
               sku_id: "SKU-000123",
               name: "Steel Fastener Set 50pc",
+              category: "Hardware",
             },
           ],
           total: 1,
@@ -65,7 +66,11 @@ describe("C7 Inventory name lookups", () => {
           items: [
             {
               warehouse_id: "WH-HYD-01",
-              name: "Hyderabad Central DC",
+              name: "Hyderabad DC",
+              city: "Hyderabad",
+              state: "Telangana",
+              country: "India",
+
             },
           ],
           total: 1,
@@ -85,7 +90,7 @@ describe("C7 Inventory name lookups", () => {
     );
 
     expect(names.warehouses["WH-HYD-01"]).toBe(
-      "Hyderabad Central DC",
+      "Hyderabad DC",
     );
 
     expect(
@@ -94,7 +99,7 @@ describe("C7 Inventory name lookups", () => {
 
     expect(
       formatWarehouseLabel("WH-HYD-01", names.warehouses),
-    ).toBe("Hyderabad Central DC (WH-HYD-01)");
+    ).toBe("Hyderabad DC (WH-HYD-01)");
 
     await fetchInventoryNames();
 
@@ -109,6 +114,7 @@ describe("C7 Inventory name lookups", () => {
             {
               sku_id: "SKU-000999",
               name: "Other Product",
+              category: "Hardware",
             },
           ],
           total: 1,
@@ -120,6 +126,9 @@ describe("C7 Inventory name lookups", () => {
             {
               warehouse_id: "WH-DEL-01",
               name: "Other Warehouse",
+              city: "Delhi",
+              state: "Delhi",
+              country: "India",
             },
           ],
           total: 1,
@@ -192,7 +201,7 @@ describe("C7 Inventory name lookups", () => {
         .mockResolvedValueOnce(mockResponse({}, 503))
         .mockResolvedValueOnce(
           mockResponse({
-            items: [{ sku_id: "SKU-000123", name: "Steel Fastener Set 50pc" }],
+            items: [{ sku_id: "SKU-000123", name: "Steel Fastener Set 50pc", category: "Hardware" }],
             total: 1,
           }),
         )

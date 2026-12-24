@@ -20,7 +20,6 @@ from app.core.auth import (
 )
 from app.core.config import settings
 from app.database import get_db
-from app.models.inventory import Inventory
 from app.schemas.inventory import (
     BulkUpdateItem,
     BulkUploadResponse,
@@ -55,7 +54,6 @@ from app.services.cache_service import (
     get_all_inventory_generation,
     get_cached_all_inventory,
     get_cached_inventory,
-    invalidate_inventory_cache,
     set_cached_all_inventory,
     set_cached_inventory,
 )
@@ -66,10 +64,9 @@ from app.services.idempotency_service import (
 from app.services.inventory_service import (
     bulk_update_inventory,
     bulk_upload_csv,
-    check_and_record_low_stock,
     create_inventory,
+    decrement_stock,
     delete_inventory,
-    generate_draft_po_if_required,
     get_all_inventory,
     get_inventory,
     get_low_stock_items,
@@ -78,6 +75,7 @@ from app.services.inventory_service import (
     update_inventory,
     what_if_simulation,
 )
+from app.services.lot_service import LotValidationError
 from app.services.master_data_service import (
     list_products,
     list_warehouses,
@@ -99,7 +97,6 @@ from app.services.reservation_service import (
     ReservationNotFoundError,
     ReservationStateError,
     confirm_reservation,
-    ensure_available_stock,
     release_reservation,
     reserve_stock,
 )
@@ -112,18 +109,12 @@ from app.services.simulation_service import (
 from app.services.stock_ageing_service import (
     get_stock_ageing_report,
 )
-from app.services.stock_ledger_service import (
-    apply_stock_change,
-)
 from app.services.supplier_performance_service import (
     calculate_all_suppliers_performance,
     get_supplier_performance,
 )
 from app.services.transfer_recommendation_service import (
     generate_transfer_recommendations,
-)
-from app.services.valuation_service import (
-    consume_cost_layers,
 )
 
 logger = logging.getLogger(__name__)
@@ -166,6 +157,14 @@ def create_inventory_route(
 
     except HTTPException:
         raise
+
+    except LotValidationError as exc:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
 
     except ValueError as exc:
         db.rollback()
@@ -796,120 +795,13 @@ def decrement_inventory_route(
     quantity: int,
     db: Session = Depends(get_db),
 ):
-    if quantity <= 0:
-        raise HTTPException(
-            status_code=400,
-            detail="Quantity must be greater than zero",
-        )
-
-    try:
-        item = (
-            db.query(Inventory)
-            .filter(
-                Inventory.sku_id == sku_id,
-                Inventory.warehouse_id == warehouse_id,
-            )
-            .with_for_update()
-            .first()
-        )
-
-        if item is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Inventory not found",
-            )
-
-        try:
-            ensure_available_stock(db=db, inventory=item, quantity=quantity)
-        except InsufficientAvailableStockError as exc:
-            raise HTTPException(
-                status_code=409,
-                detail=str(exc),
-            ) from exc
-
-        # Consume FIFO cost layers before changing
-        # the inventory quantity.
-        consumed_layers = consume_cost_layers(
-            db=db,
-            sku_id=sku_id,
-            warehouse_id=warehouse_id,
-            quantity=quantity,
-        )
-
-        consumed_quantity = sum(
-            layer_quantity for layer_quantity, _unit_cost in consumed_layers
-        )
-
-        # Stock with no or partial cost history still moves.
-        # Missing cost layers affect valuation accuracy;
-        # they must not prevent the physical inventory movement.
-        uncosted_quantity = quantity - consumed_quantity
-
-        if uncosted_quantity > 0:
-            logger.warning(
-                "Decrement of %s units of %s at %s exceeded "
-                "available cost layers by %s units; valuation "
-                "for this SKU is incomplete until stock is "
-                "received against a PO.",
-                quantity,
-                sku_id,
-                warehouse_id,
-                uncosted_quantity,
-            )
-
-        old_quantity = int(item.quantity_on_hand)
-        apply_stock_change(
-            db=db,
-            inventory=item,
-            delta=-quantity,
-            reason="decrement",
-        )
-
-        # Every stock change is a new version. Optimistic locking (a PUT
-        # based on a pre-sale read must get 409) and the cache's version
-        # fence both depend on this.
-        item.version += 1
-
-        # Same transaction as the stock change: both commit, or neither does.
-        check_and_record_low_stock(db=db, item=item, previous_quantity=old_quantity)
-
-        db.commit()
-        db.refresh(item)
-        invalidate_inventory_cache(
-            sku_id,
-            warehouse_id,
-            version=item.version,
-        )
-
-        # -----------------------------------------------------
-        # MILESTONE 2:
-        # A sale is a common way stock falls below its
-        # reorder point, so check whether an automatic
-        # draft PO is required after the decrement.
-        #
-        # The decrement has already committed, so a missing
-        # supplier configuration must not fail the movement.
-        # -----------------------------------------------------
-        try:
-            generate_draft_po_if_required(
-                db=db,
-                inventory=item,
-            )
-        except ValueError:
-            pass
-
-        return inventory_response(
-            inventory=item,
-            db=db,
-        )
-
-    except HTTPException:
-        db.rollback()
-        raise
-
-    except Exception:
-        db.rollback()
-        raise
+    item = decrement_stock(
+        db=db,
+        sku_id=sku_id,
+        warehouse_id=warehouse_id,
+        quantity=quantity,
+    )
+    return inventory_response(inventory=item, db=db)
 
 
 # =========================================================
@@ -1005,6 +897,14 @@ def simulate_route(
 
     except HTTPException:
         raise
+
+    except LotValidationError as exc:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
 
     except ValueError as exc:
         raise HTTPException(
@@ -1277,6 +1177,14 @@ def update_inventory_route(
 
     except HTTPException:
         raise
+
+    except LotValidationError as exc:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
 
     except ValueError as exc:
         db.rollback()

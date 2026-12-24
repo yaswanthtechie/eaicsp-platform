@@ -31,6 +31,24 @@ info:
     service (owned by the gateway team).
 
 
+    Stock shrinkage incidents (R16-K9, type shrinkage) are the days on which
+    stock of one SKU at one warehouse disappeared without a sale (on-hand lower
+    than start + received - sold), grouped like sales incidents: one SKU and
+    warehouse that loses stock on several snapshots in a row is one incident.
+    They have sku_id and warehouse_id and carry gap (units that disappeared),
+    gap_pct (its share of the expected on-hand, 0 to 1), expected_on_hand and
+    actual_on_hand; on an incident those of its latest day, on an anomaly day
+    those of that day (the day is the end snapshot of the window). The four
+    fields are null on every other type.
+
+
+    Every anomaly day and incident carries an optional explanation (R16-K10):
+    why it fired (what was expected, what was observed, the deviation, the
+    limit that was crossed, what the detector used, the top factors and a
+    one-line summary). On an incident it is the explanation of its latest day.
+    It is null on anything stored before R16-K10.
+
+
     Planners can label each anomaly day (Round 16, R16-K7); those labels are
     the only thing this API writes. Detection runs are never started from here.
 
@@ -186,7 +204,50 @@ paths:
                     member_count: 44
                     classification: business_event
                     reason: "WH-BOM-01, 2026-11-16: 44 of 47 SKUs (94%) dropped; 60 rows vs about 60 expected; sales are present and moved together: a business event."
-                total: 4
+                  - anomaly_id: ANM-6e03a95b7d18-20261117
+                    incident_id: INC-6e03a95b7d18
+                    type: shrinkage
+                    scope: null
+                    sku_id: SKU-000789
+                    warehouse_id: WH-HYD-01
+                    carrier: null
+                    origin_city: null
+                    category: null
+                    direction: null
+                    day: "2026-11-17"
+                    severity: medium
+                    systemic_incident_id: null
+                    member_count: null
+                    classification: null
+                    reason: null
+                    gap: 30
+                    gap_pct: 0.1765
+                    expected_on_hand: 170
+                    actual_on_hand: 140
+                    explanation:
+                      expected: 170.0
+                      observed: 140.0
+                      deviation:
+                        value: -17.65
+                        unit: pct
+                      threshold_used:
+                        metric: gap_pct
+                        value: 0.05
+                      context:
+                        detector: stock_shrinkage
+                        end_date: '2026-11-17'
+                        gap_units: 30.0
+                        min_units: 10.0
+                        received: 0.0
+                        severity: medium
+                        sold: 30.0
+                        start_date: '2026-11-16'
+                        start_on_hand: 200.0
+                      top_factors:
+                      - name: unaccounted_stock_loss
+                        contribution: 1.0
+                      summary: 'Stock shrinkage: on-hand should have been 170 (start 200 + received 0 - sold 30) but 140 were counted: 30 units (17.6%) are unaccounted for.'
+                total: 5
                 limit: 50
                 offset: 0
         "401":
@@ -314,7 +375,53 @@ paths:
                     resolved_on: null
                     created_at: "2026-11-16T03:00:20Z"
                     updated_at: "2026-11-17T03:00:11Z"
-                total: 3
+                  - incident_id: INC-6e03a95b7d18
+                    type: shrinkage
+                    state: updated
+                    severity: medium
+                    scope: null
+                    sku_id: SKU-000789
+                    warehouse_id: WH-HYD-01
+                    carrier: null
+                    origin_city: null
+                    category: null
+                    direction: null
+                    classification: null
+                    member_count: null
+                    gap: 30
+                    gap_pct: 0.1765
+                    expected_on_hand: 170
+                    actual_on_hand: 140
+                    explanation:
+                      expected: 170.0
+                      observed: 140.0
+                      deviation:
+                        value: -17.65
+                        unit: pct
+                      threshold_used:
+                        metric: gap_pct
+                        value: 0.05
+                      context:
+                        detector: stock_shrinkage
+                        end_date: '2026-11-17'
+                        gap_units: 30.0
+                        min_units: 10.0
+                        received: 0.0
+                        severity: medium
+                        sold: 30.0
+                        start_date: '2026-11-16'
+                        start_on_hand: 200.0
+                      top_factors:
+                      - name: unaccounted_stock_loss
+                        contribution: 1.0
+                      summary: 'Stock shrinkage: on-hand should have been 170 (start 200 + received 0 - sold 30) but 140 were counted: 30 units (17.6%) are unaccounted for.'
+                    first_seen: "2026-11-15"
+                    last_seen: "2026-11-17"
+                    anomaly_count: 3
+                    resolved_on: null
+                    created_at: "2026-11-15T03:00:18Z"
+                    updated_at: "2026-11-17T03:00:14Z"
+                total: 4
                 limit: 50
                 offset: 0
         "401":
@@ -361,6 +468,33 @@ paths:
                 direction: null
                 classification: null
                 member_count: null
+                explanation:
+                  context:
+                    baseline: same_weekday_median
+                    baseline_weeks: 8
+                    cause: stockout_driven
+                    detector: sales_v1
+                    direction: drop
+                    drop_min_expected: 15.0
+                    on_hand_min: 0.0
+                    scale: 16.7742
+                    severity: high
+                    stockout_floor: 0.0
+                    stockout_window_days: 1
+                    threshold_source: default
+                    z_score: -3.1
+                  deviation:
+                    unit: pct
+                    value: -100.0
+                  expected: 52.0
+                  observed: 0.0
+                  summary: 'Sales drop: sold 0 vs about 52 expected (-100.0%, same weekday median of the last 8 weeks). Stockout driven: on hand fell to 0.'
+                  threshold_used:
+                    metric: share_of_expected
+                    value: 0.2
+                  top_factors:
+                  - contribution: 1.0
+                    name: stockout
                 first_seen: "2026-11-14"
                 last_seen: "2026-11-18"
                 anomaly_count: 5
@@ -375,6 +509,33 @@ paths:
                     member_count: null
                     classification: null
                     reason: null
+                    explanation:
+                      context:
+                        baseline: same_weekday_median
+                        baseline_weeks: 8
+                        cause: stockout_driven
+                        detector: sales_v1
+                        direction: drop
+                        drop_min_expected: 15.0
+                        on_hand_min: 0.0
+                        scale: 16.7742
+                        severity: high
+                        stockout_floor: 0.0
+                        stockout_window_days: 1
+                        threshold_source: default
+                        z_score: -3.1
+                      deviation:
+                        unit: pct
+                        value: -100.0
+                      expected: 52.0
+                      observed: 0.0
+                      summary: 'Sales drop: sold 0 vs about 52 expected (-100.0%, same weekday median of the last 8 weeks). Stockout driven: on hand fell to 0.'
+                      threshold_used:
+                        metric: share_of_expected
+                        value: 0.2
+                      top_factors:
+                      - contribution: 1.0
+                        name: stockout
                   - anomaly_id: ANM-3fa91c07d2b4-20261117
                     day: "2026-11-17"
                     severity: medium
@@ -737,7 +898,7 @@ components:
 
     Detector:
       type: string
-      enum: [sales, shipment_delay, systemic]
+      enum: [sales, shipment_delay, systemic, shrinkage]
 
     FeedbackRequest:
       type: object
@@ -834,12 +995,13 @@ components:
 
     IncidentType:
       type: string
-      enum: [spike, drop, shipment_delay, systemic]
+      enum: [spike, drop, shipment_delay, systemic, shrinkage]
       description: >
         spike or drop: sales far above or below expected for one SKU at one
         warehouse. shipment_delay: a carrier or a lane delivering later than
         its normal pattern. systemic: a whole warehouse or category whose SKUs
-        moved together (R16-K6).
+        moved together (R16-K6). shrinkage: stock of one SKU at one warehouse
+        that disappeared without a sale (R16-K9).
 
     IncidentState:
       type: string
@@ -871,7 +1033,8 @@ components:
         warehouse_id. A shipment delay has scope carrier (carrier) or scope
         lane (origin_city and warehouse_id), and no sku_id. A systemic incident
         has scope warehouse (warehouse_id) or category (category), a
-        direction, and no sku_id. The parts that do not apply are null.
+        direction, and no sku_id. A shrinkage incident has sku_id and
+        warehouse_id. The parts that do not apply are null.
       required:
         - type
         - scope
@@ -909,9 +1072,121 @@ components:
             - type: "null"
           description: spike or drop; only on a systemic incident
 
+
+    ShrinkageNumbers:
+      type: object
+      description: >
+        The numbers of a shrinkage day (R16-K9); null on every other type. On an
+        incident they are those of its latest day. gap is the units that
+        disappeared (expected_on_hand - actual_on_hand), gap_pct its share of
+        expected_on_hand (0 to 1).
+      properties:
+        gap:
+          type: [integer, "null"]
+          minimum: 0
+        gap_pct:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+        expected_on_hand:
+          type: [integer, "null"]
+          minimum: 0
+        actual_on_hand:
+          type: [integer, "null"]
+          minimum: 0
+
+    Explanation:
+      type: object
+      description: >
+        Why an anomaly fired (R16-K10): what was expected, what was observed, by
+        how much, the limit that was crossed, what the detector used and the
+        biggest factors, with a one-line summary. The summary only has numbers,
+        dates and canonical ids, never a carrier, city or category name.
+      required:
+        - expected
+        - observed
+        - deviation
+        - threshold_used
+        - context
+        - top_factors
+        - summary
+      properties:
+        expected:
+          type: number
+          description: >
+            What the detector expected, in the unit of the anomaly (units sold,
+            days of delay, units on hand, rows).
+        observed:
+          type: number
+          description: What the detector saw, same unit as expected
+        deviation:
+          type: object
+          required: [value, unit]
+          properties:
+            value:
+              type: number
+              description: >
+                A z-score (unit z) or a percent above (+) or below (-) the
+                expected value (unit pct)
+            unit:
+              type: string
+              enum: [z, pct]
+        threshold_used:
+          type: object
+          required: [metric, value]
+          properties:
+            metric:
+              type: string
+              description: What the limit is measured in, for example z_score, share_of_expected, gap_pct
+            value:
+              type: number
+              description: The limit that was crossed (the tuned one when the product class has one)
+        context:
+          type: object
+          description: >
+            What the detector used: festival window and lift, cause split,
+            baseline, settings. Scalar values only; context.detector names the
+            detector and the other keys depend on it.
+          additionalProperties:
+            type: [string, number, boolean, "null"]
+        top_factors:
+          type: array
+          maxItems: 5
+          description: >
+            The biggest factors, the largest first. The contributions are shares
+            from 0 to 1 that add up to at most 1.
+          items:
+            type: object
+            required: [name, contribution]
+            properties:
+              name:
+                type: string
+              contribution:
+                type: number
+                minimum: 0
+                maximum: 1
+        summary:
+          type: string
+          minLength: 1
+          maxLength: 240
+          description: One line of plain English
+
+    WithExplanation:
+      type: object
+      description: >
+        On an anomaly day (R16-K10): why that day fired. On an incident: why its
+        latest day fired. null on anything stored before R16-K10.
+      properties:
+        explanation:
+          oneOf:
+            - $ref: "#/components/schemas/Explanation"
+            - type: "null"
+
     Anomaly:
       allOf:
         - $ref: "#/components/schemas/Subject"
+        - $ref: "#/components/schemas/ShrinkageNumbers"
+        - $ref: "#/components/schemas/WithExplanation"
         - type: object
           required:
             - incident_id
@@ -969,6 +1244,8 @@ components:
     Incident:
       allOf:
         - $ref: "#/components/schemas/Subject"
+        - $ref: "#/components/schemas/ShrinkageNumbers"
+        - $ref: "#/components/schemas/WithExplanation"
         - type: object
           required:
             - incident_id
@@ -1039,6 +1316,25 @@ components:
       type: object
       required: [day, severity]
       properties:
+        explanation:
+          oneOf:
+            - $ref: "#/components/schemas/Explanation"
+            - type: "null"
+          description: Why this day fired (R16-K10); null on a day stored before it
+        gap:
+          type: [integer, "null"]
+          minimum: 0
+          description: Shrinkage only (R16-K9), see ShrinkageNumbers
+        gap_pct:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+        expected_on_hand:
+          type: [integer, "null"]
+          minimum: 0
+        actual_on_hand:
+          type: [integer, "null"]
+          minimum: 0
         anomaly_id:
           $ref: "#/components/schemas/AnomalyId"
         day:

@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://eaicsp.internal/contracts/events/anomaly.incident.v1.json",
   "title": "anomaly.incident",
-  "description": "One event per state change of an anomaly incident: a sales incident (type spike or drop) or a shipment delay incident (type shipment_delay, added by R16-K4; see the end of this description). A sales incident groups the anomaly days of one product at one warehouse and of one type (spike or drop) that follow each other, so a problem that lasts five days is one incident that opens, updates and resolves instead of five alerts. Published by the anomaly-detection service batch job to the Kafka topic named after event_type (anomaly.incident), partition key = payload.sku_id + '|' + payload.warehouse_id. The payload is the incident as it is after the change; consumers keep the latest event per incident_id. state: open (the first event of an incident that is still going), updated (a new anomaly day was added, which can also raise the severity) and resolved (no new anomaly day for the configured number of days). A run that covers several days sends the net change once, so an incident can be announced for the first time as resolved, and consumers must treat an unknown incident_id as new. After an incident resolves, a new one for the same product, warehouse and type is not opened for a configured number of days unless its severity is high. Delivery is at-least-once: a crash replay re-publishes the same event with the SAME event_id, so consumers de-duplicate on event_id like every other topic. anomaly.sales.detected is a separate event and is not changed by this one. Shipment delay incidents (type shipment_delay) group the unusually slow weeks of one carrier (scope carrier) or of one lane, an origin city to a destination warehouse (scope lane), the same way: a slow lane is one incident that opens, updates and resolves. They carry scope and carrier, or scope, origin_city and warehouse_id, and no sku_id; first_seen and last_seen are the Monday of the first and of the latest flagged week, and anomaly_count is the number of flagged weeks. Partition key for a shipment delay incident: 'carrier|' + payload.carrier, or 'lane|' + payload.origin_city + '|' + payload.warehouse_id. Sales incidents are exactly as before: sku_id and warehouse_id stay present on every spike or drop incident. Systemic incidents (type systemic, added by R16-K6) are one incident for a whole warehouse (scope warehouse) or category (scope category) whose SKUs moved together on the same days, in one direction (spike or drop), instead of one alert per SKU. They carry scope and warehouse_id, or scope and category, plus direction, classification (data_issue: the group's rows are missing or far below normal, or every quantity is 0, so it looks like a data problem; business_event: sales are present and moved together) and member_count (how many SKUs moved on the latest day; classification and member_count are those of the latest day), and no sku_id; first_seen and last_seen are the first and latest systemic day and anomaly_count is the number of systemic days. The SKU anomalies a systemic incident covers are not announced on their own: they get no anomaly.sales.detected event and their own SKU incident gets no event for a covered day; they stay queryable through the query API. Partition key for a systemic incident: 'warehouse|' + payload.warehouse_id, or 'category|' + payload.category. Consumers must ignore unknown fields and unknown type values so additive changes do not break them.",
+  "description": "One event per state change of an anomaly incident: a sales incident (type spike or drop) or a shipment delay incident (type shipment_delay, added by R16-K4; see the end of this description). A sales incident groups the anomaly days of one product at one warehouse and of one type (spike or drop) that follow each other, so a problem that lasts five days is one incident that opens, updates and resolves instead of five alerts. Published by the anomaly-detection service batch job to the Kafka topic named after event_type (anomaly.incident), partition key = payload.sku_id + '|' + payload.warehouse_id. The payload is the incident as it is after the change; consumers keep the latest event per incident_id. state: open (the first event of an incident that is still going), updated (a new anomaly day was added, which can also raise the severity) and resolved (no new anomaly day for the configured number of days). A run that covers several days sends the net change once, so an incident can be announced for the first time as resolved, and consumers must treat an unknown incident_id as new. After an incident resolves, a new one for the same product, warehouse and type is not opened for a configured number of days unless its severity is high. Delivery is at-least-once: a crash replay re-publishes the same event with the SAME event_id, so consumers de-duplicate on event_id like every other topic. anomaly.sales.detected is a separate event and is not changed by this one. Shipment delay incidents (type shipment_delay) group the unusually slow weeks of one carrier (scope carrier) or of one lane, an origin city to a destination warehouse (scope lane), the same way: a slow lane is one incident that opens, updates and resolves. They carry scope and carrier, or scope, origin_city and warehouse_id, and no sku_id; first_seen and last_seen are the Monday of the first and of the latest flagged week, and anomaly_count is the number of flagged weeks. Partition key for a shipment delay incident: 'carrier|' + payload.carrier, or 'lane|' + payload.origin_city + '|' + payload.warehouse_id. Sales incidents are exactly as before: sku_id and warehouse_id stay present on every spike or drop incident. Systemic incidents (type systemic, added by R16-K6) are one incident for a whole warehouse (scope warehouse) or category (scope category) whose SKUs moved together on the same days, in one direction (spike or drop), instead of one alert per SKU. They carry scope and warehouse_id, or scope and category, plus direction, classification (data_issue: the group's rows are missing or far below normal, or every quantity is 0, so it looks like a data problem; business_event: sales are present and moved together) and member_count (how many SKUs moved on the latest day; classification and member_count are those of the latest day), and no sku_id; first_seen and last_seen are the first and latest systemic day and anomaly_count is the number of systemic days. The SKU anomalies a systemic incident covers are not announced on their own: they get no anomaly.sales.detected event and their own SKU incident gets no event for a covered day; they stay queryable through the query API. Partition key for a systemic incident: 'warehouse|' + payload.warehouse_id, or 'category|' + payload.category. Stock shrinkage incidents (type shrinkage, added by R16-K9) group the days on which stock of one product at one warehouse disappeared without a sale (on-hand lower than start + received - sold between two inventory snapshots), the same way as a sales incident: one product and warehouse that loses stock on several snapshots in a row is one incident that opens, updates and resolves. They carry sku_id and warehouse_id like a sales incident, so the partition key is the same, and four optional fields with the numbers of the latest day: gap (units that disappeared), gap_pct (the gap as a share of expected_on_hand, 0 to 1), expected_on_hand and actual_on_hand. first_seen and last_seen are the first and latest flagged snapshot date and anomaly_count is the number of flagged snapshots. Consumers must ignore unknown fields and unknown type values so additive changes do not break them. Every type can also carry an optional explanation (R16-K10): why the incident's latest day fired (expected, observed, deviation, threshold_used, context, top_factors and a one-line summary). Consumers that ignore it keep working.",
   "type": "object",
   "examples": [
     {
@@ -27,6 +27,28 @@
       }
     },
     {
+      "event_id": "c3f7a9e2-81d5-4b06-a2e4-5d9b1f7c0a68",
+      "event_type": "anomaly.incident",
+      "event_version": 1,
+      "occurred_at": "2026-11-17T03:22:05.318264+00:00",
+      "producer": "anomaly-detection-service",
+      "payload": {
+        "incident_id": "INC-6e03a95b7d18",
+        "sku_id": "SKU-000789",
+        "warehouse_id": "WH-HYD-01",
+        "type": "shrinkage",
+        "state": "updated",
+        "severity": "medium",
+        "first_seen": "2026-11-15",
+        "last_seen": "2026-11-17",
+        "anomaly_count": 3,
+        "gap": 30,
+        "gap_pct": 0.1765,
+        "expected_on_hand": 170,
+        "actual_on_hand": 140
+      }
+    },
+    {
       "event_id": "5a9d2e71-3c40-4b86-a1f7-8e0d6c4b2f13",
       "event_type": "anomaly.incident",
       "event_version": 1,
@@ -45,6 +67,66 @@
         "first_seen": "2026-11-19",
         "last_seen": "2026-11-20",
         "anomaly_count": 2
+      }
+    },
+    {
+      "event_id": "c27d5b94-1e6a-4a30-8f52-3b9a0d7e1c68",
+      "event_type": "anomaly.incident",
+      "event_version": 1,
+      "occurred_at": "2026-11-09T03:20:52.318004+00:00",
+      "producer": "anomaly-detection-service",
+      "payload": {
+        "incident_id": "INC-9d27c40be315",
+        "sku_id": "SKU-000123",
+        "warehouse_id": "WH-BLR-01",
+        "type": "spike",
+        "state": "open",
+        "severity": "medium",
+        "first_seen": "2026-11-08",
+        "last_seen": "2026-11-08",
+        "anomaly_count": 1,
+        "explanation": {
+          "expected": 96.5,
+          "observed": 164.0,
+          "deviation": {
+            "value": 6.02,
+            "unit": "z"
+          },
+          "threshold_used": {
+            "metric": "z_score",
+            "value": 5.0
+          },
+          "context": {
+            "baseline": "same_weekday_median",
+            "baseline_expected": 58.0,
+            "baseline_weeks": 8,
+            "detector": "sales_v2",
+            "direction": "spike",
+            "festival": "Diwali",
+            "festival_lift": 1.62,
+            "lift_source": "festival",
+            "scale": 11.2,
+            "severity": "medium",
+            "threshold_source": "default",
+            "yearly_factor": 1.03,
+            "z_score": 6.02
+          },
+          "top_factors": [
+            {
+              "name": "vs_model_expectation",
+              "contribution": 0.5088
+            },
+            {
+              "name": "festival_lift",
+              "contribution": 0.4628
+            },
+            {
+              "name": "yearly_trend",
+              "contribution": 0.0284
+            }
+          ],
+          "summary": "Sales spike: sold 164 vs about 96 expected (z +6.0, same weekday median of the last 8 weeks). It is inside the Diwali window (festival lift x1.62, learned from earlier years)."
+        }
       }
     }
   ],
@@ -75,8 +157,8 @@
             },
             "type": {
               "type": "string",
-              "enum": ["spike", "drop", "shipment_delay", "systemic"],
-              "description": "Kind of incident: spike (sales far above expected) or drop (sales far below expected), the direction of the anomaly days of a sales incident, shipment_delay (a carrier or a lane delivering later than its normal pattern), or systemic (a whole warehouse or category whose SKUs moved together, R16-K6). A spike and a drop of the same product are separate incidents."
+              "enum": ["spike", "drop", "shipment_delay", "systemic", "shrinkage"],
+              "description": "Kind of incident: spike (sales far above expected) or drop (sales far below expected), the direction of the anomaly days of a sales incident, shipment_delay (a carrier or a lane delivering later than its normal pattern), systemic (a whole warehouse or category whose SKUs moved together, R16-K6), or shrinkage (stock of one product at one warehouse that disappeared without a sale, R16-K9). A spike and a drop of the same product are separate incidents."
             },
             "scope": {
               "type": "string",
@@ -116,6 +198,75 @@
               "minimum": 0,
               "description": "Only on a systemic incident: how many SKUs of the group moved on its latest day (the flagged SKUs; for a day with no flagged SKU, such as a day missing from the file, the SKUs that reported on the previous day and did not report on this one)."
             },
+            "gap": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Only on a shrinkage incident, as of its latest day: the units that disappeared without a sale (expected_on_hand - actual_on_hand)."
+            },
+            "gap_pct": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Only on a shrinkage incident, as of its latest day: gap as a share of expected_on_hand (0.1765 = 17.65%)."
+            },
+            "expected_on_hand": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Only on a shrinkage incident, as of its latest day: the on-hand quantity the stock should have had (start on-hand + received - sold)."
+            },
+            "actual_on_hand": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Only on a shrinkage incident, as of its latest day: the on-hand quantity of the end snapshot."
+            },
+            "explanation": {
+              "type": "object",
+              "description": "Optional (R16-K10). Why the incident's latest day fired, so a planner does not need to open a notebook: what was expected, what was observed, the deviation, the limit that was crossed, what the detector used, the biggest factors and a one-line summary. Present on incidents created after R16-K10; absent on older ones. The summary only contains numbers, dates and the canonical ids already in the event, never a carrier, city or category name.",
+              "properties": {
+                "expected": { "type": "number", "description": "What the detector expected, in the unit of the anomaly (units sold, days of delay, units on hand, rows)." },
+                "observed": { "type": "number", "description": "What the detector saw, same unit as expected." },
+                "deviation": {
+                  "type": "object",
+                  "properties": {
+                    "value": { "type": "number", "description": "A z-score (unit z) or a percent above (+) or below (-) the expected value (unit pct)." },
+                    "unit": { "type": "string", "enum": ["z", "pct"] }
+                  },
+                  "required": ["value", "unit"],
+                  "additionalProperties": false
+                },
+                "threshold_used": {
+                  "type": "object",
+                  "properties": {
+                    "metric": { "type": "string", "maxLength": 64, "description": "What the limit is measured in, e.g. z_score, share_of_expected, gap_pct." },
+                    "value": { "type": "number", "description": "The limit that was crossed (the tuned one when the product class has one)." }
+                  },
+                  "required": ["metric", "value"],
+                  "additionalProperties": false
+                },
+                "context": {
+                  "type": "object",
+                  "description": "What the detector used: festival window and lift, cause split, baseline, settings. Scalar values only; the keys depend on the detector (context.detector names it).",
+                  "additionalProperties": { "type": ["string", "number", "boolean", "null"] }
+                },
+                "top_factors": {
+                  "type": "array",
+                  "maxItems": 5,
+                  "description": "The biggest factors, the largest first. The contributions are shares from 0 to 1 that add up to at most 1.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": { "type": "string", "maxLength": 64 },
+                      "contribution": { "type": "number", "minimum": 0, "maximum": 1 }
+                    },
+                    "required": ["name", "contribution"],
+                    "additionalProperties": false
+                  }
+                },
+                "summary": { "type": "string", "minLength": 1, "maxLength": 240, "description": "One line of plain English." }
+              },
+              "required": ["expected", "observed", "deviation", "threshold_used", "context", "top_factors", "summary"],
+              "additionalProperties": false
+            },
             "state": {
               "type": "string",
               "enum": ["open", "updated", "resolved"],
@@ -153,7 +304,7 @@
           ],
           "allOf": [
             {
-              "if": { "properties": { "type": { "enum": ["spike", "drop"] } } },
+              "if": { "properties": { "type": { "enum": ["spike", "drop", "shrinkage"] } } },
               "then": { "required": ["sku_id", "warehouse_id"] }
             },
             {

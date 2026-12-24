@@ -21,6 +21,7 @@ from datetime import UTC
 import sqlalchemy as sa
 
 from . import config
+from . import explanation as explain_shape
 from .anomaly_ids import make_anomaly_id
 from .sales_incident_store import (
     IncidentDatabaseNotConfigured,
@@ -29,7 +30,7 @@ from .sales_incident_store import (
 )
 
 STATES = ("open", "updated", "resolved")
-TYPES = ("spike", "drop", "shipment_delay", "systemic")
+TYPES = ("spike", "drop", "shipment_delay", "systemic", "shrinkage")
 SEVERITIES = ("low", "medium", "high")
 
 _engine = None
@@ -149,6 +150,16 @@ def _utc(value):
     return value
 
 
+def _why(value):
+    """The stored explanation as an object, or None (a row from before R16-K10)."""
+
+    try:
+        return explain_shape.loads(value)
+    except ValueError:
+        # Not an explanation we know: show none rather than fail the whole page.
+        return None
+
+
 def _incident(row):
     return {
         "incident_id": row["incident_id"],
@@ -164,6 +175,11 @@ def _incident(row):
         "direction": row["direction"],
         "classification": row["classification"],
         "member_count": row["member_count"],
+        "gap": row["gap"],
+        "gap_pct": row["gap_pct"],
+        "expected_on_hand": row["expected_on_hand"],
+        "actual_on_hand": row["actual_on_hand"],
+        "explanation": _why(row["explanation"]),
         "first_seen": row["first_seen"],
         "last_seen": row["last_seen"],
         "anomaly_count": row["anomaly_count"],
@@ -231,6 +247,11 @@ def list_anomalies(
             incident_days.c.member_count,
             incident_days.c.classification,
             incident_days.c.reason,
+            incident_days.c.gap,
+            incident_days.c.gap_pct,
+            incident_days.c.expected_on_hand,
+            incident_days.c.actual_on_hand,
+            incident_days.c.explanation,
             incidents.c.type,
             incidents.c.scope,
             incidents.c.sku_id,
@@ -271,6 +292,11 @@ def list_anomalies(
                 "member_count": row["member_count"],
                 "classification": row["classification"],
                 "reason": row["reason"],
+                "gap": row["gap"],
+                "gap_pct": row["gap_pct"],
+                "expected_on_hand": row["expected_on_hand"],
+                "actual_on_hand": row["actual_on_hand"],
+                "explanation": _why(row["explanation"]),
             }
             for row in rows
         ],
@@ -359,6 +385,11 @@ def get_incident(engine, incident_id):
                     incident_days.c.member_count,
                     incident_days.c.classification,
                     incident_days.c.reason,
+                    incident_days.c.gap,
+                    incident_days.c.gap_pct,
+                    incident_days.c.expected_on_hand,
+                    incident_days.c.actual_on_hand,
+                    incident_days.c.explanation,
                 )
                 .where(incident_days.c.incident_id == incident_id)
                 .order_by(incident_days.c.day.desc())
@@ -377,6 +408,11 @@ def get_incident(engine, incident_id):
             "member_count": day["member_count"],
             "classification": day["classification"],
             "reason": day["reason"],
+            "gap": day["gap"],
+            "gap_pct": day["gap_pct"],
+            "expected_on_hand": day["expected_on_hand"],
+            "actual_on_hand": day["actual_on_hand"],
+            "explanation": _why(day["explanation"]),
         }
         for day in days
     ]

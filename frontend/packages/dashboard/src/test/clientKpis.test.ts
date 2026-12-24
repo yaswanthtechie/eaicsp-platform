@@ -200,6 +200,22 @@ describe("C9 - Client KPI API", () => {
     });
   });
 
+  it("accepts valid Client KPI responses with unknown extra fields", async () => {
+    const payload = {
+      ...createPayload(),
+      new_backend_field: "future field",
+    };
+
+    mockFetch(payload);
+
+    const { api } = await loadApi();
+    const result = await api.fetchClientKpis();
+
+    expect(result.stock_cover.status).toBe("success");
+    expect(result.supplier_on_time.status).toBe("success");
+    expect(result.units_sold.status).toBe("success");
+  });
+
   it("rejects an unsupported contract version", async () => {
     const payload = createPayload();
     payload.contract_version = "v2";

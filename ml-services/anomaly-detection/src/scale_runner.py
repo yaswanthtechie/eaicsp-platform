@@ -522,6 +522,7 @@ def collect(root, tasks):
                             "direction": data["direction"],
                             "run_start": data["run_start"],
                             "reason": data["reason"].astype(object),
+                            "explanation": data["explanation"].astype(object),
                         }
                     )
                 )
@@ -780,6 +781,7 @@ def _empty_scores():
             "direction": pd.Series(dtype=object),
             "run_start": pd.Series(dtype=bool),
             "reason": pd.Series(dtype=object),
+            "explanation": pd.Series(dtype=object),
         }
     )
 

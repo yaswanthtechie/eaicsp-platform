@@ -5,57 +5,30 @@ import {
 import type { AuthSession } from "./auth";
 import { supplierScorecardResponse } from "../mocks/supplierScorecardResponses";
 
-export interface SupplierPerformance {
-  supplier_id: string;
-  supplier_name: string | null;
-  received_po_count: number;
-  on_time_po_count: number;
-  on_time_delivery_percent: number | null;
-  total_po_count: number;
-  open_po_count: number;
-  late_po_count: number;
-}
+import type { SupplierPerformanceResponse } from "./generated/inventory";
+import {
+  zGetAllSuppliersPerformanceRouteApiV1InventorySuppliersPerformanceGetResponse,
+} from "./generated/inventory/zod.gen";
 
-export interface ClientRiskFeatures {
-  quality_incidents_12m: number;
-  delay_incidents_12m: number;
-  dispute_incidents_12m: number;
-  other_incidents_12m: number;
-  days_since_last_incident: number | null;
-  on_time_delivery_pct: number | null;
-  on_time_delivery_missing: boolean;
-}
+import type {
+  ClientRiskFeatures as GeneratedClientRiskFeatures,
+  EvidenceArticle,
+  EvidenceSignal,
+  RiskFactor,
+  SupplierRiskScoreResponse,
+} from "./generated/supplier-risk";
+import {
+  zSupplierRiskScoreResponse,
+} from "./generated/supplier-risk/zod.gen";
 
-export interface SupplierRiskFactor {
-  factor: string;
-  category: string;
-  weight: number;
-  description: string;
-}
+import * as z from "zod";
 
-export interface SupplierEvidenceSignal {
-  keyword: string;
-  weight: number;
-}
-
-export interface SupplierEvidenceArticle {
-  headline: string;
-  date: string | null;
-  sentiment: "positive" | "neutral" | "negative";
-  score: number;
-  signals: SupplierEvidenceSignal[];
-}
-
-export interface SupplierRiskResponse {
-  supplier_id: string;
-  score: number | null;
-  tier: "Low" | "Medium" | "High" | "Critical" | null;
-  top_factors: SupplierRiskFactor[];
-  top_evidence_articles: SupplierEvidenceArticle[];
-  computed_at: string;
-  top_reasons?: string[];
-  client_risk_features: ClientRiskFeatures | null;
-}
+export type SupplierPerformance = SupplierPerformanceResponse;
+export type ClientRiskFeatures = GeneratedClientRiskFeatures;
+export type SupplierRiskFactor = RiskFactor;
+export type SupplierEvidenceSignal = EvidenceSignal;
+export type SupplierEvidenceArticle = EvidenceArticle;
+export type SupplierRiskResponse = SupplierRiskScoreResponse;
 
 export interface SupplierScorecardRow {
   supplier_id: string;
@@ -89,8 +62,9 @@ function isMockSupplierScorecard(): boolean {
 
 async function fetchJson<T>(
   path: string,
+  schema: z.ZodType<T>,
   timeoutMs = API_TIMEOUT_MS,
-   onAuthSessionRefreshed?: (session: AuthSession) => void,
+  onAuthSessionRefreshed?: (session: AuthSession) => void,
 ) : Promise<T> {
   
   const session = getAuthSession();
@@ -132,7 +106,15 @@ async function fetchJson<T>(
       throw new HttpError(response.status);
     }
 
-    return (await response.json()) as T;
+    const payload: unknown = await response.json();
+    const parsed = schema.safeParse(payload);
+
+    if (!parsed.success) {
+      console.warn("Supplier API response failed validation.");
+      throw new Error("The server returned invalid supplier data.");
+    }
+
+    return parsed.data;
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       throw new Error("Request timed out.", { cause: error });
@@ -149,6 +131,7 @@ export async function fetchSupplierPerformance(
 ): Promise<SupplierPerformance[]> {
   return fetchJson<SupplierPerformance[]>(
     "/api/v1/inventory/suppliers/performance",
+    zGetAllSuppliersPerformanceRouteApiV1InventorySuppliersPerformanceGetResponse,
     API_TIMEOUT_MS,
     onAuthSessionRefreshed,
   );
@@ -158,8 +141,9 @@ export async function fetchSupplierRisk(
   supplierId: string,
   onAuthSessionRefreshed?: (session: AuthSession) => void,
 ): Promise<SupplierRiskResponse> {
-  return fetchJson<SupplierRiskResponse>(
+  return fetchJson(
     `/api/v1/suppliers/${encodeURIComponent(supplierId)}/risk-score`,
+    zSupplierRiskScoreResponse,
     RISK_API_TIMEOUT_MS,
     onAuthSessionRefreshed,
   );
@@ -208,7 +192,7 @@ export async function fetchSupplierScorecard(
         results[index] = {
           supplier_id: supplier.supplier_id,
           supplier_name: supplier.supplier_name?.trim() || supplier.supplier_id,
-          on_time_delivery_percent: supplier.on_time_delivery_percent,
+          on_time_delivery_percent: supplier.on_time_delivery_percent ?? null,
           risk,
           risk_error: null,
         };
@@ -216,7 +200,7 @@ export async function fetchSupplierScorecard(
         results[index] = {
           supplier_id: supplier.supplier_id,
           supplier_name: supplier.supplier_name?.trim() || supplier.supplier_id,
-          on_time_delivery_percent: supplier.on_time_delivery_percent,
+          on_time_delivery_percent: supplier.on_time_delivery_percent ?? null,
           risk: null,
           risk_error: error instanceof Error ? error.message : "Risk data unavailable.",
         };

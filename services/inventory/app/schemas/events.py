@@ -220,3 +220,29 @@ class InventoryStockReturnedEvent(BaseModel):
     producer: Literal["inventory-service"] = "inventory-service"
     trace_id: Optional[str] = None
     payload: InventoryStockReturnedPayload
+
+
+class InventoryStockExpiringPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lot_id: Annotated[str, Field(min_length=1)]
+    lot_number: Annotated[str, Field(min_length=1)]
+    sku_id: str = Field(pattern=r"^SKU-\d{6}$")
+    warehouse_id: str = Field(pattern=r"^WH-[A-Z]{3}-\d{2}$")
+    expiry_date: date
+    days_until_expiry: int = Field(ge=0)
+    quantity_on_hand: int = Field(ge=1)
+    quantity_reserved: int = Field(ge=0)
+    window_days: int = Field(ge=1)
+
+
+class InventoryStockExpiringEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: uuid.UUID
+    event_type: Literal["inventory.stock.expiring"] = "inventory.stock.expiring"
+    event_version: Literal[1] = 1
+    occurred_at: datetime
+    producer: Literal["inventory-service"] = "inventory-service"
+    trace_id: Optional[str] = None
+    payload: InventoryStockExpiringPayload

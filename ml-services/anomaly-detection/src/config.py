@@ -386,3 +386,12 @@ SCALE_SHARDS = 64
 # Fewest and most CSV rows read at once.
 SCALE_CHUNK_ROWS_MIN = 50_000
 SCALE_CHUNK_ROWS_MAX = 1_000_000
+
+# Stock shrinkage incidents (R16-K9). A shrinkage flag is dated the end snapshot
+# of its window, so these are days between snapshots: the numbers below suit a
+# daily snapshot (the same as the sales ones). With weekly snapshots raise
+# them (for example 10 / 21 / 14, as for shipment delays) or every flag is its
+# own incident. Design values, not calibrated on real losses.
+SHRINKAGE_INCIDENT_MAX_GAP_DAYS = INCIDENT_MAX_GAP_DAYS
+SHRINKAGE_INCIDENT_RESOLVE_AFTER_DAYS = INCIDENT_RESOLVE_AFTER_DAYS
+SHRINKAGE_INCIDENT_COOLDOWN_DAYS = INCIDENT_COOLDOWN_DAYS

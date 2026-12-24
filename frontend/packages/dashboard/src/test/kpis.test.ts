@@ -299,6 +299,28 @@ describe("KPI API", () => {
     );
   });
 
+  it("accepts valid KPI responses with unknown extra fields", async () => {
+    authMocks.getAuthSession.mockReturnValue({
+      access_token: "test-access-token",
+    });
+
+    const api = await loadApi("false");
+
+    const responseWithExtraField = {
+      ...api.MOCK_KPI_RESPONSE,
+      new_backend_field: "future field",
+    };
+
+    fetchMock.mockResolvedValue(makeResponse(responseWithExtraField));
+
+    const result = await api.fetchKpiDashboard();
+
+    expect(result.contract_version).toBe("v1");
+    expect(result.kpis.fill_rate).toEqual(
+      api.MOCK_KPI_RESPONSE.kpis.fill_rate,
+    );
+  });
+
   it("handles HTTP 503 service errors", async () => {
     authMocks.getAuthSession.mockReturnValue({
       access_token: "test-access-token",

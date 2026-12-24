@@ -2240,3 +2240,178 @@ Until this integration is complete, the incidents page displays live WebSocket d
 The Executive Dashboard now supports incident-based monitoring with live updates, one row per incident, state and severity filters, open-first sorting, warehouse names, and an accessible details drawer.
 
 **Pending:** Gateway endpoint integration and historical incident loading tests.
+
+# R16 [C6] — Typed API Layer and Runtime Contract Validation
+
+## Overview
+
+Implemented a typed API layer for the Executive Dashboard using generated TypeScript types and runtime Zod validation.
+
+The goal is to ensure that API responses and WebSocket messages are validated before the dashboard uses them. This helps detect backend contract changes and prevents invalid data from reaching dashboard components.
+
+### 1. OpenAPI Type Generation
+
+Configured `@hey-api/openapi-ts` to generate TypeScript types and Zod schemas from six OpenAPI contracts:
+
+- `inventory.yaml`
+- `analytics-kpis.yaml`
+- `analytics-client-kpis.yaml`
+- `supplier-risk.yaml`
+- `anomaly-detection.yaml`
+- `auth.yaml`
+
+Generated files are maintained under:
+
+`src/api/generated/`
+
+The generator configuration is maintained in:
+
+`openapi-ts.config.ts`
+
+Generate the types and schemas using:
+
+```powershell
+npm run gen:api
+```
+
+Generated files are committed to the repository so the dashboard can use the contract types directly.
+
+### 2. Runtime API Response Validation
+
+Integrated generated types and Zod validation into the API layer.
+
+The validation covers:
+
+- Inventory product and warehouse responses.
+- Analytics KPI responses.
+- Client KPI responses.
+- Supplier risk and supplier performance responses.
+- Authentication refresh and logout responses.
+- Dashboard GraphQL responses.
+
+API response data is treated as `unknown` until it passes runtime validation.
+
+Invalid responses are rejected with generic error messages. Warning logs do not include response payload values.
+
+### 3. WebSocket Message Validation
+
+Added WebSocket validation in:
+
+`src/api/websocketSchemas.ts`
+
+The validation covers:
+
+- Analytics event envelopes.
+- Inventory update messages.
+- `anomaly.incident` events and their payloads.
+
+Incoming WebSocket messages are validated before they reach the dashboard message handlers.
+
+Malformed messages are ignored, and the WebSocket connection continues processing subsequent valid messages.
+
+Unknown additional fields are accepted where the schemas support them, allowing compatible contract extensions without rejecting otherwise valid messages.
+
+### 4. TypeScript Model Integration
+
+Updated the dashboard's existing types to reuse validated types inferred from Zod schemas and generated API contracts where applicable.
+
+This reduces duplicated handwritten API types and keeps the data-access layer aligned with the OpenAPI definitions.
+
+The forecast model and dashboard-specific UI models remain separately defined where they are not directly represented by the six selected API contracts.
+
+### 5. API Drift Detection
+
+Added an API drift check:
+
+`npm run check:api-drift`
+
+The check regenerates API files from all six OpenAPI contracts into a temporary directory and compares them with the committed generated files.
+
+If a contract changes without regenerating and committing the corresponding generated files, the check fails.
+
+The existing event contract tests in `src/test/alertEventContracts.test.ts` are retained.
+
+### 6. Error Handling
+
+- Invalid API responses are rejected before being used by dashboard components.
+- Invalid GraphQL responses produce a validation error.
+- Malformed WebSocket messages are dropped without stopping later valid messages.
+- Validation warnings use generic messages and do not log response payload values.
+- Existing API fallback and retry behavior is preserved where applicable.
+
+Run the API drift check:
+
+```powershell
+npm run check:api-drift
+```
+
+Generate API types:
+
+```powershell
+npm run gen:api
+```
+
+Run the complete unit and component test suite:
+
+```powershell
+npm run test
+```
+
+### Outcome
+
+The Executive Dashboard now has generated API types, runtime response validation, WebSocket message validation, and automated OpenAPI drift detection.
+
+This provides a stronger contract boundary between the dashboard and backend services while preserving existing dashboard behavior and API contracts.
+
+# R16 [C7] — Shareable URL State and Saved Views
+
+## Overview
+
+Implemented shareable URL state and Saved Views in the Executive Dashboard.
+
+Dashboard, Incidents, Suppliers, and Alerts pages now support URL-based state, allowing users to share links and restore their views.
+
+### 1. URL State Management
+
+- Implemented URL state for Dashboard, Incidents, Suppliers, and Alerts.
+- Syncs filters, search, sorting, and pagination with URL query parameters.
+- Preserves the existing `?role=` parameter.
+- Validates query parameters and ignores invalid values.
+- Supports browser Back and Forward navigation.
+
+### 2. Shareable Deep Links
+
+- Added alert deep links using `?alert={alert_id}`.
+- Added incident deep links using `?incident={incident_id}`.
+- Opens the corresponding details drawer when a valid ID is available.
+- Supports restoring shared views after page reload.
+- Handles unknown alert and incident IDs.
+
+### 3. Saved Views
+
+- Implemented Saved Views functionality.
+- Supports saving, applying, renaming, and deleting views.
+- Stores saved views separately for each user.
+- Supports up to 20 saved views per user.
+- Applying a saved view restores its URL state.
+- Views saved before login use a shared fallback storage key because no authenticated user ID is available.
+- Shared fallback views are cleared during logout; after login, saved views use a user-specific storage key.
+
+### 4. User Data and Logout
+
+- Added user-specific saved view storage.
+- Clears saved view data during logout.
+- Prevents saved views from carrying over between users.
+
+### 5. Testing
+
+Added tests covering:
+
+- URL state parsing and validation.
+- Saved Views creation, application, renaming, and deletion.
+- Component behavior.
+- Alert deep-link sharing between two browser pages.
+
+### Outcome
+
+The Executive Dashboard now supports shareable URLs, URL-based filters and sorting, deep links to alert and incident details, browser navigation, and user-specific Saved Views.

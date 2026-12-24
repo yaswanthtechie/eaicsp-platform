@@ -1,21 +1,17 @@
+import type {
+  ValidatedAnalyticsEvent,
+  ValidatedInventoryItem,
+  ValidatedInventoryUpdate,
+} from "../api/websocketSchemas";
 export interface ForecastPoint {
   date: string; // "2026-08-01"
   predicted: number;
   lower_bound: number; // confidence band bottom
   upper_bound: number; // confidence band top
-  actual?: number; // only for past dates
+  actual?: number | null; // only for past dates
 }
 
-export interface InventoryItem {
-  sku_id: string;
-  product_name: string;
-  category: string;
-  warehouse_id: string;
-  quantity_on_hand: number;
-  reorder_point: number;
-  needs_reorder: boolean;
-  avg_daily_demand: number;
-}
+export type InventoryItem = ValidatedInventoryItem;
 
 export type AlertType =
   | "low-stock"
@@ -48,20 +44,8 @@ export interface AlertMessage {
 
 }
 
-export interface InventoryUpdate {
-  type: "inventory_update";
-  item: InventoryItem;
-}
+export type InventoryUpdate = ValidatedInventoryUpdate;
 
-export interface AnalyticsEventEnvelope {
-  event_id: string;
-  event_type: string;
-  event_version: string | number;
-  occurred_at: string;
-  producer: string;
-  severity?: string;
-  payload: Record<string, unknown>;
-  trace_id?: string | null;
-}
+export type AnalyticsEventEnvelope = ValidatedAnalyticsEvent;
 
 export type WebSocketMessage = AlertMessage | InventoryUpdate;

@@ -20,6 +20,16 @@ invalid data is never guessed: the pair is skipped and the skip is counted.
 Each run is logged to MLflow the same way as the sales anomaly runs (see
 src/sales_anomaly_tracking.py); without MLFLOW_TRACKING_URI nothing is logged.
 
+With --incidents (R16-K9) the flagged windows become incidents of type
+shrinkage next to the sales and shipment ones: one SKU at one warehouse that
+loses stock on several snapshots in a row is one incident that opens, updates
+and resolves (src/sales_incidents.py), published as anomaly.incident events and
+queryable through the API. A flag is dated the end snapshot of its window.
+--windows N checks the last N pairs of consecutive snapshot dates of the file
+(each uses only the data up to its own end date). The database comes from
+ANOMALY_DATABASE_URL; run `alembic upgrade head` first. Re-running the same
+file publishes nothing new.
+
 Run from ml-services/anomaly-detection:
 
     python -m src.stock_shrinkage --inventory inventory.csv \
@@ -27,7 +37,9 @@ Run from ml-services/anomaly-detection:
 """
 
 import argparse
+import itertools
 import logging
+import os
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
@@ -37,6 +49,7 @@ import numpy as np
 import pandas as pd
 
 from . import config
+from . import explanation as explain_shape
 from .sales_anomaly_tracking import safe_log_run
 
 log = logging.getLogger("stock_shrinkage")
@@ -81,6 +94,7 @@ FLAG_COLUMNS = [
     "gap",
     "gap_pct",
     "severity",
+    "explanation",
 ]
 
 REQUIRED = {
@@ -309,20 +323,27 @@ def check(inventory, sales, orders, start, end):
             result.above_expected += 1
 
         if is_flagged(gap, gap_pct):
+            row = {
+                "product_code": key[0],
+                "warehouse_code": key[1],
+                "start_date": start.date().isoformat(),
+                "end_date": end.date().isoformat(),
+                "start_on_hand": start_on_hand,
+                "received": units_received,
+                "sold": units_sold,
+                "expected": expected,
+                "actual": actual,
+                "gap": gap,
+                "gap_pct": round(gap_pct, 4),
+                "severity": severity(gap, gap_pct),
+            }
             flagged.append(
                 {
-                    "product_code": key[0],
-                    "warehouse_code": key[1],
-                    "start_date": start.date().isoformat(),
-                    "end_date": end.date().isoformat(),
-                    "start_on_hand": start_on_hand,
-                    "received": units_received,
-                    "sold": units_sold,
-                    "expected": expected,
-                    "actual": actual,
-                    "gap": gap,
-                    "gap_pct": round(gap_pct, 4),
-                    "severity": severity(gap, gap_pct),
+                    **row,
+                    # Why it fired (R16-K10), from the numbers above.
+                    "explanation": explain_shape.dumps(
+                        explain_shape.shrinkage_window(row)
+                    ),
                 }
             )
 
@@ -379,6 +400,137 @@ def latest_snapshot_dates(inventory):
     return pd.Timestamp(days[-2]), pd.Timestamp(days[-1])
 
 
+def snapshot_windows(inventory, count=1):
+    """The last `count` pairs of consecutive snapshot dates, oldest first."""
+
+    if count < 1:
+        raise ValueError("The number of windows must be at least 1.")
+
+    if "snapshot_date" not in inventory.columns:
+        raise ValueError("The inventory file has no column snapshot_date")
+
+    days = pd.to_datetime(
+        inventory["snapshot_date"].fillna("").astype(str).str.strip(),
+        format="%Y-%m-%d",
+        errors="coerce",
+    ).dropna()
+    days = sorted(days.unique())
+
+    if len(days) < 2:
+        raise ValueError(
+            "The inventory file needs at least two snapshot dates; "
+            f"it has {len(days)}. Pass --start and --end if the dates are in "
+            "different files."
+        )
+
+    pairs = [(pd.Timestamp(a), pd.Timestamp(b)) for a, b in itertools.pairwise(days)]
+
+    return pairs[-count:]
+
+
+def merge_results(results):
+    """One Result for several windows: the flags together, the counts added."""
+
+    merged = Result(
+        start=results[0].start,
+        end=results[-1].end,
+        flags=pd.concat([r.flags for r in results], ignore_index=True)
+        if any(len(r.flags) for r in results)
+        else pd.DataFrame(columns=FLAG_COLUMNS),
+    )
+
+    for r in results:
+        merged.checked += r.checked
+        merged.above_expected += r.above_expected
+        merged.unattributable_rows += r.unattributable_rows
+        merged.skipped.update(r.skipped)
+
+    # The same undated rows are met in every window: count them once.
+    merged.undated_rows = max(r.undated_rows for r in results)
+
+    return merged
+
+
+def check_windows(inventory, sales, orders, count=1):
+    """check() for the last `count` snapshot windows, as one Result."""
+
+    return merge_results(
+        [
+            check(inventory, sales, orders, a, b)
+            for a, b in snapshot_windows(inventory, count)
+        ]
+    )
+
+
+def incident_anomalies(flags):
+    """
+    The flagged windows as anomaly days for the incident tables
+    (src/sales_incidents.py, family shrinkage): dated the end snapshot.
+    """
+
+    return pd.DataFrame(
+        {
+            "product": flags["product_code"],
+            "warehouse": flags["warehouse_code"],
+            "date": pd.to_datetime(flags["end_date"]),
+            "severity": flags["severity"],
+            "gap": flags["gap"],
+            "gap_pct": flags["gap_pct"],
+            "expected": flags["expected"],
+            "actual": flags["actual"],
+            "explanation": flags["explanation"],
+        }
+    )
+
+
+def track_incidents(
+    result,
+    engine,
+    publisher=None,
+    last_days=None,
+    dry_run=False,
+):
+    """
+    Group the flags of a run into shrinkage incidents and send their events.
+
+    Also when nothing is flagged: quiet incidents must resolve (as of the end
+    snapshot). Returns the summary of sales_incidents.track().
+    """
+
+    from . import sales_incidents
+
+    return sales_incidents.track(
+        engine,
+        incident_anomalies(result.flags),
+        result.end,
+        publisher=publisher,
+        last_days=last_days,
+        dry_run=dry_run,
+        settings=sales_incidents.shrinkage_settings(),
+        family=sales_incidents.SHRINKAGE,
+        require_explanation=True,
+    )
+
+
+def incident_line(tracking, dry_run, error=None):
+    """The part of the run line about incidents (empty without --incidents)."""
+
+    if error is not None:
+        return f"  incidents: FAILED ({error})"
+
+    if tracking is None:
+        return ""
+
+    return (
+        f"  incidents: {tracking['opened']} opened, {tracking['updated']} updated, "
+        f"{tracking['resolved']} resolved, "
+        f"{tracking['suppressed_by_cooldown']} held by cooldown, "
+        f"{tracking['skipped_ids']} not usable as incidents, "
+        f"{'would send' if dry_run else 'sent'} "
+        f"{tracking['events_created'] if dry_run else tracking['events_sent']} events"
+    )
+
+
 def summary_line(result):
     counts = result.severity_counts()
     skipped = ", ".join(f"{k} {v}" for k, v in result.skipped.items()) or "none"
@@ -395,7 +547,7 @@ def summary_line(result):
     )
 
 
-def log_to_mlflow(result, files):
+def log_to_mlflow(result, files, tracking=None):
     """Log this run to MLflow. Never raises."""
 
     metrics = {
@@ -409,6 +561,18 @@ def log_to_mlflow(result, files):
 
     for reason in SKIP_REASONS:
         metrics[f"skipped_{reason}"] = result.skipped.get(reason, 0)
+
+    if tracking is not None:
+        metrics.update(
+            {
+                "incidents_opened": tracking["opened"],
+                "incidents_updated": tracking["updated"],
+                "incidents_resolved": tracking["resolved"],
+                "incident_suppressed_by_cooldown": tracking["suppressed_by_cooldown"],
+                "incident_skipped_ids": tracking["skipped_ids"],
+                "incident_events_sent": tracking["events_sent"],
+            }
+        )
 
     return safe_log_run(
         "stock-shrinkage",
@@ -434,12 +598,123 @@ def main(argv=None):
     )
     parser.add_argument("--end", help="end snapshot date (default: latest in the file)")
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="flags CSV to write")
+    parser.add_argument(
+        "--windows",
+        type=int,
+        default=1,
+        help="Check the last N pairs of consecutive snapshot dates (default 1: "
+        "the latest). Not with --start and --end.",
+    )
+    parser.add_argument(
+        "--incidents",
+        action="store_true",
+        help="Also group the flags into shrinkage incidents (open, updated, "
+        "resolved), kept in Postgres, and publish one anomaly.incident event "
+        "per state change. Needs ANOMALY_DATABASE_URL and `alembic upgrade head`.",
+    )
+    parser.add_argument(
+        "--last-days",
+        type=int,
+        default=None,
+        help="Only send incident events for flags from the last N days up to the "
+        "latest snapshot; older ones are recorded as skipped. Needed on the "
+        "first --incidents run.",
+    )
+    parser.add_argument(
+        "--publish-all",
+        action="store_true",
+        help="First --incidents run only: send the whole history on purpose.",
+    )
+    parser.add_argument(
+        "--incident-events-log",
+        default=None,
+        help="Write the anomaly.incident events to this JSON-lines file as well "
+        "(or instead of Kafka with --no-kafka).",
+    )
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--no-kafka", action="store_true")
     args = parser.parse_args(argv)
 
     if bool(args.start) != bool(args.end):
         parser.error("--start and --end go together: pass both or neither.")
 
+    if args.windows < 1:
+        parser.error("--windows must be at least 1")
+
+    if args.windows > 1 and args.start:
+        parser.error("--windows cannot be used with --start and --end.")
+
+    if args.last_days is not None and args.last_days < 1:
+        parser.error("--last-days must be at least 1")
+
+    if args.last_days is not None and args.publish_all:
+        parser.error("Use either --last-days or --publish-all, not both.")
+
+    if (args.last_days is not None or args.publish_all) and not args.incidents:
+        parser.error("--last-days and --publish-all are for --incidents runs.")
+
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+
+    incident_engine = None
+    publishers = []
+
+    if args.incidents:
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from . import sales_incident_store, sales_incidents
+        from .sales_anomaly_batch import (
+            JsonlEventLog,
+            KafkaSalesEventPublisher,
+        )
+        from .sales_incident_events import EVENT_TYPE as INCIDENT_EVENT_TYPE
+
+        try:
+            incident_engine = sales_incident_store.make_engine()
+
+            with incident_engine.connect() as conn:
+                empty = sales_incident_store.is_empty(
+                    conn, sales_incidents.FAMILY_TYPES[sales_incidents.SHRINKAGE]
+                )
+        except sales_incident_store.IncidentDatabaseNotConfigured as error:
+            parser.error(str(error))
+        except SQLAlchemyError as error:
+            parser.error(
+                "Cannot use the incident tables (is the database up and "
+                f"`alembic upgrade head` done?): {error.__class__.__name__}"
+            )
+
+        if (
+            empty
+            and args.last_days is None
+            and not args.publish_all
+            and not args.dry_run
+        ):
+            parser.error(
+                "There is no shrinkage incident yet, so this would send the "
+                "whole history as incident events. Pass --last-days N "
+                "(recommended) or --publish-all."
+            )
+
+        if not args.dry_run:
+            if not args.no_kafka:
+                publishers.append(
+                    KafkaSalesEventPublisher(
+                        os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"),
+                        INCIDENT_EVENT_TYPE,
+                    )
+                )
+
+            if args.incident_events_log:
+                publishers.append(JsonlEventLog(args.incident_events_log))
+
+            if not publishers:
+                parser.error(
+                    "Nothing to publish incident events to: drop --no-kafka or "
+                    "set --incident-events-log."
+                )
+
+    tracking = None
+    tracking_error = None
 
     try:
         inventory = pd.read_csv(args.inventory, dtype=str)
@@ -447,11 +722,15 @@ def main(argv=None):
         orders = pd.read_csv(args.purchase_orders, dtype=str)
 
         if args.start and args.end:
-            start, end = pd.Timestamp(args.start), pd.Timestamp(args.end)
+            result = check(
+                inventory,
+                sales,
+                orders,
+                pd.Timestamp(args.start),
+                pd.Timestamp(args.end),
+            )
         else:
-            start, end = latest_snapshot_dates(inventory)
-
-        result = check(inventory, sales, orders, start, end)
+            result = check_windows(inventory, sales, orders, args.windows)
 
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -461,19 +740,43 @@ def main(argv=None):
 
         return 2
 
-    log_to_mlflow(
-        result,
-        {
-            "inventory": Path(args.inventory).name,
-            "sales": Path(args.sales).name,
-            "purchase_orders": Path(args.purchase_orders).name,
-        },
-    )
+    if incident_engine is not None:
+        # Also when nothing is flagged: quiet incidents must resolve. A failure
+        # here is reported and gives exit code 1; the flags file is already written.
+        try:
+            from .sales_anomaly_batch import FanOutPublisher
 
-    print(summary_line(result))
+            tracking = track_incidents(
+                result,
+                incident_engine,
+                publisher=FanOutPublisher(publishers),
+                last_days=args.last_days,
+                dry_run=args.dry_run,
+            )
+        except Exception as error:
+            log.exception("Incident tracking failed.")
+            tracking_error = type(error).__name__
+        finally:
+            for publisher in publishers:
+                publisher.close()
+
+            incident_engine.dispose()
+
+    if not args.dry_run:
+        log_to_mlflow(
+            result,
+            {
+                "inventory": Path(args.inventory).name,
+                "sales": Path(args.sales).name,
+                "purchase_orders": Path(args.purchase_orders).name,
+            },
+            tracking,
+        )
+
+    print(summary_line(result) + incident_line(tracking, args.dry_run, tracking_error))
     print(f"flags written to {out}")
 
-    return 0
+    return 1 if tracking_error else 0
 
 
 if __name__ == "__main__":

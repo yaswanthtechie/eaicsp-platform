@@ -14,6 +14,7 @@ import re
 import uuid
 from datetime import UTC, datetime
 
+from . import explanation as explain_shape
 from .sales_anomaly_events import (
     SEVERITY_VALUES,
     SKU_PATTERN,
@@ -29,7 +30,8 @@ STATES = ("open", "updated", "resolved")
 SALES_TYPES = ("spike", "drop")
 SHIPMENT_TYPE = "shipment_delay"
 SYSTEMIC_TYPE = "systemic"
-TYPES = (*SALES_TYPES, SHIPMENT_TYPE, SYSTEMIC_TYPE)
+SHRINKAGE_TYPE = "shrinkage"
+TYPES = (*SALES_TYPES, SHIPMENT_TYPE, SYSTEMIC_TYPE, SHRINKAGE_TYPE)
 SHIPMENT_SCOPES = ("carrier", "lane")
 SYSTEMIC_SCOPES = ("warehouse", "category")
 SCOPES = (*SHIPMENT_SCOPES, *SYSTEMIC_SCOPES)
@@ -84,7 +86,7 @@ def make_incident_id(
     return "INC-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
-def incident_payload(
+def _incident_payload(
     *,
     incident_id,
     sku_id,
@@ -102,6 +104,10 @@ def incident_payload(
     direction=None,
     classification=None,
     member_count=None,
+    gap=None,
+    gap_pct=None,
+    expected_on_hand=None,
+    actual_on_hand=None,
 ):
     """
     Return the validated payload of one anomaly.incident event.
@@ -110,7 +116,10 @@ def incident_payload(
     delay incident has a scope: carrier (carrier) or lane (origin_city and
     warehouse_id); it has no sku_id. A systemic incident (R16-K6) has scope
     warehouse (warehouse_id) or category (category), a direction, a
-    classification and a member count; it has no sku_id.
+    classification and a member count; it has no sku_id. A shrinkage incident
+    (R16-K9) has sku_id and warehouse_id like a sales one, and the numbers of its
+    latest day: gap (units that disappeared), gap_pct, expected_on_hand and
+    actual_on_hand.
     """
 
     if not INCIDENT_ID_PATTERN.fullmatch(str(incident_id)):
@@ -143,6 +152,19 @@ def incident_payload(
         for value in (category, direction, classification, member_count)
     ):
         raise ValueError("Only a systemic incident has category, direction, ...")
+
+    shrinkage = incident_type == SHRINKAGE_TYPE
+    numbers = {
+        "gap": gap,
+        "gap_pct": gap_pct,
+        "expected_on_hand": expected_on_hand,
+        "actual_on_hand": actual_on_hand,
+    }
+
+    if shrinkage:
+        _check_shrinkage_numbers(numbers)
+    elif any(value is not None for value in numbers.values()):
+        raise ValueError("Only a shrinkage incident has gap, gap_pct, ...")
 
     shipment = incident_type == SHIPMENT_TYPE
 
@@ -213,7 +235,40 @@ def incident_payload(
         "sku_id": str(sku_id),
         "warehouse_id": str(warehouse_id),
         **common,
+        **(numbers if shrinkage else {}),
     }
+
+
+def incident_payload(*, explanation=None, **fields):
+    """
+    The validated payload of one anomaly.incident event (see _incident_payload
+    for the fields). explanation (R16-K10) is optional: why the incident's
+    latest day fired, the object from src/explanation.py. It is left out when it
+    is None, so events from before R16-K10 and callers without one look as they
+    did.
+    """
+
+    payload = _incident_payload(**fields)
+
+    if explanation is not None:
+        payload["explanation"] = explain_shape.validate(explanation)
+
+    return payload
+
+
+def _check_shrinkage_numbers(numbers):
+    """gap and the two on-hand numbers are whole units, gap_pct a share of expected."""
+
+    for name in ("gap", "expected_on_hand", "actual_on_hand"):
+        value = numbers[name]
+
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{name} must be an integer, 0 or more.")
+
+    pct = numbers["gap_pct"]
+
+    if isinstance(pct, bool) or not isinstance(pct, int | float) or not 0 <= pct <= 1:
+        raise ValueError("gap_pct must be a number from 0 to 1.")
 
 
 def _systemic_payload(
