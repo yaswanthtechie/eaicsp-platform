@@ -89,6 +89,51 @@ def _build_diff_parser() -> argparse.ArgumentParser:
     return diff_parser
 
 
+def _add_quarantine_subparser(subparsers: argparse._SubParsersAction) -> None:
+    q_parser = subparsers.add_parser(
+        "quarantine",
+        help="Split a client CSV into clean and quarantined rows with masked reject reports.",
+    )
+    q_parser.add_argument("--input", required=True, type=Path, help="Path to client CSV.")
+    q_parser.add_argument("--entity", required=True, help="Entity name in spec.yaml.")
+    q_parser.add_argument("--spec", required=True, type=Path, help="Path to read-only spec.yaml.")
+    q_parser.add_argument(
+        "--config",
+        default=PROJECT_ROOT / "configs" / "dev" / "quarantine.yaml",
+        type=Path,
+        help="Path to quarantine.yaml.",
+    )
+    q_parser.add_argument("--output-dir", required=True, type=Path, help="Output directory.")
+    q_parser.add_argument("--log-to-file", action="store_true", help="Enable timestamped file logging.")
+    q_parser.set_defaults(func=_run_quarantine_cli)
+
+
+def _run_quarantine_cli(args: argparse.Namespace) -> int:
+    from data_validator.quarantine import quarantine_file
+
+    try:
+        result = quarantine_file(
+            input_csv=args.input,
+            entity=args.entity,
+            spec_path=args.spec,
+            config_path=args.config,
+            output_dir=args.output_dir,
+        )
+    except Exception as exc:
+        logger.error("Quarantine execution failed: %s", exc)
+        return 1
+
+    if result.status == "FAILED_THRESHOLD":
+        logger.error(
+            "Quarantine threshold breached for %s: %.2f%% > %.2f%%",
+            result.file_name,
+            result.quarantine_share * 100,
+            result.max_quarantine_share * 100,
+        )
+        return 2
+    return 0
+
+
 def parse_args(args: Optional[list[str]] = None) -> argparse.Namespace:
     raw_args = sys.argv[1:] if args is None else args
 
@@ -99,8 +144,15 @@ def parse_args(args: Optional[list[str]] = None) -> argparse.Namespace:
         parsed.command = "diff"
         return parsed
 
+    # Route `quarantine` subcommand without breaking existing top-level flags
+    if raw_args and raw_args[0] == "quarantine":
+        q_root = argparse.ArgumentParser(prog="validate_cli.py")
+        subparsers = q_root.add_subparsers(dest="command")
+        _add_quarantine_subparser(subparsers)
+        return q_root.parse_args(raw_args)
+
     parser = argparse.ArgumentParser(
-        description="Standalone Quality Gate CLI (use `diff --help` for load-to-load comparison)"
+        description="Standalone Quality Gate CLI (use `diff --help` or `quarantine --help` for subcommands)"
     )
     parser.add_argument("--file", type=Path, required=True, help="Path to input CSV")
     parser.add_argument("--config", type=Path, default=PROJECT_ROOT / "configs" / "dev" / "sales_rules.yaml",
@@ -199,6 +251,7 @@ def export_report(report: Any, output_path: Path) -> None:
         logger.exception("Failed to write JSON output to %s: %s", output_path, e)
         raise
 
+
 def _persist_run(report, dataset_name: str, duration_seconds: float) -> Optional[int]:
     """
     Save this batch run to Postgres.
@@ -232,15 +285,23 @@ def _persist_run(report, dataset_name: str, duration_seconds: float) -> Optional
     logger.info("Validation run saved to Postgres as run_id=%s", run_id)
     return None
 
+
 def main(cli_args: Optional[list[str]] = None) -> int:
     """Main execution flow. Returns an integer exit code."""
     args = parse_args(cli_args)
     # Initialize the handlers when the script actually runs
-    setup_logger(os.getenv("LOG_LEVEL", DEFAULT_LOG_LEVEL), enable_file_logging=args.log_to_file)
+    setup_logger(
+        os.getenv("LOG_LEVEL", DEFAULT_LOG_LEVEL),
+        enable_file_logging=getattr(args, "log_to_file", False),
+    )
 
     # --- INTERCEPT: LOAD DIFF SUBCOMMAND ---
     if getattr(args, "command", "validate") == "diff":
         return run_diff_command(args)
+
+    # --- INTERCEPT: QUARANTINE SUBCOMMAND ---
+    if getattr(args, "command", "validate") == "quarantine":
+        return _run_quarantine_cli(args)
 
     input_path: Path = args.file
     # Resolve the config path dynamically based on the environment

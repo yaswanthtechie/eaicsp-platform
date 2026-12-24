@@ -1,0 +1,39 @@
+defaults:
+  max_quarantine_share: 0.10
+  max_examples: 10
+  date_formats:
+    - "%Y-%m-%d"
+  pii_salt_env: "PII_MASK_SALT"
+  client_ingest_rules_path: "client_ingest_rules.yaml"
+
+# Only true canonical ID columns (assigned after canonical_id_mapping)
+canonical_id_columns:
+  sku_id: "SKU"
+  warehouse_id: "WH"
+  supplier_id: "SUP"
+  po_id: "PO"
+
+# Columns where personal data is expected by spec.yaml (allowed to load, still masked in reports)
+pii_allowed_columns:
+  - contact_email
+  - email
+  - phone
+  - contact_phone
+
+# Free-text columns where person-name detection (check_names=True) is enabled
+free_text_columns:
+  - description
+  - notes
+  - comments
+  - incident_description
+  - remarks
+
+# Optional per-entity overrides (merges over defaults)
+entities:
+  purchase_order_history:
+    max_quarantine_share: 0.05
+    max_examples: 15
+  carriers:
+    max_quarantine_share: 0.25
+  warehouse_master:
+    max_quarantine_share: 0.35

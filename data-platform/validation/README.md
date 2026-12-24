@@ -1396,3 +1396,29 @@ check_client_load_diff = BashOperator(
     ),
 )
 ```
+
+
+# Client row-level quarantine
+
+One bad row should neither fail an entire client file nor slip into the warehouse with only a log line. The `quarantine` splitter evaluates each row against `spec.yaml` (read-only) and `config/quarantine.yaml`, writes clean rows to `<stem>.clean.csv` and rejected rows to `<stem>.quarantine.csv` (preserving the original row, 1-based row number, and reason codes), and generates deterministic JSON and Markdown reject reports with all personal data masked via `profiling/src/pii.py` (`PII_MASK_SALT`).
+
+## What is checked
+- **Non-canonical IDs (`non_canonical_id`):** Validates `SKU-000123`, `WH-BLR-01`, `SUP-00045`, and `PO-2026-000123` formats using the shared regexes in `profiling/src/pii.py`.
+- **Missing required values (`missing_required`):** Flags blank values in columns marked `required: true` in `spec.yaml`.
+- **Wrong type or unparseable date (`invalid_type_or_date`):** Flags invalid integers, floats, or dates outside configured formats.
+- **Out of range (`out_of_range`):** Flags numeric values outside `min`/`max` bounds in `spec.yaml`.
+- **Unmasked personal data (`unmasked_pii`):** Scans all columns (including extra columns) using `profiling/src/pii.py`; personal data is always masked in both JSON and Markdown reject reports.
+- **Threshold circuit breaker:** If the quarantined row share exceeds `max_quarantine_share`, the file status is `FAILED_THRESHOLD`, no `.clean.csv` is written, and the CLI exits with code `2`.
+- **Security note:** <stem>.quarantine.csv preserves the original unmasked rows for internal remediation and must not be sent to the client. Only <stem>.reject_report.json and <stem>.reject_report.md (where personal data is masked) are safe to share externally.
+
+## How to run
+```bash
+export PII_MASK_SALT="your-secret-salt"
+
+python -m data_validator.validate_cli quarantine --input data/messy_sales.csv --entity sales_history --spec ../etl/client_ingest/spec.yaml --config configs/dev/quarantine.yaml --output-dir reports/quarantine/
+```
+
+## How to test
+```bash
+pytest -m "not integration"
+```

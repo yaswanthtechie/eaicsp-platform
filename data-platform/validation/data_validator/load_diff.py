@@ -99,7 +99,30 @@ class FileDiffReport(BaseModel):
         return "\n".join(lines)
 
 
-def _extract_column_types(spec_path: str | Path | None, df: pd.DataFrame, file_key: str | None = None) -> tuple[list[str], list[str]]:
+def load_spec(spec_path: str | Path) -> dict[str, Any]:
+    """Load a read-only spec.yaml file."""
+    with open(spec_path, "r", encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
+
+
+def get_spec_columns(
+    spec: dict[str, Any], file_key: str | None = None
+) -> dict[str, Any] | list[Any]:
+    """Extract column definitions for a file_key from spec.yaml."""
+    candidates = [file_key, f"{file_key}.csv"] if file_key else []
+    for section_name in ("files", "entities"):
+        section = spec.get(section_name)
+        if isinstance(section, dict):
+            for key in candidates:
+                if key in section:
+                    return (section[key] or {}).get("columns", {})
+    return spec.get("columns", {})
+
+
+
+def _extract_column_types(
+    spec_path: str | Path | None, df: pd.DataFrame, file_key: str | None = None
+) -> tuple[list[str], list[str]]:
     """
     Determine numeric and text/code columns from spec.yaml (read-only).
     Falls back to DataFrame dtypes if spec_path is not provided or uses an alternate schema layout.
@@ -108,15 +131,9 @@ def _extract_column_types(spec_path: str | Path | None, df: pd.DataFrame, file_k
     text_cols: list[str] = []
 
     if spec_path and Path(spec_path).exists():
-        with open(spec_path, "r", encoding="utf-8") as f:
-            spec = yaml.safe_load(f) or {}
+        spec = load_spec(spec_path)
+        columns_spec = get_spec_columns(spec, file_key=file_key)
 
-        # Real client spec layout: files: <file_key>: columns: {...}
-        files_spec = spec.get("files")
-        if isinstance(files_spec, dict) and file_key in files_spec:
-            columns_spec = (files_spec[file_key] or {}).get("columns", {})
-        else:
-            columns_spec = spec.get("columns", {})
         if isinstance(columns_spec, dict):
             for col_name, col_meta in columns_spec.items():
                 if col_name not in df.columns:
