@@ -9,6 +9,7 @@ from app.models.purchase_order import PurchaseOrder, PurchaseOrderVersion
 from app.models.sales_history import SalesHistory
 from app.models.stock_ledger import CycleCountTask, StockAdjustment, StockLedger
 from app.models.stock_reservation import StockReservation
+from app.models.stock_return import StockReturn
 from app.models.supplier import Supplier, SupplierLeadTime
 from app.models.warehouse import Warehouse
 
@@ -28,6 +29,7 @@ __all__ = [
     "StockAdjustment",
     "StockLedger",
     "StockReservation",
+    "StockReturn",
     "Supplier",
     "SupplierComplianceState",
     "SupplierLeadTime",

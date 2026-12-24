@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://eaicsp.platform/contracts/events/inventory.stock.returned.v1.json",
+  "title": "InventoryStockReturnedEvent",
+  "description": "Event emitted by Inventory Service when a quarantined stock return completes inspection and disposition.",
+  "type": "object",
+  "required": [
+    "event_id",
+    "event_type",
+    "event_version",
+    "occurred_at",
+    "producer",
+    "payload"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique UUID v4 for idempotency tracking."
+    },
+    "event_type": {
+      "type": "string",
+      "const": "inventory.stock.returned",
+      "description": "Event type identifier."
+    },
+    "event_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Schema version number (integer 1)."
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC ISO-8601 timestamp when return disposition completed."
+    },
+    "producer": {
+      "type": "string",
+      "const": "inventory-service",
+      "description": "Originating service."
+    },
+    "trace_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Optional distributed tracing correlation identifier."
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "return_id",
+        "sku_id",
+        "warehouse_id",
+        "quantity",
+        "source",
+        "reason",
+        "status",
+        "restocked_quantity",
+        "scrapped_quantity",
+        "returned_to_supplier_quantity",
+        "inspected_by",
+        "inspected_at"
+      ],
+      "properties": {
+        "return_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique return identifier."
+        },
+        "sku_id": {
+          "type": "string",
+          "pattern": "^SKU-\\d{6}$",
+          "description": "Canonical Product / SKU ID (e.g. SKU-000123)."
+        },
+        "warehouse_id": {
+          "type": "string",
+          "pattern": "^WH-[A-Z]{3}-\\d{2}$",
+          "description": "Canonical Warehouse ID (e.g. WH-BLR-01)."
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Total returned quantity."
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Origin of the return (e.g. customer, transit, warehouse)."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Reason for the return."
+        },
+        "status": {
+          "type": "string",
+          "const": "DISPOSED",
+          "description": "Disposition status."
+        },
+        "restocked_quantity": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Units moved from quarantine into sellable stock."
+        },
+        "scrapped_quantity": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Units permanently scrapped from quarantine."
+        },
+        "returned_to_supplier_quantity": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Units returned to supplier from quarantine."
+        },
+        "po_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^PO-\\d{4}-\\d{6}$",
+          "description": "Optional linked Purchase Order ID."
+        },
+        "supplier_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^SUP-\\d{5}$",
+          "description": "Optional linked canonical Supplier ID."
+        },
+        "inspected_by": {
+          "type": "string",
+          "minLength": 1,
+          "description": "User who performed inspection and disposition."
+        },
+        "inspected_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC ISO-8601 timestamp of disposition."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

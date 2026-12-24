@@ -1,0 +1,510 @@
+import concurrent.futures
+import json
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
+from sqlalchemy import create_engine, inspect
+
+from app.core.auth import verify_token
+from app.main import app
+from app.models.inventory import Inventory
+from app.models.outbox import Outbox
+from app.models.product import Product
+from app.models.purchase_order import PurchaseOrder
+from app.models.sales_history import SalesHistory
+from app.models.stock_ledger import StockLedger
+from app.models.stock_return import StockReturn
+from app.models.supplier import Supplier
+from app.services.reorder_service import get_reorder_plan
+from app.services.reservation_service import (
+    InsufficientAvailableStockError,
+    reserve_stock,
+)
+from app.services.supplier_performance_service import get_supplier_performance
+from app.services.transfer_recommendation_service import (
+    generate_transfer_recommendations,
+)
+from tests.conftest import TestingSessionLocal, _as_user
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+RETURNED_SCHEMA_PATH = (
+    REPO_ROOT / "contracts" / "events" / "inventory.stock.returned.v1.json"
+)
+RETURNED_EXAMPLE_PATH = (
+    REPO_ROOT / "contracts" / "events" / "examples" / "inventory.stock.returned.v1.json"
+)
+
+
+def _validate_returned_schema(data: dict) -> None:
+    schema = json.loads(RETURNED_SCHEMA_PATH.read_text(encoding="utf-8"))
+    Draft202012Validator(
+        schema, format_checker=Draft202012Validator.FORMAT_CHECKER
+    ).validate(data)
+
+
+def _seed_return_env(
+    db_session,
+    *,
+    sku_id: str = "SKU-000951",
+    warehouse_id: str = "WH-BLR-01",
+    po_id: str = "PO-2026-000951",
+    supplier_id: str = "SUP-00045",
+    qty_on_hand: int = 10,
+    safety_stock: int = 10,
+    avg_daily_demand: float = 2.0,
+) -> tuple[Inventory, PurchaseOrder]:
+    if db_session.get(Product, sku_id) is None:
+        db_session.add(
+            Product(
+                sku_id=sku_id,
+                name=f"Returnable {sku_id}",
+                category="Electronics",
+                unit_price=150.0,
+                unit_cost=100.0,
+                supplier_id=supplier_id,
+            )
+        )
+    if db_session.get(Supplier, supplier_id) is None:
+        db_session.add(
+            Supplier(
+                supplier_id=supplier_id,
+                supplier_name="Quality Supplier",
+                sku_id=sku_id,
+                unit_cost=100.0,
+                lead_time_days=5,
+            )
+        )
+    inv = Inventory(
+        sku_id=sku_id,
+        warehouse_id=warehouse_id,
+        product_name=f"Returnable {sku_id}",
+        category="Electronics",
+        quantity_on_hand=qty_on_hand,
+        reserved_quantity=0,
+        quarantine_quantity=0,
+        avg_daily_demand=avg_daily_demand,
+        lead_time_days=5,
+        safety_stock=safety_stock,
+        version=1,
+    )
+    po = PurchaseOrder(
+        po_id=po_id,
+        sku_id=sku_id,
+        warehouse_id=warehouse_id,
+        supplier_id=supplier_id,
+        quantity=20,
+        unit_cost=100.0,
+        expected_cost=2000.0,
+        status="received",
+        approval_status="approved",
+        expected_date=date.today() + timedelta(days=5),
+        received_date=date.today(),
+    )
+    db_session.add_all([inv, po])
+    db_session.commit()
+    return inv, po
+
+
+def test_migration_014_creates_quarantine_and_stock_returns_table(tmp_path):
+    db_file = tmp_path / "returns_mig.db"
+    db_url = f"sqlite:///{db_file}"
+    cfg = Config("alembic.ini")
+    cfg.set_main_option("sqlalchemy.url", db_url)
+    command.upgrade(cfg, "head")
+
+    engine = create_engine(db_url)
+    inspector = inspect(engine)
+    assert "stock_returns" in set(inspector.get_table_names())
+    inv_cols = {c["name"] for c in inspector.get_columns("inventory")}
+    assert "quarantine_quantity" in inv_cols
+
+
+def test_returns_routes_registered_before_catchall_and_permissions(client, db_session):
+    route_paths = [
+        getattr(route, "path", "") for route in app.routes if hasattr(route, "path")
+    ]
+    returns_idx = route_paths.index("/api/v1/inventory/returns")
+    disp_idx = route_paths.index("/api/v1/inventory/returns/{return_id}/disposition")
+    catchall_idx = route_paths.index("/api/v1/inventory/{sku_id}/{warehouse_id}")
+    assert returns_idx < catchall_idx
+    assert disp_idx < catchall_idx
+
+    _seed_return_env(db_session, sku_id="SKU-000951")
+
+    # Missing Idempotency-Key -> rejected (422)
+    missing_key = client.post(
+        "/api/v1/inventory/returns",
+        json={
+            "sku_id": "SKU-000951",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 5,
+            "source": "customer",
+            "reason": "Damaged box",
+        },
+    )
+    assert missing_key.status_code == 422
+
+    # Invalid role (analyst has inventory:read only) -> 403 on POST /returns and disposition
+    app.dependency_overrides[verify_token] = _as_user("analyst")
+    forbidden_create = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-key-forbidden"},
+        json={
+            "sku_id": "SKU-000951",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 5,
+            "source": "customer",
+            "reason": "Damaged box",
+        },
+    )
+    assert forbidden_create.status_code == 403
+
+    forbidden_disp = client.post(
+        "/api/v1/inventory/returns/RET-DOESNOTEXIST/disposition",
+        json={"restock_quantity": 5},
+    )
+    assert forbidden_disp.status_code == 403
+
+    # Restore warehouse_manager
+    app.dependency_overrides[verify_token] = _as_user("warehouse_manager")
+
+
+def test_return_receipt_isolates_quarantine_from_reservations_reorder_and_transfers(
+    client, db_session
+):
+    _seed_return_env(
+        db_session,
+        sku_id="SKU-000952",
+        warehouse_id="WH-BLR-01",
+        po_id="PO-2026-000952",
+        qty_on_hand=5,
+        safety_stock=10,
+        avg_daily_demand=4.0,
+    )
+    # Add destination warehouse below ROP so transfer recommendations run
+    dest_inv = Inventory(
+        sku_id="SKU-000952",
+        warehouse_id="WH-BOM-01",
+        product_name="Returnable SKU-000952",
+        category="Electronics",
+        quantity_on_hand=2,
+        reserved_quantity=0,
+        quarantine_quantity=0,
+        avg_daily_demand=3.0,
+        lead_time_days=5,
+        safety_stock=10,
+        version=1,
+    )
+    db_session.add(dest_inv)
+    db_session.add(
+        SalesHistory(
+            sku_id="SKU-000952",
+            warehouse_id="WH-BOM-01",
+            sale_date=date.today() - timedelta(days=1),
+            quantity_sold=3,
+        )
+    )
+    db_session.commit()
+
+    # Receive 200 units into quarantine -> sellable on-hand MUST stay 5
+    resp = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-key-quarantine-1"},
+        json={
+            "sku_id": "SKU-000952",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 200,
+            "source": "customer",
+            "reason": "Inspection hold",
+            "po_id": "PO-2026-000952",
+        },
+    )
+    assert resp.status_code == 201
+    ret_data = resp.json()
+    assert ret_data["status"] == "QUARANTINED"
+    assert ret_data["quantity"] == 200
+    assert ret_data["supplier_id"] == "SUP-00045"
+
+    db_session.expire_all()
+    inv = (
+        db_session.query(Inventory)
+        .filter_by(sku_id="SKU-000952", warehouse_id="WH-BLR-01")
+        .one()
+    )
+    assert inv.quantity_on_hand == 5
+    assert inv.quarantine_quantity == 200
+    assert inv.available_quantity == 5
+
+    # Quarantined stock cannot be reserved
+    with pytest.raises(InsufficientAvailableStockError):
+        reserve_stock(db_session, "SKU-000952", "WH-BLR-01", quantity=6)
+
+    # Reorder plan ignores quarantine (WH-BLR-01 still below ROP with 5 on-hand)
+    plan = get_reorder_plan(db=db_session, warehouse_id="WH-BLR-01")
+    assert len(plan) == 1
+    assert plan[0]["sku_id"] == "SKU-000952"
+    assert plan[0]["quantity_on_hand"] == 5
+
+    # Transfer recommendations ignore quarantine (WH-BLR-01 has 5 on-hand, NOT 205 excess)
+    recs = generate_transfer_recommendations(db=db_session, publish_events=False)
+    for rec in recs:
+        if rec["sku_id"] == "SKU-000952":
+            assert rec.get("source_warehouse") != "WH-BLR-01"
+
+
+def test_split_disposition_validation_409_ledger_event_and_supplier_quality(
+    client, db_session
+):
+    assert RETURNED_SCHEMA_PATH.exists()
+    assert RETURNED_EXAMPLE_PATH.exists()
+    _validate_returned_schema(
+        json.loads(RETURNED_EXAMPLE_PATH.read_text(encoding="utf-8"))
+    )
+
+    _seed_return_env(
+        db_session,
+        sku_id="SKU-000953",
+        warehouse_id="WH-BLR-01",
+        po_id="PO-2026-000953",
+        qty_on_hand=10,
+    )
+
+    # Receive 12 units into quarantine
+    create_resp = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-key-disp-1"},
+        json={
+            "sku_id": "SKU-000953",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 12,
+            "source": "customer",
+            "reason": "Mixed condition return",
+        },
+    )
+    assert create_resp.status_code == 201
+    return_id = create_resp.json()["return_id"]
+
+    # Incorrect total -> 422
+    bad_total = client.post(
+        f"/api/v1/inventory/returns/{return_id}/disposition",
+        json={
+            "restock_quantity": 5,
+            "scrap_quantity": 2,
+            "return_to_supplier_quantity": 0,
+        },
+    )
+    assert bad_total.status_code == 422
+
+    # return_to_supplier > 0 without po_id -> 422
+    missing_po = client.post(
+        f"/api/v1/inventory/returns/{return_id}/disposition",
+        json={
+            "restock_quantity": 7,
+            "scrap_quantity": 2,
+            "return_to_supplier_quantity": 3,
+        },
+    )
+    assert missing_po.status_code == 422
+
+    # Compliance officer has inventory:inspect and can execute split disposition
+    app.dependency_overrides[verify_token] = _as_user("compliance_officer")
+    disp_resp = client.post(
+        f"/api/v1/inventory/returns/{return_id}/disposition",
+        json={
+            "restock_quantity": 7,
+            "scrap_quantity": 2,
+            "return_to_supplier_quantity": 3,
+            "po_id": "PO-2026-000953",
+            "notes": "Split inspection complete",
+        },
+    )
+    assert disp_resp.status_code == 200
+    disp_data = disp_resp.json()
+    assert disp_data["status"] == "DISPOSED"
+    assert disp_data["restocked_quantity"] == 7
+    assert disp_data["scrapped_quantity"] == 2
+    assert disp_data["returned_to_supplier_quantity"] == 3
+    assert disp_data["disposition_po_id"] == "PO-2026-000953"
+    assert disp_data["disposition_supplier_id"] == "SUP-00045"
+
+    # Second disposition -> 409 Conflict
+    second_disp = client.post(
+        f"/api/v1/inventory/returns/{return_id}/disposition",
+        json={
+            "restock_quantity": 12,
+            "scrap_quantity": 0,
+            "return_to_supplier_quantity": 0,
+        },
+    )
+    assert second_disp.status_code == 409
+
+    # Verify Inventory updated cleanly (10 + 7 restocked = 17, quarantine = 0)
+    db_session.expire_all()
+    inv = (
+        db_session.query(Inventory)
+        .filter_by(sku_id="SKU-000953", warehouse_id="WH-BLR-01")
+        .one()
+    )
+    assert inv.quantity_on_hand == 17
+    assert inv.quarantine_quantity == 0
+
+    # Verify StockLedger entries
+    ledger_rows = (
+        db_session.query(StockLedger)
+        .filter_by(sku_id="SKU-000953", reference=return_id)
+        .order_by(StockLedger.id.asc())
+        .all()
+    )
+    assert [(r.reason, r.change) for r in ledger_rows] == [
+        ("return_received", 0),
+        ("return_restocked", 7),
+        ("return_scrapped", 0),
+        ("return_to_supplier", 0),
+    ]
+
+    # Verify Outbox event validates against inventory.stock.returned v1 contract
+    events = (
+        db_session.query(Outbox)
+        .filter_by(event_type="inventory.stock.returned", aggregate_id=return_id)
+        .all()
+    )
+    assert len(events) == 1
+    _validate_returned_schema(json.loads(events[0].payload))
+
+    # Verify supplier performance counts supplier return against quality
+    perf = get_supplier_performance(db=db_session, supplier_id="SUP-00045")
+    assert perf is not None
+    assert perf.return_count == 1
+    assert perf.returned_units_count == 3
+    assert perf.quality_rate_percent == 0.0  # 1 received PO, 1 return -> 0%
+
+
+def test_return_idempotency_replay_and_concurrent_duplicates(client, db_session):
+    _seed_return_env(db_session, sku_id="SKU-000954", po_id="PO-2026-000954")
+
+    payload = {
+        "sku_id": "SKU-000954",
+        "warehouse_id": "WH-BLR-01",
+        "quantity": 4,
+        "source": "customer",
+        "reason": "Wrong color",
+    }
+    r1 = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-idemp-key-1"},
+        json=payload,
+    )
+    r2 = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-idemp-key-1"},
+        json=payload,
+    )
+    assert r1.status_code == 201
+    assert r2.status_code == 201
+    assert r1.json()["return_id"] == r2.json()["return_id"]
+    assert db_session.query(StockReturn).filter_by(sku_id="SKU-000954").count() == 1
+
+    # Concurrent duplicate requests with the same Idempotency-Key never create duplicate returns
+    def _send_concurrent(_idx: int):
+        app.dependency_overrides[verify_token] = _as_user("warehouse_manager")
+        with TestClient(app) as tc:
+            return tc.post(
+                "/api/v1/inventory/returns",
+                headers={"Idempotency-Key": "ret-concurrent-key"},
+                json=payload,
+            ).status_code
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        codes = [
+            f.result() for f in [pool.submit(_send_concurrent, i) for i in range(2)]
+        ]
+
+    assert all(c in (201, 409) for c in codes)
+    assert 201 in codes
+    with TestingSessionLocal() as check_db:
+        assert check_db.query(StockReturn).filter_by(sku_id="SKU-000954").count() == 2
+
+
+def test_list_returns_filters_and_pagination(client, db_session):
+    _seed_return_env(
+        db_session,
+        sku_id="SKU-000955",
+        warehouse_id="WH-BLR-01",
+        po_id="PO-2026-000955",
+        supplier_id="SUP-00045",
+    )
+    _seed_return_env(
+        db_session,
+        sku_id="SKU-000956",
+        warehouse_id="WH-MUM-01",
+        po_id="PO-2026-000956",
+        supplier_id="SUP-00046",
+    )
+
+    r1 = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-list-1"},
+        json={
+            "sku_id": "SKU-000955",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 3,
+            "source": "customer",
+            "reason": "Defect A",
+            "po_id": "PO-2026-000955",
+        },
+    )
+    assert r1.status_code == 201
+    r2 = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-list-2"},
+        json={
+            "sku_id": "SKU-000956",
+            "warehouse_id": "WH-MUM-01",
+            "quantity": 5,
+            "source": "transit",
+            "reason": "Defect B",
+            "po_id": "PO-2026-000956",
+        },
+    )
+    assert r2.status_code == 201
+
+    # Dispose r1
+    d1 = client.post(
+        f"/api/v1/inventory/returns/{r1.json()['return_id']}/disposition",
+        json={
+            "restock_quantity": 3,
+            "scrap_quantity": 0,
+            "return_to_supplier_quantity": 0,
+        },
+    )
+    assert d1.status_code == 200
+
+    # Filter by status, warehouse, supplier, and pagination
+    by_status = client.get("/api/v1/inventory/returns", params={"status": "DISPOSED"})
+    assert by_status.status_code == 200
+    assert by_status.json()["total"] == 1
+    assert by_status.json()["items"][0]["return_id"] == r1.json()["return_id"]
+
+    by_wh_sup = client.get(
+        "/api/v1/inventory/returns",
+        params={"warehouse_id": "WH-MUM-01", "supplier_id": "SUP-00046"},
+    )
+    assert by_wh_sup.status_code == 200
+    assert by_wh_sup.json()["total"] == 1
+    assert by_wh_sup.json()["items"][0]["return_id"] == r2.json()["return_id"]
+
+    paginated = client.get(
+        "/api/v1/inventory/returns", params={"limit": 1, "offset": 1}
+    )
+    assert paginated.status_code == 200
+    assert paginated.json()["total"] == 2
+    assert len(paginated.json()["items"]) == 1
+
+    # Invalid filter rejected (422)
+    bad_filter = client.get("/api/v1/inventory/returns", params={"status": "INVALID"})
+    assert bad_filter.status_code == 422

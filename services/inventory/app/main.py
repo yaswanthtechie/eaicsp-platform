@@ -29,6 +29,9 @@ from app.routes.purchase_orders import (
 from app.routes.reports import (
     router as reports_router,
 )
+from app.routes.returns import (
+    router as returns_router,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +144,11 @@ app.include_router(
 
 app.include_router(
     cycle_counting_router,
+    prefix="/api/v1/inventory",
+)
+
+app.include_router(
+    returns_router,
     prefix="/api/v1/inventory",
 )
 

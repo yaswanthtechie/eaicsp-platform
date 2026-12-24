@@ -44,6 +44,13 @@ class Inventory(Base):
         default=0,
     )
 
+    quarantine_quantity: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+
     # R4 compatibility.
     # Actual demand is calculated from SalesHistory.
     avg_daily_demand: Mapped[float] = mapped_column(
@@ -106,5 +113,9 @@ class Inventory(Base):
         CheckConstraint(
             "reserved_quantity >= 0",
             name="ck_inventory_reserved_quantity_non_negative",
+        ),
+        CheckConstraint(
+            "quarantine_quantity >= 0",
+            name="ck_inventory_quarantine_quantity_non_negative",
         ),
     )

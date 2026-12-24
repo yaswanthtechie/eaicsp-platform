@@ -740,6 +740,174 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/returns:
+    get:
+      tags:
+      - Returns & Quarantine
+      summary: List stock returns with optional filters and pagination (R16-B12)
+      operationId: list_returns_route_api_v1_inventory_returns_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - QUARANTINED
+            - DISPOSED
+            type: string
+          - type: 'null'
+          description: Filter by return status (QUARANTINED or DISPOSED)
+          title: Status
+        description: Filter by return status (QUARANTINED or DISPOSED)
+      - name: warehouse_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^WH-[A-Z]{3}-\d{2}$
+          - type: 'null'
+          description: Optional canonical warehouse ID filter (e.g. WH-BLR-01)
+          title: Warehouse Id
+        description: Optional canonical warehouse ID filter (e.g. WH-BLR-01)
+      - name: supplier_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^SUP-\d{5}$
+          - type: 'null'
+          description: Optional canonical supplier ID filter (e.g. SUP-00045)
+          title: Supplier Id
+        description: Optional canonical supplier ID filter (e.g. SUP-00045)
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Paginated list of stock returns
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReturnListResponse'
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient permissions
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - Returns & Quarantine
+      summary: Receive returned stock into quarantine (R16-B12)
+      description: Places returned units into quarantine without increasing sellable
+        on-hand stock. Requires a mandatory Idempotency-Key header.
+      operationId: create_return_route_api_v1_inventory_returns_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          description: Mandatory idempotency key for safe request retries.
+          title: Idempotency-Key
+        description: Mandatory idempotency key for safe request retries.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReturnCreateRequest'
+      responses:
+        '201':
+          description: Return recorded in quarantine
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReturnResponse'
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient permissions
+        '404':
+          description: Inventory or Purchase Order not found
+        '409':
+          description: Idempotency-Key conflict with different request body
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/inventory/returns/{return_id}/disposition:
+    post:
+      tags:
+      - Returns & Quarantine
+      summary: Inspect and dispose a quarantined return (R16-B12)
+      description: Allocates quarantined units across restock, scrap, and return_to_supplier
+        (must sum to returned quantity). One-time operation; subsequent attempts return
+        409.
+      operationId: dispose_return_route_api_v1_inventory_returns__return_id__disposition_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: return_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Return Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReturnDispositionRequest'
+      responses:
+        '200':
+          description: Return disposition completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReturnResponse'
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Insufficient permissions (requires inventory:inspect)
+        '404':
+          description: Return, Inventory, or Purchase Order not found
+        '409':
+          description: Return has already been disposed
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/inventory/graphql:
     get:
       tags:
@@ -2872,6 +3040,251 @@ components:
       - created_at
       - updated_at
       title: ReservationResponse
+    ReturnCreateRequest:
+      properties:
+        sku_id:
+          type: string
+          pattern: ^SKU-\d{6}$
+          title: Sku Id
+          description: Canonical Product / SKU ID (e.g. SKU-000123)
+        warehouse_id:
+          type: string
+          pattern: ^WH-[A-Z]{3}-\d{2}$
+          title: Warehouse Id
+          description: Canonical Warehouse ID (e.g. WH-BLR-01)
+        quantity:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Quantity
+          description: Returned quantity placed into quarantine
+        source:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Source
+          description: Source of return (e.g. customer, transit, warehouse)
+        reason:
+          type: string
+          maxLength: 255
+          minLength: 1
+          title: Reason
+          description: Reason for return
+        po_id:
+          anyOf:
+          - type: string
+            pattern: ^PO-\d{4}-\d{6}$
+          - type: 'null'
+          title: Po Id
+          description: Optional original Purchase Order ID
+      additionalProperties: false
+      type: object
+      required:
+      - sku_id
+      - warehouse_id
+      - quantity
+      - source
+      - reason
+      title: ReturnCreateRequest
+      example:
+        po_id: PO-2026-000123
+        quantity: 10
+        reason: Damaged packaging on delivery
+        sku_id: SKU-000123
+        source: customer
+        warehouse_id: WH-BLR-01
+    ReturnDispositionRequest:
+      properties:
+        restock_quantity:
+          type: integer
+          minimum: 0.0
+          title: Restock Quantity
+          default: 0
+        scrap_quantity:
+          type: integer
+          minimum: 0.0
+          title: Scrap Quantity
+          default: 0
+        return_to_supplier_quantity:
+          type: integer
+          minimum: 0.0
+          title: Return To Supplier Quantity
+          default: 0
+        po_id:
+          anyOf:
+          - type: string
+            pattern: ^PO-\d{4}-\d{6}$
+          - type: 'null'
+          title: Po Id
+          description: Purchase Order ID (required when return_to_supplier_quantity
+            > 0)
+        notes:
+          anyOf:
+          - type: string
+            maxLength: 1000
+          - type: 'null'
+          title: Notes
+      additionalProperties: false
+      type: object
+      title: ReturnDispositionRequest
+      example:
+        notes: 6 units intact, 2 crushed, 2 returned to supplier
+        po_id: PO-2026-000123
+        restock_quantity: 6
+        return_to_supplier_quantity: 2
+        scrap_quantity: 2
+    ReturnListResponse:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ReturnResponse'
+          type: array
+          title: Items
+        total:
+          type: integer
+          minimum: 0.0
+          title: Total
+        limit:
+          type: integer
+          minimum: 1.0
+          title: Limit
+        offset:
+          type: integer
+          minimum: 0.0
+          title: Offset
+      type: object
+      required:
+      - items
+      - total
+      - limit
+      - offset
+      title: ReturnListResponse
+      example:
+        items:
+        - po_id: PO-2026-000123
+          quantity: 10
+          reason: Damaged packaging on delivery
+          received_at: '2026-12-18T11:30:00Z'
+          received_by: '1'
+          restocked_quantity: 0
+          return_id: RET-A1B2C3D4E5F6
+          returned_to_supplier_quantity: 0
+          scrapped_quantity: 0
+          sku_id: SKU-000123
+          source: customer
+          status: QUARANTINED
+          supplier_id: SUP-00045
+          warehouse_id: WH-BLR-01
+        limit: 50
+        offset: 0
+        total: 1
+    ReturnResponse:
+      properties:
+        return_id:
+          type: string
+          title: Return Id
+        sku_id:
+          type: string
+          title: Sku Id
+        warehouse_id:
+          type: string
+          title: Warehouse Id
+        quantity:
+          type: integer
+          title: Quantity
+        source:
+          type: string
+          title: Source
+        reason:
+          type: string
+          title: Reason
+        po_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Po Id
+        supplier_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Supplier Id
+        status:
+          type: string
+          enum:
+          - QUARANTINED
+          - DISPOSED
+          title: Status
+        restocked_quantity:
+          type: integer
+          title: Restocked Quantity
+          default: 0
+        scrapped_quantity:
+          type: integer
+          title: Scrapped Quantity
+          default: 0
+        returned_to_supplier_quantity:
+          type: integer
+          title: Returned To Supplier Quantity
+          default: 0
+        disposition_po_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Disposition Po Id
+        disposition_supplier_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Disposition Supplier Id
+        disposition_notes:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Disposition Notes
+        received_by:
+          type: string
+          title: Received By
+        received_at:
+          type: string
+          format: date-time
+          title: Received At
+        inspected_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Inspected By
+        inspected_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Inspected At
+      type: object
+      required:
+      - return_id
+      - sku_id
+      - warehouse_id
+      - quantity
+      - source
+      - reason
+      - status
+      - received_by
+      - received_at
+      title: ReturnResponse
+      example:
+        po_id: PO-2026-000123
+        quantity: 10
+        reason: Damaged packaging on delivery
+        received_at: '2026-12-18T11:30:00Z'
+        received_by: '1'
+        restocked_quantity: 0
+        return_id: RET-A1B2C3D4E5F6
+        returned_to_supplier_quantity: 0
+        scrapped_quantity: 0
+        sku_id: SKU-000123
+        source: customer
+        status: QUARANTINED
+        supplier_id: SUP-00045
+        warehouse_id: WH-BLR-01
     SafetyStockInputs:
       properties:
         avg_daily_demand:
@@ -3377,6 +3790,23 @@ components:
           minimum: 0.0
           title: Unverified Po Count
           default: 0
+        return_count:
+          type: integer
+          minimum: 0.0
+          title: Return Count
+          default: 0
+        returned_units_count:
+          type: integer
+          minimum: 0.0
+          title: Returned Units Count
+          default: 0
+        quality_rate_percent:
+          anyOf:
+          - type: number
+            maximum: 100.0
+            minimum: 0.0
+          - type: 'null'
+          title: Quality Rate Percent
       type: object
       required:
       - supplier_id
