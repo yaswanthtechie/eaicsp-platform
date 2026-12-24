@@ -365,12 +365,12 @@ def _find_orphan_ledger_entries(db: Session) -> list[dict[str, Any]]:
     ):
         _add(entry, "stock_adjustment_or_cycle_count")
 
-    # 4. reconciliation entries without a matching ReconciliationRun
+    # 4. reconciliation / opening_balance entries without a matching ReconciliationRun
     rec_exists = exists().where(ReconciliationRun.run_id == StockLedger.reference)
     for entry in (
         db.query(StockLedger)
         .filter(
-            StockLedger.reason == "reconciliation",
+            StockLedger.reason.in_(("reconciliation", "opening_balance")),
             or_(StockLedger.reference.is_(None), ~rec_exists),
         )
         .all()
@@ -388,6 +388,19 @@ def _find_orphan_ledger_entries(db: Session) -> list[dict[str, Any]]:
         _add(entry, "inventory")
 
     return [orphans_by_id[k] for k in sorted(orphans_by_id)]
+
+
+def _acquire_apply_lock(session: Session) -> bool:
+    """Acquire the PostgreSQL transaction-scoped advisory lock for apply runs."""
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        return bool(
+            session.execute(
+                text("SELECT pg_try_advisory_xact_lock(:lock_id)"),
+                {"lock_id": _RECONCILIATION_ADVISORY_LOCK_ID},
+            ).scalar()
+        )
+    return True
 
 
 def run_reconciliation(
@@ -430,28 +443,7 @@ def run_reconciliation(
 
     try:
         if apply:
-            bind = session.get_bind()
-            if bind is not None and bind.dialect.name == "postgresql":
-                acquired = bool(
-                    session.execute(
-                        text("SELECT pg_try_advisory_xact_lock(:lock_id)"),
-                        {"lock_id": _RECONCILIATION_ADVISORY_LOCK_ID},
-                    ).scalar()
-                )
-                if not acquired:
-                    raise ReconciliationInProgressError(
-                        "Another reconciliation apply run is already in progress"
-                    )
-
-            active_apply = (
-                session.query(ReconciliationRun.run_id)
-                .filter(
-                    ReconciliationRun.mode == "apply",
-                    ReconciliationRun.status == "RUNNING",
-                )
-                .first()
-            )
-            if active_apply is not None:
+            if not _acquire_apply_lock(session):
                 raise ReconciliationInProgressError(
                     "Another reconciliation apply run is already in progress"
                 )
@@ -472,6 +464,7 @@ def run_reconciliation(
         repaired_cache_keys: list[tuple[str, str, int]] = []
 
         if apply and mismatches:
+            effective_mismatches: list[dict[str, Any]] = []
             for mismatch in mismatches:
                 sku_id = mismatch["sku_id"]
                 warehouse_id = mismatch["warehouse_id"]
@@ -487,15 +480,19 @@ def run_reconciliation(
                 )
                 # Re-read ledger and active reservations under the row lock so
                 # movements committed after _find_mismatches are never overwritten.
-                ledger_sum = int(
-                    session.query(func.coalesce(func.sum(StockLedger.change), 0))
+                ledger_row = (
+                    session.query(
+                        func.count(StockLedger.id),
+                        func.coalesce(func.sum(StockLedger.change), 0),
+                    )
                     .filter(
                         StockLedger.sku_id == sku_id,
                         StockLedger.warehouse_id == warehouse_id,
                     )
-                    .scalar()
-                    or 0
+                    .one()
                 )
+                ledger_count = int(ledger_row[0] or 0)
+                ledger_sum = int(ledger_row[1] or 0)
                 active_reserved = int(
                     session.query(func.coalesce(func.sum(StockReservation.quantity), 0))
                     .filter(
@@ -507,17 +504,36 @@ def run_reconciliation(
                     or 0
                 )
 
-                # Ledger is source of truth; floor at 0 and write a correcting
-                # ledger entry only for unexplainable balance (e.g. negative floor
-                # or orphan ledger rows without an Inventory record).
-                target_on_hand = max(0, ledger_sum) if inv is not None else 0
+                if inv is not None and ledger_count == 0:
+                    # Seeded/existing Inventory with no ledger history yet: preserve
+                    # on-hand (floored at 0) by writing an opening_balance entry.
+                    target_on_hand = max(0, int(inv.quantity_on_hand))
+                    entry_reason = "opening_balance"
+                else:
+                    # Ledger is source of truth once ledger history exists (or when
+                    # no Inventory row exists); floor at 0.
+                    target_on_hand = max(0, ledger_sum) if inv is not None else 0
+                    entry_reason = "reconciliation"
+
+                inv_on_hand = int(inv.quantity_on_hand) if inv is not None else 0
                 inv_reserved = int(inv.reserved_quantity or 0) if inv is not None else 0
                 needs_on_hand_fix = target_on_hand != ledger_sum or (
-                    inv is not None and int(inv.quantity_on_hand) != target_on_hand
+                    inv is not None and inv_on_hand != target_on_hand
                 )
                 needs_reserved_fix = inv is not None and inv_reserved != active_reserved
 
                 if needs_on_hand_fix or needs_reserved_fix:
+                    effective_mismatches.append(
+                        {
+                            **mismatch,
+                            "inventory_on_hand": inv_on_hand,
+                            "ledger_sum": ledger_sum,
+                            "difference": inv_on_hand - ledger_sum,
+                            "inventory_reserved": inv_reserved,
+                            "active_reservations_sum": active_reserved,
+                            "reserved_difference": inv_reserved - active_reserved,
+                        }
+                    )
                     record_reconciliation_entry(
                         db=session,
                         sku_id=sku_id,
@@ -527,6 +543,7 @@ def run_reconciliation(
                         target_on_hand=target_on_hand,
                         target_reserved=active_reserved if inv is not None else None,
                         run_id=run_id,
+                        reason=entry_reason,
                         changed_by=triggered_by,
                         timestamp=datetime.now(UTC),
                     )
@@ -535,6 +552,8 @@ def run_reconciliation(
                         repaired_cache_keys.append(
                             (sku_id, warehouse_id, int(inv.version))
                         )
+
+            mismatches = effective_mismatches
 
         finished_at = datetime.now(UTC)
         duration_ms = round((time.perf_counter() - perf_start) * 1000.0, 3)

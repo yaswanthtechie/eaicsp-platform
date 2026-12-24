@@ -105,12 +105,13 @@ def record_reconciliation_entry(
     target_on_hand: int,
     target_reserved: int | None,
     run_id: str,
+    reason: str = "reconciliation",
     changed_by: str = "reconciliation",
     timestamp: datetime | None = None,
 ) -> StockLedger | None:
     """
-    Append a correcting StockLedger row (reason='reconciliation') and align
-    Inventory.quantity_on_hand / reserved_quantity in the same transaction
+    Append a correcting StockLedger row (reason='reconciliation' or 'opening_balance')
+    and align Inventory.quantity_on_hand / reserved_quantity in the same transaction
     without ever editing or deleting existing ledger rows.
     """
     if target_on_hand < 0:
@@ -129,7 +130,7 @@ def record_reconciliation_entry(
             change=delta,
             quantity_before=int(ledger_sum),
             quantity_after=int(target_on_hand),
-            reason="reconciliation",
+            reason=reason,
             reference=run_id,
             changed_by=changed_by,
             timestamp=now,

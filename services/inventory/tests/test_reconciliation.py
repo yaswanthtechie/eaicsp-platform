@@ -236,19 +236,15 @@ def test_negative_ledger_floor_writes_correcting_ledger_entry(db_session):
     assert rerun.repaired_count == 0
 
 
-def test_concurrent_apply_run_is_refused_while_running(client, db_session):
+def test_concurrent_apply_advisory_lock_refuses_second_run(
+    client, db_session, monkeypatch
+):
+    from app.services import reconciliation_service
     from app.services.reconciliation_service import ReconciliationInProgressError
 
-    active_run = ReconciliationRun(
-        run_id="REC-ACTIVE000001",
-        mode="apply",
-        status="RUNNING",
-        started_at=datetime.now(UTC),
-        triggered_by="cli",
-        summary_json="{}",
+    monkeypatch.setattr(
+        reconciliation_service, "_acquire_apply_lock", lambda _session: False
     )
-    db_session.add(active_run)
-    db_session.commit()
 
     with pytest.raises(ReconciliationInProgressError, match="already in progress"):
         run_reconciliation(db=db_session, apply=True, triggered_by="pytest")
@@ -256,7 +252,7 @@ def test_concurrent_apply_run_is_refused_while_running(client, db_session):
     resp = client.post("/api/v1/inventory/reconciliation/run?apply=true")
     assert resp.status_code == 409
 
-    # Dry run is still permitted even while an apply run is recorded as RUNNING
+    # Dry run does not require the apply advisory lock
     dry_resp = client.post("/api/v1/inventory/reconciliation/run?apply=false")
     assert dry_resp.status_code == 200
 
@@ -338,6 +334,7 @@ def test_apply_rereads_fresh_ledger_sum_under_lock_and_skips_stale_mismatch(
 
     repaired = run_reconciliation(db=db_session, apply=True, triggered_by="pytest")
     # SKU-000913 is skipped (no longer mismatches); only SKU-000914 is repaired to fresh 150
+    assert repaired.mismatch_count == 1
     assert repaired.repaired_count == 1
 
     db_session.expire_all()
@@ -356,6 +353,63 @@ def test_apply_rereads_fresh_ledger_sum_under_lock_and_skips_stale_mismatch(
         == 150
     )
     assert db_session.query(StockLedger).filter_by(reason="reconciliation").count() == 0
+
+
+def test_opening_balance_created_for_seeded_inventory_without_ledger_history(
+    db_session,
+):
+    _seed_inv(db_session, sku_id="SKU-000915", qty=500)
+    assert db_session.query(StockLedger).filter_by(sku_id="SKU-000915").count() == 0
+
+    repaired = run_reconciliation(db=db_session, apply=True, triggered_by="pytest")
+    assert repaired.mismatch_count == 1
+    assert repaired.repaired_count == 1
+
+    db_session.expire_all()
+    inv = db_session.query(Inventory).filter_by(sku_id="SKU-000915").one()
+    assert inv.quantity_on_hand == 500
+
+    ob_entry = (
+        db_session.query(StockLedger)
+        .filter_by(sku_id="SKU-000915", reason="opening_balance")
+        .one()
+    )
+    assert ob_entry.change == 500
+    assert ob_entry.quantity_before == 0
+    assert ob_entry.quantity_after == 500
+    assert ob_entry.reference == repaired.run_id
+
+    # Second apply finds zero mismatches and changes nothing
+    rerun = run_reconciliation(db=db_session, apply=True, triggered_by="pytest")
+    assert rerun.mismatch_count == 0
+    assert rerun.repaired_count == 0
+    assert rerun.orphan_ledger_count == 0
+    assert (
+        db_session.query(Inventory)
+        .filter_by(sku_id="SKU-000915")
+        .one()
+        .quantity_on_hand
+        == 500
+    )
+    assert db_session.query(StockLedger).filter_by(sku_id="SKU-000915").count() == 1
+
+
+def test_metrics_requires_bearer_prefix_when_token_configured(client, monkeypatch):
+    monkeypatch.setenv("METRICS_BEARER_TOKEN", "secret-metrics-token")
+
+    assert client.get("/metrics").status_code == 401
+    assert (
+        client.get(
+            "/metrics", headers={"Authorization": "secret-metrics-token"}
+        ).status_code
+        == 401
+    )
+    assert (
+        client.get(
+            "/metrics", headers={"Authorization": "Bearer secret-metrics-token"}
+        ).status_code
+        == 200
+    )
 
 
 def test_stuck_outbox_missing_and_orphan_ledger_detection(db_session):

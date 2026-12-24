@@ -24,7 +24,10 @@ router = APIRouter(tags=["Observability"])
 def get_metrics(request: Request, db: Session = Depends(get_db)) -> Response:
     expected = os.getenv("METRICS_BEARER_TOKEN", "")
     if expected:
-        sent = request.headers.get("authorization", "").removeprefix("Bearer ")
+        auth_header = request.headers.get("authorization", "")
+        if not auth_header.startswith("Bearer "):
+            raise HTTPException(status_code=401, detail="Invalid metrics token")
+        sent = auth_header[len("Bearer ") :]
         if not secrets.compare_digest(sent.encode(), expected.encode()):
             raise HTTPException(status_code=401, detail="Invalid metrics token")
 
