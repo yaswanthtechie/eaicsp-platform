@@ -492,3 +492,9 @@ query OperationalInsights {
 - **Goods receipts:** `lot_number` and `expiry_date` are required (`422`) when `tracks_expiry=true`; past `expiry_date` is always rejected (`422`). Non-perishable receipts without an explicit `lot_number` are assigned a generated `LOT-<receipt_id>` (or `LOT-<receipt_id>-<line>` for multi-line receipts) with `expiry_date = NULL`.
 - **FEFO allocation:** Reservations and stock issues allocate across non-expired lots earliest `expiry_date` first, then oldest `received_at`, splitting across lots when needed. Expired lots are never allocated.
 - **Endpoints & worker:** `GET /api/v1/inventory/lots` and read-only `GET /api/v1/inventory/reports/near-expiry` (`days` defaults to `NEAR_EXPIRY_DAYS`). The scheduled near-expiry worker (`ENABLE_NEAR_EXPIRY_WORKER`) emits `inventory.stock.expiring` once per lot using `NEAR_EXPIRY_DAYS`.
+
+## Stock Ledger Reconciliation & Repair (R16-B11)
+
+- **CLI & API:** `python -m app.cli reconcile [--apply]`, `GET /api/v1/inventory/reconciliation/latest` (`inventory:read`), and `POST /api/v1/inventory/reconciliation/run` (`inventory:write`, `apply=false` by default).
+- **Dry-run audit trail:** Even dry runs (`apply=false`) record a `reconciliation_runs` row (`mode="dry_run"`) for observability while making zero changes to `inventory` or `stock_ledger`.
+- **Repair semantics:** With `--apply` / `apply=true`, `StockLedger` is the source of truth: `Inventory.quantity_on_hand` is aligned to `max(0, ledger_sum)` and `Inventory.reserved_quantity` is aligned to active reservations. Correcting `reconciliation` ledger entries are appended only when needed (e.g. negative ledger floor or orphan ledger rows), under a run-wide lock (`409` if another apply run is active).
