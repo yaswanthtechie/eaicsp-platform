@@ -191,6 +191,37 @@ class InventoryTransferRecommendedEvent(BaseModel):
     payload: InventoryTransferRecommendedPayload
 
 
+class InventoryStockReturnedPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    return_id: Annotated[str, Field(min_length=1)]
+    sku_id: str = Field(pattern=r"^SKU-\d{6}$")
+    warehouse_id: str = Field(pattern=r"^WH-[A-Z]{3}-\d{2}$")
+    quantity: int = Field(ge=1)
+    source: Annotated[str, Field(min_length=1)]
+    reason: Annotated[str, Field(min_length=1)]
+    status: Literal["DISPOSED"] = "DISPOSED"
+    restocked_quantity: int = Field(ge=0)
+    scrapped_quantity: int = Field(ge=0)
+    returned_to_supplier_quantity: int = Field(ge=0)
+    po_id: Optional[str] = Field(default=None, pattern=r"^PO-\d{4}-\d{6}$")
+    supplier_id: Optional[str] = Field(default=None, pattern=r"^SUP-\d{5}$")
+    inspected_by: Annotated[str, Field(min_length=1)]
+    inspected_at: datetime
+
+
+class InventoryStockReturnedEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: uuid.UUID
+    event_type: Literal["inventory.stock.returned"] = "inventory.stock.returned"
+    event_version: Literal[1] = 1
+    occurred_at: datetime
+    producer: Literal["inventory-service"] = "inventory-service"
+    trace_id: Optional[str] = None
+    payload: InventoryStockReturnedPayload
+
+
 class InventoryStockExpiringPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

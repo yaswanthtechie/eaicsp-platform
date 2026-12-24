@@ -229,10 +229,12 @@ ROLE_PERMISSIONS = {
     "compliance_officer": [
         "compliance:read",
         "compliance:write",
+        "inventory:inspect",
     ],
     "warehouse_manager": [
         "inventory:read",
         "inventory:write",
+        "inventory:inspect",
     ],
     "analyst": [
         "inventory:read",

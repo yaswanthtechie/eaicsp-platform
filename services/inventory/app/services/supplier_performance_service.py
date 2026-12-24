@@ -15,6 +15,7 @@ from collections import defaultdict
 from sqlalchemy.orm import Session
 
 from app.models.purchase_order import PurchaseOrder
+from app.models.stock_return import StockReturn
 from app.models.supplier import Supplier
 from app.schemas.supplier_performance import SupplierPerformanceResponse
 
@@ -80,6 +81,23 @@ def calculate_all_suppliers_performance(
             )
             open_counts[s_id] += 1
 
+    return_counts: dict[str, int] = defaultdict(int)
+    returned_units_counts: dict[str, int] = defaultdict(int)
+
+    ret_query = db.query(StockReturn).filter(
+        StockReturn.returned_to_supplier_quantity > 0
+    )
+    for ret in ret_query.all():
+        sup_id = ret.disposition_supplier_id or ret.supplier_id
+        if not sup_id:
+            continue
+        if supplier_id is not None and sup_id != supplier_id:
+            continue
+        s_id = str(sup_id)
+        all_suppliers.add(s_id)
+        return_counts[s_id] += 1
+        returned_units_counts[s_id] += int(ret.returned_to_supplier_quantity or 0)
+
     results: list[SupplierPerformanceResponse] = []
     # If a specific supplier_id was requested and has neither supplier record nor POs, return empty
     if supplier_id is not None:
@@ -96,6 +114,15 @@ def calculate_all_suppliers_performance(
         percent = (
             round((ontime / verified_recv) * 100.0, 2) if verified_recv > 0 else None
         )
+        ret_cnt = return_counts[s_id]
+        ret_units = returned_units_counts[s_id]
+        if recv > 0:
+            clean_pos = max(0, recv - ret_cnt)
+            quality_pct: float | None = round((clean_pos / recv) * 100.0, 2)
+        elif ret_cnt > 0:
+            quality_pct = 0.0
+        else:
+            quality_pct = None
 
         results.append(
             SupplierPerformanceResponse(
@@ -109,6 +136,9 @@ def calculate_all_suppliers_performance(
                 cancelled_po_count=cancelled_counts[s_id],
                 unverified_po_count=unverified_counts[s_id],
                 on_time_delivery_percent=percent,
+                return_count=ret_cnt,
+                returned_units_count=ret_units,
+                quality_rate_percent=quality_pct,
             )
         )
 

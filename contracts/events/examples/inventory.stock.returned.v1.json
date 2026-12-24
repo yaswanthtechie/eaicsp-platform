@@ -1,0 +1,23 @@
+{
+  "event_id": "e9a1b3c5-d7f9-4e1a-8b3c-5d7f9a1b3c5e",
+  "event_type": "inventory.stock.returned",
+  "event_version": 1,
+  "occurred_at": "2026-12-18T11:30:00Z",
+  "producer": "inventory-service",
+  "payload": {
+    "return_id": "RET-A1B2C3D4E5F6",
+    "sku_id": "SKU-000123",
+    "warehouse_id": "WH-BLR-01",
+    "quantity": 12,
+    "source": "customer",
+    "reason": "Damaged outer packaging",
+    "status": "DISPOSED",
+    "restocked_quantity": 7,
+    "scrapped_quantity": 2,
+    "returned_to_supplier_quantity": 3,
+    "po_id": "PO-2026-000123",
+    "supplier_id": "SUP-00045",
+    "inspected_by": "1",
+    "inspected_at": "2026-12-18T11:30:00Z"
+  }
+}

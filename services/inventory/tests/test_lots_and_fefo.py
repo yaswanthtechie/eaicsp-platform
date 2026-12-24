@@ -168,18 +168,21 @@ def test_migration_014_backfills_existing_stock_and_allows_larger_reservation_af
                 "now": datetime.now(UTC).replace(tzinfo=None),
             },
         )
-        db.add(
-            Inventory(
-                sku_id="SKU-000815",
-                warehouse_id="WH-BLR-01",
-                product_name="Legacy Stock Item",
-                category="DryGoods",
-                quantity_on_hand=100,
-                reserved_quantity=10,
-                lead_time_days=5,
-                safety_stock=10,
-                version=1,
-            )
+        db.execute(
+            text(
+                "INSERT INTO inventory "
+                "(sku_id, warehouse_id, product_name, category, quantity_on_hand, "
+                "reserved_quantity, lead_time_days, safety_stock, version) "
+                "VALUES (:sku_id, :warehouse_id, :product_name, :category, :qty, :res, 5, 10, 1)"
+            ),
+            {
+                "sku_id": "SKU-000815",
+                "warehouse_id": "WH-BLR-01",
+                "product_name": "Legacy Stock Item",
+                "category": "DryGoods",
+                "qty": 100,
+                "res": 10,
+            },
         )
         db.add(
             StockReservation(

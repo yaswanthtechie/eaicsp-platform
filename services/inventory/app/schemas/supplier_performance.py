@@ -20,3 +20,6 @@ class SupplierPerformanceResponse(BaseModel):
     cancelled_po_count: int = Field(default=0, ge=0)
     late_po_count: int = Field(default=0, ge=0)
     unverified_po_count: int = Field(default=0, ge=0)
+    return_count: int = Field(default=0, ge=0)
+    returned_units_count: int = Field(default=0, ge=0)
+    quality_rate_percent: float | None = Field(default=None, ge=0.0, le=100.0)
