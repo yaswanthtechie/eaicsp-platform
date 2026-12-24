@@ -1409,6 +1409,7 @@ One bad row should neither fail an entire client file nor slip into the warehous
 - **Out of range (`out_of_range`):** Flags numeric values outside `min`/`max` bounds in `spec.yaml`.
 - **Unmasked personal data (`unmasked_pii`):** Scans all columns (including extra columns) using `profiling/src/pii.py`; personal data is always masked in both JSON and Markdown reject reports.
 - **Threshold circuit breaker:** If the quarantined row share exceeds `max_quarantine_share`, the file status is `FAILED_THRESHOLD`, no `.clean.csv` is written, and the CLI exits with code `2`.
+- **Security note:** <stem>.quarantine.csv preserves the original unmasked rows for internal remediation and must not be sent to the client. Only <stem>.reject_report.json and <stem>.reject_report.md (where personal data is masked) are safe to share externally.
 
 ## How to run
 ```bash

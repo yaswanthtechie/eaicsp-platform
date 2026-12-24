@@ -16,7 +16,7 @@ from typing import Any, Callable, Mapping
 
 import yaml
 
-from data_validator.load_diff import load_spec
+from data_validator.load_diff import get_spec_columns, load_spec
 
 logger = logging.getLogger(__name__)
 
@@ -26,10 +26,15 @@ REASON_MISSING_REQUIRED = "missing_required"
 REASON_INVALID_TYPE_OR_DATE = "invalid_type_or_date"
 REASON_OUT_OF_RANGE = "out_of_range"
 REASON_UNMASKED_PII = "unmasked_pii"
+REASON_WRONG_COLUMN_COUNT = "wrong_column_count"
 
-_PROFILING_SRC = (
-    Path(__file__).resolve().parents[2] / "profiling" / "src"
-)
+_PROFILING_SRC = Path(__file__).resolve().parents[2] / "profiling" / "src"
+
+# Translates client-format placeholders in spec.yaml (e.g. PRD-#####, CITY-##)
+_SPEC_FORMAT_PATTERNS: dict[str, re.Pattern[str]] = {
+    "PRD-#####": re.compile(r"^PRD-\d{5}$"),
+    "CITY-##": re.compile(r"^[A-Z]{2,10}-\d{2}$"),
+}
 
 
 def _load_pii_module() -> Any:
@@ -57,18 +62,17 @@ def _get_canonical_patterns(pii_mod: Any) -> dict[str, re.Pattern[str]]:
 
 
 def _has_pii(value: str, pii_mod: Any) -> bool:
-    """Check a single cell for unmasked PII using pii.py."""
+    """Check a single cell for unmasked PII using pii.py's detect_in_value."""
     if not value:
         return False
-    findings = pii_mod.detect_pii_in_text(value)
-    return bool(findings)
+    return bool(pii_mod.detect_in_value(value))
 
 
 def _mask_cell(value: str, pii_mod: Any, salt: str) -> str:
-    """Mask PII in a cell using pii.py's deterministic HMAC-SHA256 masker."""
+    """Mask PII in a cell using pii.py's deterministic HMAC-SHA256 mask_cell."""
     if not value:
         return value
-    return pii_mod.mask_text(value, salt=salt)
+    return str(pii_mod.mask_cell(value))
 
 
 @dataclass(frozen=True)
@@ -130,12 +134,23 @@ def load_quarantine_config(
     )
 
 
-def _get_entity_schema(spec: Mapping[str, Any], entity: str) -> dict[str, Any]:
-    """Extract column definitions for an entity from the loaded spec.yaml."""
-    entities = spec.get("entities", spec)
-    if entity not in entities:
+def _get_entity_columns(spec: dict[str, Any], entity: str) -> dict[str, dict[str, Any]]:
+    """Normalize column rules for an entity from spec.yaml via load_diff.get_spec_columns."""
+    raw_cols = get_spec_columns(spec, file_key=entity)
+    if not raw_cols:
         raise KeyError(f"Entity '{entity}' not found in spec.yaml")
-    return dict(entities[entity])
+
+    if isinstance(raw_cols, dict):
+        return {
+            col: (meta if isinstance(meta, dict) else {"type": str(meta)})
+            for col, meta in raw_cols.items()
+        }
+
+    return {
+        str(item["name"]): dict(item)
+        for item in raw_cols
+        if isinstance(item, dict) and item.get("name")
+    }
 
 
 def _parse_numeric(value: str, col_type: str) -> float | int | None:
@@ -159,15 +174,34 @@ def _parse_date(value: str, formats: tuple[str, ...]) -> bool:
     return False
 
 
+def _sanitize_row(
+    raw_row: Mapping[str | None, Any], fieldnames: list[str]
+) -> tuple[dict[str, str], bool]:
+    """
+    Detect extra/missing columns from csv.DictReader and return a DictWriter-safe dict.
+    DictReader stores extra columns under key None (as a list) and missing columns as None.
+    """
+    has_extra = None in raw_row
+    has_missing = any(raw_row.get(col) is None for col in fieldnames)
+    clean_dict = {
+        col: ("" if raw_row.get(col) is None else str(raw_row.get(col)))
+        for col in fieldnames
+    }
+    return clean_dict, (has_extra or has_missing)
+
+
 def _evaluate_row(
     row: Mapping[str, str],
     columns_spec: Mapping[str, Mapping[str, Any]],
     config: QuarantineConfig,
     canonical_patterns: Mapping[str, re.Pattern[str]],
     pii_mod: Any,
+    wrong_column_count: bool = False,
 ) -> tuple[str, ...]:
     """Evaluate all rules on a single row and return sorted unique reason codes."""
     reasons: set[str] = set()
+    if wrong_column_count:
+        reasons.add(REASON_WRONG_COLUMN_COUNT)
 
     for col_name, col_rule in columns_spec.items():
         raw_val = (row.get(col_name) or "").strip()
@@ -180,10 +214,16 @@ def _evaluate_row(
         if raw_val == "":
             continue
 
-        # 2. Non-canonical ID
+        # 2. Canonical ID check (only for canonical ID columns)
         id_kind = col_rule.get("canonical_id") or config.canonical_id_columns.get(col_name)
         if id_kind and id_kind in canonical_patterns:
             if not canonical_patterns[id_kind].fullmatch(raw_val):
+                reasons.add(REASON_NON_CANONICAL_ID)
+
+        # 2b. Client-format code check from spec.yaml `format` (e.g. PRD-#####, CITY-##)
+        spec_fmt = str(col_rule.get("format", "")).strip()
+        if spec_fmt in _SPEC_FORMAT_PATTERNS:
+            if not _SPEC_FORMAT_PATTERNS[spec_fmt].fullmatch(raw_val):
                 reasons.add(REASON_NON_CANONICAL_ID)
 
         # 3. Wrong type or unparseable date + 4. Out of allowed range
@@ -194,6 +234,8 @@ def _evaluate_row(
                 reasons.add(REASON_INVALID_TYPE_OR_DATE)
             else:
                 min_val = col_rule.get("min")
+                if min_val is None and spec_fmt.lower() == "non-negative":
+                    min_val = 0
                 max_val = col_rule.get("max")
                 if (min_val is not None and parsed < min_val) or (
                     max_val is not None and parsed > max_val
@@ -308,8 +350,7 @@ def quarantine_file(
         )
 
     spec = load_spec(Path(spec_path))
-    entity_schema = _get_entity_schema(spec, entity)
-    columns_spec: dict[str, dict[str, Any]] = entity_schema.get("columns", {})
+    columns_spec = _get_entity_columns(spec, entity)
 
     loader = pii_module_loader or _load_pii_module
     pii_mod = loader()
@@ -322,22 +363,24 @@ def quarantine_file(
     with input_csv.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
         fieldnames = list(reader.fieldnames or [])
-        for idx, row in enumerate(reader, start=1):
+        for idx, raw_row in enumerate(reader, start=1):
+            row, wrong_col_count = _sanitize_row(raw_row, fieldnames)
             reasons = _evaluate_row(
                 row=row,
                 columns_spec=columns_spec,
                 config=config,
                 canonical_patterns=canonical_patterns,
                 pii_mod=pii_mod,
+                wrong_column_count=wrong_col_count,
             )
             if reasons:
                 quarantined.append(
-                    QuarantinedRow(row_number=idx, reason_codes=reasons, data=dict(row))
+                    QuarantinedRow(row_number=idx, reason_codes=reasons, data=row)
                 )
                 for code in reasons:
                     reason_counts[code] = reason_counts.get(code, 0) + 1
             else:
-                clean_rows.append(dict(row))
+                clean_rows.append(row)
 
     total_rows = len(clean_rows) + len(quarantined)
     quarantine_share = (len(quarantined) / total_rows) if total_rows > 0 else 0.0
