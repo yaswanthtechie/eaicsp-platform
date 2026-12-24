@@ -29,7 +29,15 @@ const escapeCsvValue = (
 ): string => {
     let stringValue = String(value);
 
-    if (typeof value === "string" && FORMULA_PREFIX.test(value)) {
+    const isNegativeNumber =
+        typeof value === "string" &&
+        /^-\d+(?:\.\d+)?$/.test(value);
+
+    if (
+        typeof value === "string" && 
+        FORMULA_PREFIX.test(value) &&
+        !isNegativeNumber
+    ) {
         stringValue = `'${stringValue}`;
     }
 
@@ -59,8 +67,15 @@ const downloadCsv = (
         )
         .join("\n");
 
+    const BOM = "\uFEFF";
+
+    const csvWithBom =
+        i18n.language.startsWith("hi")
+            ? BOM + csvContent
+            : csvContent;
+
     const blob = new Blob(
-        [csvContent],
+        [csvWithBom],
         {
             type: "text/csv;charset=utf-8;",
         }

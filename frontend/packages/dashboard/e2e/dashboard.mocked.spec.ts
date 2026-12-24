@@ -520,9 +520,7 @@ test("shows an error state when the supplier performance API returns 500", async
   const error = page.getByRole("alert");
 
   await expect(error).toBeVisible();
-  await expect(error).toContainText(
-    "Supplier list and on-time data are unavailable",
-  );
+  await expect(error).toContainText("Unable to load supplier data.");
   await expect(error.getByRole("button", { name: "Retry" })).toBeVisible();
 
   await expect(page.locator("tbody")).toHaveCount(0);
@@ -597,6 +595,10 @@ test("handles 10,000 alerts and a 50 messages/sec stream for 30 seconds", async 
   await expect(
     page.getByRole("list", { name: "Live alerts list" }),
   ).toBeVisible({ timeout: 30_000 });
+
+  await expect(
+    page.getByText("Showing 10,000 of 10,000 alerts"),
+  ).toBeVisible();
 
   const alertRows = page
     .getByRole("list", { name: "Live alerts list" })
@@ -741,6 +743,10 @@ test("handles 10,000 alerts and a 50 messages/sec stream for 30 seconds", async 
     page.getByText(
       /Showing[\s\S]*of[\s\S]*alerts|[\s\S]*में से[\s\S]*अलर्ट दिखाए जा रहे हैं/,
     ),
+  ).toBeVisible();
+
+  await expect(
+    page.getByText("Showing 10,000 of 10,000 alerts"),
   ).toBeVisible();
 
   expect(await alertRows.count()).toBeLessThan(10);

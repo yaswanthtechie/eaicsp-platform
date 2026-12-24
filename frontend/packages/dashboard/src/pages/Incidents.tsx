@@ -11,6 +11,7 @@ import {
   updateIncidentUrl,
   type IncidentSort,
 } from "../utils/dashboardUrlState";
+import { formatDateTime, formatNumber } from "../utils/formatting";
 
 interface IncidentsProps {
   incidents: Incident[];
@@ -433,17 +434,17 @@ export default function Incidents({
           {
             key: "firstSeen",
             label: t("incidents.details.firstSeen"),
-            value: selectedIncident.first_seen,
+            value: formatDateTime(selectedIncident.first_seen),
           },
           {
             key: "lastSeen",
             label: t("incidents.details.lastSeen"),
-            value: selectedIncident.last_seen,
+            value: formatDateTime(selectedIncident.last_seen),
           },
           {
             key: "anomalyCount",
             label: t("incidents.details.anomalyCount"),
-            value: String(selectedIncident.anomaly_count),
+            value: formatDateTime(selectedIncident.anomaly_count),
           },
           {
             key: "lastEventId",
@@ -453,7 +454,7 @@ export default function Incidents({
           {
             key: "lastEventTime",
             label: t("incidents.details.lastEventTime"),
-            value: selectedIncident.occurred_at,
+            value: formatDateTime(selectedIncident.occurred_at),
           },
         ]
       : [];
@@ -545,7 +546,7 @@ export default function Incidents({
                 margin: `${space.xs}px 0 0`,
               }}
             >
-              {item.count}
+              {formatNumber(item.count)}
             </p>
           </div>
         ))}
@@ -801,7 +802,7 @@ export default function Incidents({
                 <td style={bodyCellStyle}>
                   {incident.sku_id
                     ? formatProductLabel(incident.sku_id, productNames)
-                    : "—"}
+                    : t("common.notAvailable")}
                 </td>
                 <td style={bodyCellStyle}>
                   {incident.warehouse_id
@@ -809,7 +810,7 @@ export default function Incidents({
                         incident.warehouse_id,
                         warehouseNames,
                       )
-                    : "—"}
+                    : t("common.notAvailable")}
                   <span
                     style={{
                       display: "block",
@@ -818,7 +819,7 @@ export default function Incidents({
                       marginTop: 3,
                     }}
                   >
-                    {incident.warehouse_id ?? "—"}
+                    {incident.warehouse_id ?? t("common.notAvailable")}
                   </span>
                 </td>
                 <td style={bodyCellStyle}>{getTypeLabel(incident.type, t)}</td>
@@ -832,9 +833,9 @@ export default function Incidents({
                     {getSeverityLabel(incident.severity, t)}
                   </span>
                 </td>
-                <td style={bodyCellStyle}>{incident.anomaly_count}</td>
-                <td style={bodyCellStyle}>{incident.first_seen}</td>
-                <td style={bodyCellStyle}>{incident.last_seen}</td>
+                <td style={bodyCellStyle}>{formatNumber(incident.anomaly_count)}</td>
+                <td style={bodyCellStyle}>{formatDateTime(incident.first_seen)}</td>
+                <td style={bodyCellStyle}>{formatDateTime(incident.last_seen)}</td>
               </tr>
             ))}
           </tbody>
@@ -864,8 +865,8 @@ export default function Incidents({
         }}
       >
         {t("incidents.showingCount", {
-          shown: sortedIncidents.length,
-          total: incidents.length,
+          shown: formatNumber(sortedIncidents.length),
+          total: formatNumber(incidents.length),
         })}
       </p>
 

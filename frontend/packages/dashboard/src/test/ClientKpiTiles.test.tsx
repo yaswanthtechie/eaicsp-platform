@@ -86,7 +86,7 @@ describe("C9 - Client KPI Tiles", () => {
     expect(screen.getByText(/Previous 7 days:\s*1,100/)).toBeInTheDocument();
 
     expect(
-      screen.getByText("+3.0% compared with last month"),
+      screen.getByText("+3.0 percentage points vs last month"),
     ).toBeInTheDocument();
 
     expect(screen.getByText("+140 units compared with previous 7 days")).toBeInTheDocument();
@@ -147,7 +147,7 @@ describe("C9 - Client KPI Tiles", () => {
     render(<ClientKpiTiles />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Client KPI endpoint unavailable.",
+      "The service is temporarily unavailable. Please try again later.",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -178,7 +178,7 @@ describe("C9 - Client KPI Tiles", () => {
     expect(
       screen.getByText("Stock-cover data unavailable."),
     ).toBeInTheDocument();
-    expect(screen.getByText("Units Sold")).toBeInTheDocument();
+    expect(screen.getByText("Units sold (last 7 days)")).toBeInTheDocument();
     expect(screen.getByText("1,240")).toBeInTheDocument();
   });
 

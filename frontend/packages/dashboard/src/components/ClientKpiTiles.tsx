@@ -1,18 +1,17 @@
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   fetchClientKpis,
-  ClientKpiApiError,
   type ClientKpiDashboardResponse,
 } from "../api/clientKpis";
 import { colors, radius, space } from "../tokens";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import i18n from "../i18n";
 import {
   formatNumber as formatIndianNumber,
+  formatDecimalNumber,
   formatPercentage,
 } from "../utils/formatting";
-
+import { translateApiError } from "../utils/apiErrorTranslation";
 
 type LoadState = "loading" | "success" | "error";
 
@@ -36,13 +35,10 @@ function getChange(
   const difference = current - previous;
   const prefix = difference > 0 ? "+" : difference < 0 ? "-" : "";
 
-  const formattedDifference = new Intl.NumberFormat(
-    i18n.language === "hi" ? "hi-IN" : "en-IN",
-    {
-      minimumFractionDigits: 1,
-      maximumFractionDigits: 1,
-    },
-  ).format(Math.abs(difference));
+  const formattedDifference = formatDecimalNumber(
+    Math.abs(difference),
+    1,
+  );
 
   return t("clientKpi.percentageChange", {
     difference: `${prefix}${formattedDifference}`,
@@ -108,6 +104,8 @@ export default function ClientKpiTiles() {
   const [error, setError] = useState("");
   const [showSkus, setShowSkus] = useState(false);
 
+  const hasDataRef = useRef(false);
+
   const loadData = useCallback(async () => {
     setState("loading");
     setError("");
@@ -115,12 +113,11 @@ export default function ClientKpiTiles() {
     try {
       const result = await fetchClientKpis();
       setData(result);
+      hasDataRef.current = true;
       setState("success");
     } catch (err: unknown) {
       setError(
-        err instanceof ClientKpiApiError
-          ? err.message
-          : t("clientKpi.loadError"),
+        translateApiError(err, t, "clientKpi.loadError"),
       );
       setState("error");
     }
@@ -136,17 +133,19 @@ export default function ClientKpiTiles() {
         if (cancelled) return;
 
         setData(result);
+        hasDataRef.current = true;
         setError("");
         setState("success");
       } catch (err: unknown) {
         if (cancelled) return;
 
-        setError(
-          err instanceof ClientKpiApiError
-            ? err.message
-            : t("clientKpi.loadError"),
-        );
-        setState("error");
+        if (!hasDataRef.current) {
+          setError(
+            translateApiError(err, t, "clientKpi.loadError"),
+          );
+          setState("error");
+        }
+      
       }
     }
 
@@ -439,7 +438,7 @@ export default function ClientKpiTiles() {
                 <thead>
                   <tr>
                     <th style={{ textAlign: "left", padding: space.sm }}>
-                      SKU
+                      {t("clientKpi.sku")}
                     </th>
 
                     <th style={{ textAlign: "left", padding: space.sm }}>

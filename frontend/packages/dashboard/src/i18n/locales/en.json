@@ -116,6 +116,16 @@
     "filters": {
       "all": "All"
     },
+    "messages": {
+      "lowStock": "Stock for {{sku}} at {{warehouse}} is {{quantity}} units.",
+      "lowStockWithReorderPoint": "Stock for {{sku}} at {{warehouse}} is {{quantity}} units (reorder point: {{reorderPoint}}).",
+      "coldChainAnomaly": "Anomaly detected at {{warehouse}}.",
+      "supplierRiskChange": "Supplier {{supplier}} risk tier changed to {{newTier}}.",
+      "shipmentEta": "Shipment {{shipmentId}} ETA updated.",
+      "shipmentEtaWithDays": "Shipment {{shipmentId}} ETA updated: {{etaDays}} days.",
+      "forecastBatchCompleted": "Forecast batch {{runId}} completed with status {{status}}.",
+      "dataPipelineCompleted": "Data pipeline run {{runId}} finished with status {{status}}."
+    },
     "liveUpdatesPaused": "Live updates paused",
     "loadingLiveAlerts": "Loading live alerts",
     "connectionErrorTitle": "Unable to connect to the alerts service.",
@@ -239,11 +249,11 @@
     "supplierDelivery": "Supplier On-Time Delivery",
     "noSupplierData": "No supplier delivery data available.",
     "lastMonth": "Last month",
-    "unitsSold": "Units Sold",
+    "unitsSold": "Units sold (last 7 days)",
     "noSalesData": "No sales data available.",
     "previous7Days": "Previous 7 days",
     "noComparison": "No comparison available.",
-    "percentageChange": "{{difference}}% compared with last month",
+    "percentageChange": "{{difference}} percentage points vs last month",
     "unitsChange": "{{difference}} units compared with previous 7 days",
     "skuListTitle": "SKUs with Low Stock Coverage",
     "noSkusBelowCover": "No SKUs below the stock coverage threshold.",
@@ -541,7 +551,15 @@
     "no": "No",
     "clear": "Clear",
     "notAvailable": "N/A",
-    "retry": "Retry"
+    "retry": "Retry",
+    "apiErrors": {
+      "unauthorized": "Your session is invalid or has expired. Please sign in again.",
+      "unsupported": "Your account is not supported for this operation.",
+      "serviceUnavailable": "The service is temporarily unavailable. Please try again later.",
+      "timeout": "The request timed out. Please try again.",
+      "invalidResponse": "The service returned an invalid response.",
+      "requestFailed": "The request failed (HTTP {{status}})."
+    }
   },
   "export": {
     "viewLabel": "CSV export view",

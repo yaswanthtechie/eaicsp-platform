@@ -117,6 +117,48 @@ describe("AlertsPanel", () => {
     expect(screen.getByText("Product ABC is running low.")).toBeInTheDocument();
   });
 
+  it("translates live WebSocket alert titles and messages into Hindi", async () => {
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("hi");
+      });
+
+      const liveAlert = getMockAlert();
+
+      render(
+        <AlertsPanel
+          {...defaultProps}
+          alerts={[liveAlert]}
+          productNames={{ "SKU-000123": "Product ABC" }}
+          warehouseNames={{ "WH-BLR-01": "Bengaluru Warehouse" }}
+        />,
+      );
+
+      expect(
+        screen.getByText(i18n.t("alerts.titles.lowStock")),
+      ).toBeInTheDocument();
+
+      expect(
+        screen.getByText(
+          i18n.t("alerts.messages.lowStockWithReorderPoint", {
+            sku: "Product ABC",
+            warehouse: "Bengaluru Warehouse",
+            quantity: 35,
+            reorderPoint: 15,
+          }),
+        ),
+      ).toBeInTheDocument();
+
+      expect(
+        screen.queryByText("Low Stock Item Alert"),
+      ).not.toBeInTheDocument();
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+    }
+  });
+
   it("shows forecast change alert", () => {
     const forecastAlert: AlertMessage = {
       ...alert,
@@ -248,7 +290,7 @@ describe("AlertsPanel", () => {
         title: `Virtual Alert ${index}`,
         message: `Synthetic alert ${index}`,
         timestamp: new Date(
-        Date.UTC(2026, 9, 15, 0, 0, index),
+          Date.UTC(2026, 9, 15, 0, 0, index),
         ).toISOString(),
       }),
     );
@@ -264,8 +306,18 @@ describe("AlertsPanel", () => {
 
     expect(
       screen.getByRole("button", {
-        name: /Virtual Alert 0/,
+        name: /Synthetic alert 0.*press enter to view details/i,
       }),
+    ).toBeInTheDocument();
+
+    expect(
+      screen.queryByRole("button", {
+        name: /Synthetic alert 9999.*press enter to view details/i,
+      }),
+    ).not.toBeInTheDocument();
+
+    expect(
+      screen.getByText("Showing 10,000 of 10,000 alerts"),
     ).toBeInTheDocument();
   });
 

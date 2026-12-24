@@ -5,6 +5,7 @@ import { Button } from "./ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Input } from "./ui/input";
 import { colors, radius, space } from "../tokens";
+import { translateApiError } from "../utils/apiErrorTranslation";
 
 interface LoginProps {
   onLogin: () => void;
@@ -31,9 +32,7 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
       onLogin();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : t("auth.loginFailed"),
+        translateApiError(err, t, "auth.loginFailed"),
       );
     } finally {
       setLoading(false);

@@ -4,11 +4,11 @@ import OfflineBanner from "../components/OfflineBanner";
 
 describe("OfflineBanner", () => {
   it("shows the offline message with the saved timestamp", () => {
-    vi.setSystemTime(new Date("2026-12-01T16:30:00"));
+    vi.setSystemTime(new Date("2026-12-01T11:00:00.000Z"));
 
     render(
       <OfflineBanner
-        savedAt="2026-12-01T16:30:00"
+        savedAt="2026-12-01T11:00:00.000Z"
         isOnline={false}
       />,
     );
@@ -27,7 +27,7 @@ describe("OfflineBanner", () => {
 
     render(
       <OfflineBanner
-        savedAt="2026-12-01T16:30:00"
+        savedAt="2026-12-01T11:00:00.000Z"
         isOnline
         hasServerError
         onRetry={onRetry}

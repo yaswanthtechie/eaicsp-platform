@@ -1,5 +1,6 @@
 import { colors, radius, space } from "../tokens";
 import { useTranslation } from "react-i18next";
+import { formatNumber } from "../utils/formatting";
 
 export interface Kpi {
   title: string;
@@ -94,7 +95,7 @@ function KpiGrid({ kpis, selectedKpi, lowStockOnly, onSelect }: KpiGridProps) {
                 fontWeight: 700,
               }}
             >
-              {kpi.value}
+              {formatNumber(kpi.value)}
             </div>
           </button>
         ))}

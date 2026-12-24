@@ -30,7 +30,8 @@ import {
   updateSupplierUrl,
   type SupplierSortKey,
 } from "../utils/dashboardUrlState";
-import { formatPercentage } from "../utils/formatting";
+import { formatDecimalNumber, formatPercentage } from "../utils/formatting";
+import { translateApiError } from "../utils/apiErrorTranslation";
 
 type SortDirection = "asc" | "desc";
 
@@ -134,7 +135,7 @@ function getScoreDisplay(
   score: number | null | undefined,
   t: (key: string) => string,
 ): string {
-  return score == null ? t("supplierScorecard.unavailable") : score.toFixed(1);
+  return score == null ? t("supplierScorecard.unavailable") : formatDecimalNumber(score, 1);
 }
 
 // fetchSupplierScorecard wraps the real error, so look through the cause chain.
@@ -247,15 +248,13 @@ export default function SupplierScorecard({
         } else {
           setShowingCachedData(false);
           setError(
-            err instanceof Error ? err.message : t("supplierScorecard.loadError"),
+            translateApiError(err, t, "supplierScorecard.loadError"),
           );
         }
       } else {
         setShowingCachedData(false);
         setError(
-          err instanceof Error
-            ? err.message
-            : t("supplierScorecard.loadError"),
+          translateApiError(err, t, "supplierScorecard.loadError"),
         );
       }
     } finally {
@@ -290,17 +289,13 @@ export default function SupplierScorecard({
             } else {
               setShowingCachedData(false);
               setError(
-                err instanceof Error
-                  ? err.message
-                  : t("supplierScorecard.loadError"),
+                translateApiError(err, t, "supplierScorecard.loadError"),
               );
             }
           } else {
             setShowingCachedData(false);
             setError(
-              err instanceof Error
-                ? err.message
-                : t("supplierScorecard.loadError"),
+              translateApiError(err, t, "supplierScorecard.loadError"),
             );
           }
         }
@@ -740,9 +735,9 @@ export default function SupplierScorecard({
                         {label}{" "}
                         {active
                           ? sortConfig.direction === "asc"
-                            ? "↑"
-                            : "↓"
-                          : "↕"}
+                            ? String.fromCharCode(8593)
+                            : String.fromCharCode(8595)
+                          : String.fromCharCode(8597)}
                       </button>
                     </th>
                   );
@@ -871,7 +866,13 @@ export default function SupplierScorecard({
                             </ol>
                           ) : (
                             <p style={{ color: colors.textMuted }}>
-                              {row.risk_error ?? t("supplierScorecard.noRiskReasons")}
+                              {row.risk_error
+                                ? translateApiError(
+                                    new Error(row.risk_error),
+                                    t,
+                                    "supplierScorecard.noRiskReasons",
+                                  )
+                                : t("supplierScorecard.noRiskReasons")}
                             </p>
                           )}
                         </td>

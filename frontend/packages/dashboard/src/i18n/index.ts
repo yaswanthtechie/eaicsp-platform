@@ -56,10 +56,14 @@ export async function setLanguagePreference(
   isMockAuth = false,
 ): Promise<void> {
   if (typeof localStorage !== "undefined") {
-    localStorage.setItem(
-      getLanguageStorageKey(userId, isMockAuth),
-      language,
-    );
+    try {
+      localStorage.setItem(
+        getLanguageStorageKey(userId, isMockAuth),
+        language,
+      );
+    } catch {
+      // Language switching must still work if browser storage is unavailable.
+    }
   }
 
   await i18n.changeLanguage(language);

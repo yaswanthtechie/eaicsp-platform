@@ -56,7 +56,7 @@ describe("AnalyticsKpiPanel API validation", () => {
 
     expect(
       screen.getByText(
-        "The KPI service response does not match the expected contract.",
+        "The service returned an invalid response.",
       ),
     ).toBeInTheDocument();
 

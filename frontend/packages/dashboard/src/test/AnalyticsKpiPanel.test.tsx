@@ -145,7 +145,7 @@ describe("AnalyticsKpiPanel", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument();
 
     expect(
-      screen.getByText("KPI service unavailable"),
+      screen.getByText("The service is temporarily unavailable. Please try again later."),
     ).toBeInTheDocument();
   });
 
@@ -157,7 +157,7 @@ describe("AnalyticsKpiPanel", () => {
     render(<AnalyticsKpiPanel />);
 
     expect(
-      await screen.findByText("Temporary failure"),
+      await screen.findByText("Unable to load analytics KPIs."),
     ).toBeInTheDocument();
 
     fireEvent.click(
@@ -223,7 +223,7 @@ describe("AnalyticsKpiPanel", () => {
     );
 
     apiMocks.fetchKpiDashboard.mockRejectedValue(
-      new Error("KPI service unavailable"),
+      new Error("The service is temporarily unavailable. Please try again later."),
     );
 
     render(<AnalyticsKpiPanel />);
@@ -231,7 +231,7 @@ describe("AnalyticsKpiPanel", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument();
 
     expect(
-      screen.getByText("KPI service unavailable"),
+      screen.getByText("The service is temporarily unavailable. Please try again later."),
     ).toBeInTheDocument();
   });
 

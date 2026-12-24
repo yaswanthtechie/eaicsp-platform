@@ -480,10 +480,9 @@ describe("exportDashboardCsv", () => {
 
         const csv = await createObjectURL.mock.calls[0][0].text();
 
-        expect(csv).toContain(",'-5,");
-        expect(csv).not.toContain(",-5,");
+        expect(csv).toContain(",-5,");
+        expect(csv).not.toContain(",'-5,");
     });
-
 
     it("exports product and warehouse names along with their IDs", async () => {
         const inventory: InventoryItem[] = [

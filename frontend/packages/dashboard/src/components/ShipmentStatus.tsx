@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { colors, radius, space } from "../tokens";
 import Skeleton from "./Skeleton";
-import { formatPercentage } from "../utils/formatting";
+import { formatNumber, formatPercentage } from "../utils/formatting";
 
 interface ShipmentStatusProps {
   shipmentStatus?: {
@@ -296,7 +296,7 @@ function ShipmentStatus({
                   marginTop: space.xs,
                 }}
               >
-                {item.value}
+                {formatNumber(item.value)}
               </div>
             </div>
           ))}
@@ -309,7 +309,7 @@ function ShipmentStatus({
             marginTop: space.md,
           }}
         >
-          {t("shipmentStatus.totalShipments")}: {shipmentStatus.total}
+          {t("shipmentStatus.totalShipments")}: {formatNumber(shipmentStatus.total)}
         </div>
       </CardContent>
     </Card>

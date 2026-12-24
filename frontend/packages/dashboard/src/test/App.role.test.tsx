@@ -533,7 +533,7 @@ describe("App KPIs and offline snapshot", () => {
 
     expect(
       screen.getByRole("button", {
-        name: /SKUs\s*4242/,
+        name: /SKUs\s*4,242/,
       }),
     ).toBeInTheDocument();
 

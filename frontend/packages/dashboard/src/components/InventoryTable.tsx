@@ -9,7 +9,7 @@ import { colors, radius, space } from "../tokens";
 import type { InventoryItem } from "../types/forecast";
 import Skeleton from "./Skeleton";
 import { useTranslation } from "react-i18next";
-import { formatDate, formatNumber } from "../utils/formatting";
+import { formatDate, formatNumber, getTodayInIndia  } from "../utils/formatting";
 interface InventoryTableProps {
   data: InventoryItem[];
   loading?: boolean;
@@ -151,11 +151,16 @@ function InventoryTable({
           ? Math.ceil(item.quantity_on_hand / item.avg_daily_demand)
           : 0;
 
-      const expectedOrderDate = new Date();
+      const today = getTodayInIndia();
 
-      expectedOrderDate.setHours(0, 0, 0, 0);
-
-      expectedOrderDate.setDate(expectedOrderDate.getDate() + daysRemaining);
+      const expectedOrderDate = new Date(
+        Date.UTC(
+          today.getUTCFullYear(),
+          today.getUTCMonth(),
+          today.getUTCDate() + daysRemaining,
+          12,
+        ),
+      );
 
       return {
         ...item,

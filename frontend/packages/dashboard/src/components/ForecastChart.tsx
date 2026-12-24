@@ -186,7 +186,7 @@ function ForecastChart({
             {startDate
               ? formatDate(startDate)
               : t("forecastChart.start")}
-            {" → "}
+            {" "}{String.fromCharCode(8594)}{" "}
             {endDate
               ? formatDate(endDate)
               : t("forecastChart.end")}

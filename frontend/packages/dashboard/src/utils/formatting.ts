@@ -15,6 +15,17 @@ export function formatNumber(
   return new Intl.NumberFormat(getLocale(language)).format(value);
 }
 
+export function formatDecimalNumber(
+  value: number,
+  fractionDigits = 1,
+  language?: AppLanguage,
+): string {
+  return new Intl.NumberFormat(getLocale(language), {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits,
+  }).format(value);
+}
+
 export function formatCurrency(
   value: number,
   language?: AppLanguage,
@@ -68,6 +79,21 @@ export function formatDateTime(
     timeStyle: "short",
     timeZone: TIME_ZONE,
   }).format(date);
+}
+
+export function getTodayInIndia(): Date {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+
+  const year = Number(parts.find((part) => part.type === "year")?.value);
+  const month = Number(parts.find((part) => part.type === "month")?.value);
+  const day = Number(parts.find((part) => part.type === "day")?.value);
+
+  return new Date(Date.UTC(year, month - 1, day, 12));
 }
 
 export function formatDate(

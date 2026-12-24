@@ -151,27 +151,132 @@ function formatAlertMessage(
   productNames: Record<string, string>,
   warehouseNames: Record<string, string>,
 ): string {
-  let message = alert.message;
   const payload = alert.payload ?? {};
 
-  const skuId = payload.sku_id;
-  const warehouseId = payload.warehouse_id;
+  const getText = (key: string, fallback = "Unknown"): string => {
+    const value = payload[key];
+    return typeof value === "string" && value.length > 0
+      ? value
+      : fallback;
+  };
 
-  if (typeof skuId === "string" && productNames[skuId]) {
+  const getNumeric = (key: string): number | undefined => {
+    const value = payload[key];
+    return typeof value === "number" && Number.isFinite(value)
+      ? value
+      : undefined;
+  };
+
+  const sku = getText("sku_id");
+  const warehouse = getText("warehouse_id");
+
+  const values = {
+    sku:
+      productNames[sku] ??
+      formatProductLabel(sku, productNames),
+    warehouse:
+      warehouseNames[warehouse] ??
+      formatWarehouseLabel(warehouse, warehouseNames),
+    quantity: getNumeric("quantity_on_hand"),
+    reorderPoint: getNumeric("reorder_point"),
+    supplier: getText("supplier"),
+    newTier: getText("new_tier"),
+    shipmentId: getText("shipment_id"),
+    etaDays: getNumeric("eta_days"),
+    runId: getText("run_id"),
+    status: getText("status"),
+  };
+
+  const translations: Record<string, () => string> = {
+    "inventory.stock.low": () =>
+      i18n.t(
+        values.reorderPoint === undefined
+          ? "alerts.messages.lowStock"
+          : "alerts.messages.lowStockWithReorderPoint",
+        {
+          ...values,
+          quantity: values.quantity ?? i18n.t("common.notAvailable"),
+          reorderPoint: values.reorderPoint,
+        },
+      ),
+
+    "iot.anomaly.detected": () =>
+      i18n.t("alerts.messages.coldChainAnomaly", {
+        warehouse: values.warehouse,
+      }),
+
+    "supplierrisk.score.changed": () =>
+      i18n.t("alerts.messages.supplierRiskChange", {
+        supplier: values.supplier,
+        newTier: values.newTier,
+      }),
+
+    "eta.shipment.predicted": () =>
+      i18n.t(
+        values.etaDays === undefined
+          ? "alerts.messages.shipmentEta"
+          : "alerts.messages.shipmentEtaWithDays",
+        {
+          shipmentId: values.shipmentId,
+          etaDays: values.etaDays,
+        },
+      ),
+
+    "forecast.batch.completed": () =>
+      i18n.t("alerts.messages.forecastBatchCompleted", {
+        runId: values.runId,
+        status: values.status,
+      }),
+
+    "data.pipeline.completed": () =>
+      i18n.t("alerts.messages.dataPipelineCompleted", {
+        runId: values.runId,
+        status: values.status,
+      }),
+  };
+
+  const translate = translations[alert.eventType ?? ""];
+
+  if (translate) {
+    return translate();
+  }
+
+  let message = alert.message;
+
+  if (typeof payload.skuId === "string" && productNames[payload.skuId]) {
     message = message.replaceAll(
-      skuId,
-      formatProductLabel(skuId, productNames),
+      payload.skuId,
+      formatProductLabel(payload.skuId, productNames),
     );
   }
 
-  if (typeof warehouseId === "string" && warehouseNames[warehouseId]) {
+  if (typeof payload.warehouseId === "string" && warehouseNames[payload.warehouseId]) {
     message = message.replaceAll(
-      warehouseId,
-      formatWarehouseLabel(warehouseId, warehouseNames),
+      payload.warehouseId,
+      formatWarehouseLabel(payload.warehouseId, warehouseNames),
     );
   }
 
   return message;
+}
+
+function getTitle(alert: AlertMessage): string {
+  const titleKeys: Record<string, string> = {
+    "low-stock": "alerts.titles.lowStock",
+    "forecast-change": "alerts.titles.forecastChange",
+    "cold-chain-anomaly": "alerts.titles.coldChainAnomaly",
+    "supplier-risk-change": "alerts.titles.supplierRiskChange",
+    "shipment-eta-update": "alerts.titles.shipmentEtaUpdate",
+    "forecast-batch-completed": "alerts.titles.forecastBatchCompleted",
+    "data-pipeline-completed": "alerts.titles.dataPipelineCompleted",
+    system: "alerts.titles.systemStatus",
+  };
+
+  const titleKey = titleKeys[alert.type];
+
+  return titleKey
+    ? i18n.t(titleKey)
+    :  alert.title || i18n.t("alerts.titles.systemStatus");
 }
 
 function normalizeSeverity(
@@ -187,24 +292,6 @@ function normalizeSeverity(
   }
 
   return "info";
-}
-
-function getTitle(alert: AlertMessage): string {
-  if (alert.title) return alert.title;
-
-  const titleKeys: Record<string, string> = {
-    "low-stock": "alerts.titles.lowStock",
-    "forecast-change": "alerts.titles.forecastChange",
-    "cold-chain-anomaly": "alerts.titles.coldChainAnomaly",
-    "supplier-risk-change": "alerts.titles.supplierRiskChange",
-    "shipment-eta-update": "alerts.titles.shipmentEtaUpdate",
-    "forecast-batch-completed": "alerts.titles.forecastBatchCompleted",
-    "data-pipeline-completed": "alerts.titles.dataPipelineCompleted",
-  };
-
-  return i18n.t(
-    titleKeys[alert.type] ?? "alerts.titles.systemStatus",
-  );
 }
 
 function getAlertSeverityBadge(severity: AlertMessage["severity"]) {

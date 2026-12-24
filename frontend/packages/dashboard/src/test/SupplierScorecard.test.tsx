@@ -266,7 +266,7 @@ describe("C8 Supplier Risk Scorecard", () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Unauthorized");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your session is invalid or has expired. Please sign in again.");
 
     expect(screen.queryByText("ALPHA SANCTIONS CORP")).not.toBeInTheDocument();
     expect(screen.queryByText(/showing data from/i)).not.toBeInTheDocument();

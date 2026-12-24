@@ -33,27 +33,32 @@ export default defineConfig([
       'i18next/no-literal-string': [
         'error',
         {
-          markupOnly: true,
-          ignoreAttribute: [
-            'className',
-            'id',
-            'key',
-            'role',
-            'type',
-            'name',
-            'value',
-            'href',
-            'to',
-            'target',
-            'rel',
-            'htmlFor',
-            'data-testid',
-            'aria-hidden',
-          ],
-          ignore: [
-            '^[0-9]+$',
-            '^[0-9.,:%-]+$',
-          ],
+          framework: 'react',
+          mode: 'jsx-only',
+          words: {
+            exclude: [
+              '^[0-9]+$',
+              '^[0-9.,:%-]+$',
+            ],
+          },
+          'jsx-attributes': {
+            exclude: [
+              '^(className|id|key|role|type|name|value|href|to|target|rel|htmlFor|data-testid|data-slot|aria-hidden|variant|size|strokeDasharray|dataKey|stackId|stroke|fill|autoComplete)$',
+            ],
+          },
+          callees: {
+            exclude: [
+              '^t$',
+              '^i18n\\.t$',
+              '^cn$',
+              '^translateApiError$',
+            ],
+          },
+          'object-properties': {
+            exclude: [
+              '^(fontSize|position|width|overflowY|outline|padding|cursor|display|textDecoration)$',
+            ],
+          },
         },
       ],
     },

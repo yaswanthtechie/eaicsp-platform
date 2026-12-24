@@ -954,7 +954,7 @@ function DashboardApp({
   );
 }
 function App() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [authSession, setAuthSession] = useState(getAuthSession);
   const [incidents, setIncidents] = useState<Incident[]>([]);
 
@@ -1207,6 +1207,7 @@ function App() {
           return;
         }
         void clearUserData(authSession?.userId);
+        void i18n.changeLanguage("en");
         clearAuthSession();
         setAuthSession(null);
         setAuthError(t("auth.sessionExpired"));
@@ -1229,7 +1230,7 @@ function App() {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [authSession, t]);
+  }, [authSession, t, i18n]);
 
   const handleLogout = async () => {
     const sessionToLogout = authSession;
@@ -1237,6 +1238,7 @@ function App() {
     authOperationId.current += 1;
 
     await clearUserData(sessionToLogout?.userId);
+    void i18n.changeLanguage("en");
     clearAuthSession();
     setAuthSession(null);
     resetLiveData();

@@ -116,6 +116,16 @@
     "filters": {
       "all": "सभी"
     },
+    "messages": {
+      "lowStock": "{{warehouse}} में {{sku}} का स्टॉक {{quantity}} यूनिट है।",
+      "lowStockWithReorderPoint": "{{warehouse}} में {{sku}} का स्टॉक {{quantity}} यूनिट है (पुनः ऑर्डर स्तर: {{reorderPoint}})।",
+      "coldChainAnomaly": "{{warehouse}} में असामान्यता का पता चला।",
+      "supplierRiskChange": "आपूर्तिकर्ता {{supplier}} का जोखिम स्तर बदलकर {{newTier}} हो गया।",
+      "shipmentEta": "शिपमेंट {{shipmentId}} का अनुमानित आगमन समय अपडेट हुआ।",
+      "shipmentEtaWithDays": "शिपमेंट {{shipmentId}} का अनुमानित आगमन समय अपडेट हुआ: {{etaDays}} दिन।",
+      "forecastBatchCompleted": "पूर्वानुमान बैच {{runId}} {{status}} स्थिति के साथ पूरा हुआ।",
+      "dataPipelineCompleted": "डेटा पाइपलाइन रन {{runId}} {{status}} स्थिति के साथ समाप्त हुआ।"
+    },
     "liveUpdatesPaused": "लाइव अपडेट रुके हुए हैं",
     "loadingLiveAlerts": "लाइव अलर्ट लोड हो रहे हैं",
     "connectionErrorTitle": "अलर्ट सेवा से कनेक्ट नहीं हो सका।",
@@ -239,11 +249,11 @@
     "supplierDelivery": "सप्लायर की समय पर डिलीवरी",
     "noSupplierData": "सप्लायर डिलीवरी डेटा उपलब्ध नहीं है।",
     "lastMonth": "पिछले महीने",
-    "unitsSold": "बेची गई यूनिट",
+    "unitsSold": "पिछले 7 दिनों में बेची गई यूनिट",
     "noSalesData": "बिक्री डेटा उपलब्ध नहीं है।",
     "previous7Days": "पिछले 7 दिन",
     "noComparison": "तुलना के लिए डेटा उपलब्ध नहीं है।",
-    "percentageChange": "पिछले महीने की तुलना में {{difference}}%",
+    "percentageChange": "पिछले महीने की तुलना में {{difference}} प्रतिशत अंक",
     "unitsChange": "पिछले 7 दिनों की तुलना में {{difference}} यूनिट",
     "skuListTitle": "कम स्टॉक कवरेज वाले SKU",
     "noSkusBelowCover": "स्टॉक कवरेज सीमा से नीचे कोई SKU नहीं है।",
@@ -541,7 +551,15 @@
     "no": "नहीं",
     "clear": "हटाएँ",
     "notAvailable": "उपलब्ध नहीं",
-    "retry": "पुनः प्रयास करें"
+    "retry": "पुनः प्रयास करें",
+    "apiErrors": {
+      "unauthorized": "आपका सत्र अमान्य है या समाप्त हो गया है। कृपया फिर से साइन इन करें।",
+      "unsupported": "इस ऑपरेशन के लिए आपका खाता समर्थित नहीं है।",
+      "serviceUnavailable": "सेवा अस्थायी रूप से अनुपलब्ध है। कृपया बाद में पुनः प्रयास करें।",
+      "timeout": "अनुरोध का समय समाप्त हो गया। कृपया पुनः प्रयास करें।",
+      "invalidResponse": "सेवा से अमान्य प्रतिक्रिया प्राप्त हुई।",
+      "requestFailed": "अनुरोध विफल हुआ (HTTP {{status}})।"
+    }
   },
   "export": {
     "viewLabel": "CSV निर्यात दृश्य",
