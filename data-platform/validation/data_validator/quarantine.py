@@ -250,10 +250,10 @@ def _extract_allowed_values(col_rule: Mapping[str, Any]) -> set[str] | None:
         vals = col_rule.get(key)
         if isinstance(vals, list) and vals:
             return {str(v).strip().casefold() for v in vals}
-        parsed = _parse_allowed_values(
-            str(col_rule.get("type", "string")).lower(), str(col_rule.get("format", ""))
-        )
-        return {v.casefold() for v in parsed} if parsed else None
+    parsed = _parse_allowed_values(
+        str(col_rule.get("type", "string")).lower(), str(col_rule.get("format", ""))
+    )
+    return {v.casefold() for v in parsed} if parsed else None
 
 def _matches_text_format(value: str, spec_fmt: str) -> bool:
     """Check email, phone and pincode formats the same way the loader does."""
@@ -265,7 +265,7 @@ def _too_many_decimals(value: str, spec_fmt: str) -> bool:
     return "2 decimal" in spec_fmt.lower() and Decimal(value).as_tuple().exponent < -2
 
 def _check_code_formats(
-        columns_spec: Mapping[str, Mapping[str, Any]], config: QuarantineConfig
+    columns_spec: Mapping[str, Mapping[str, Any]], config: QuarantineConfig
 ) -> None:
     """Fail loudly if a code format in the spec has no pattern to check it with."""
     unknown = sorted(
@@ -400,7 +400,7 @@ def _evaluate_row(
 
     # Scan extra named columns and overflow extra_values for unmasked PII
     for col_name, val in row.items():
-        if col_name not in columns_spec and col_name not in config.pii_allowed_columns:
+        if col_name not in columns_spec:
             if _has_pii((val or "").strip(), pii_mod, check_names=True):
                 reasons.add(REASON_UNMASKED_PII)
 
@@ -439,11 +439,11 @@ def _build_masked_examples(
     """Build masked example rows for JSON/Markdown reports (including PII-allowed & extra cols)."""
 
     def mask_for_report(col: str, value: str) -> str:
-        # Known personal data columns: hide the whole value, even if it is badly formatted
-        if col in config.pii_allowed_columns:
+        # Known personal data columns and columns outside the spec: hide the whole value, even if badly formatted
+        if col in config.pii_allowed_columns or col not in spec_columns:
             return _REDACTED if value.strip() else value
-        # Same name check as _evaluate_row: free text and columns outside the spec
-        check_names = col in config.free_text_columns or col not in spec_columns
+        # Free-text columns check person names via pii.py
+        check_names = col in config.free_text_columns
         return _mask_cell(value, pii_mod, salt, check_names=check_names)
 
     examples: list[dict[str, Any]] = []
