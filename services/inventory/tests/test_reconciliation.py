@@ -16,6 +16,7 @@ from app.models.outbox import Outbox
 from app.models.purchase_order import PurchaseOrder
 from app.models.reconciliation import ReconciliationRun
 from app.models.stock_ledger import StockAdjustment, StockLedger
+from app.models.stock_lot import StockLot
 from app.models.stock_reservation import StockReservation
 from app.services.reconciliation_service import run_reconciliation
 from app.services.stock_ledger_service import apply_stock_change
@@ -204,7 +205,7 @@ def test_negative_ledger_floor_writes_correcting_ledger_entry(db_session):
             sku_id="SKU-000912",
             warehouse_id="WH-BLR-01",
             change=-5,
-            quantity_before=5,
+            quantity_before=0,
             quantity_after=0,
             reason="decrement",
             changed_by="system",
@@ -722,3 +723,122 @@ def test_reconciliation_uses_set_based_queries_and_meets_time_limit(db_session):
     assert (summary.duration_ms / 1000.0) <= settings.RECONCILE_MAX_DURATION_SECONDS
     # Constant number of set-based SQL queries regardless of SKU count (never 1 per SKU)
     assert len(select_queries) <= 15
+
+
+@pytest.mark.parametrize("delta, expected", [(-10, 490), (100, 600)])
+def test_seeded_stock_with_movements_keeps_opening_balance(db_session, delta, expected):
+    inv = _seed_inv(db_session, sku_id="SKU-000916", qty=500)
+    apply_stock_change(db=db_session, inventory=inv, delta=delta, reason="decrement")
+    db_session.commit()
+
+    assert run_reconciliation(db=db_session, apply=True).repaired_count == 1
+    db_session.expire_all()
+    inv = db_session.query(Inventory).filter_by(sku_id="SKU-000916").one()
+    assert inv.quantity_on_hand == expected
+    opening = db_session.query(StockLedger).filter_by(reason="opening_balance").one()
+    assert opening.change == 500
+
+    rerun = run_reconciliation(db=db_session, apply=True)
+    assert (rerun.mismatch_count, rerun.repaired_count) == (0, 0)
+
+
+def _plant_drift(db_session, *, ledger: int, on_hand: int, reserved: int = 0) -> None:
+    inv = _seed_inv(db_session, sku_id="SKU-000917", qty=0)
+    apply_stock_change(db=db_session, inventory=inv, delta=ledger, reason="decrement")
+    inv.quantity_on_hand = on_hand
+    inv.reserved_quantity = reserved
+    db_session.commit()
+
+
+def _assert_left_for_review(db_session, reason: str, on_hand: int) -> None:
+    ledger_rows = db_session.query(StockLedger).count()
+    result = run_reconciliation(db=db_session, apply=True)
+    assert result.repaired_count == 0
+    assert [m["review_reason"] for m in result.mismatches] == [reason]
+    db_session.expire_all()
+    assert db_session.query(StockLedger).count() == ledger_rows
+    assert db_session.query(Inventory).one().quantity_on_hand == on_hand
+    assert run_reconciliation(db=db_session).mismatch_count == 1
+
+
+def test_repair_below_active_reservations_is_left_for_review(db_session):
+    _plant_drift(db_session, ledger=30, on_hand=100, reserved=50)
+    db_session.add(
+        StockReservation(
+            reservation_id="RES-000917",
+            sku_id="SKU-000917",
+            warehouse_id="WH-BLR-01",
+            quantity=50,
+            status="ACTIVE",
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+    )
+    db_session.commit()
+    _assert_left_for_review(db_session, "below_active_reservations", 100)
+
+
+def test_repair_that_disagrees_with_lots_is_left_for_review(db_session):
+    _plant_drift(db_session, ledger=70, on_hand=50)
+    db_session.add(
+        StockLot(
+            sku_id="SKU-000917",
+            warehouse_id="WH-BLR-01",
+            lot_number="LOT-000917",
+            quantity_on_hand=50,
+            quantity_reserved=0,
+        )
+    )
+    db_session.commit()
+    _assert_left_for_review(db_session, "lot_total_mismatch", 50)
+
+
+def test_ledger_stock_without_inventory_row_is_left_for_review(db_session):
+    db_session.add(
+        StockLedger(
+            sku_id="SKU-000918",
+            warehouse_id="WH-BLR-01",
+            change=80,
+            quantity_before=0,
+            quantity_after=80,
+            reason="opening_stock",
+            changed_by="1",
+        )
+    )
+    db_session.commit()
+
+    result = run_reconciliation(db=db_session, apply=True)
+    assert result.repaired_count == 0
+    assert result.mismatches[0]["review_reason"] == "inventory_missing"
+    assert db_session.query(StockLedger).count() == 1
+
+
+def test_api_run_records_user_id_not_email(client, db_session):
+    _seed_inv(db_session, sku_id="SKU-000919", qty=5)
+    app.dependency_overrides[verify_token] = lambda: {
+        "user_id": 7,
+        "email": "someone@example.com",
+        "role": "warehouse_manager",
+        "permissions": ["inventory:read", "inventory:write"],
+    }
+    resp = client.post("/api/v1/inventory/reconciliation/run?apply=true")
+    assert resp.status_code == 200
+    assert resp.json()["triggered_by"] == "7"
+    assert db_session.query(StockLedger).one().changed_by == "7"
+
+
+def test_apply_query_count_does_not_grow_per_sku(db_session):
+    for idx in range(100):
+        _seed_inv(db_session, sku_id=f"SKU-{idx:06d}", qty=10)
+
+    selects = []
+
+    def count_selects(_conn, _cursor, statement, *_args):
+        if statement.lstrip().upper().startswith("SELECT"):
+            selects.append(statement)
+
+    event.listen(test_engine, "before_cursor_execute", count_selects)
+    try:
+        assert run_reconciliation(db=db_session, apply=True).repaired_count == 100
+    finally:
+        event.remove(test_engine, "before_cursor_execute", count_selects)
+    assert len(selects) < 40

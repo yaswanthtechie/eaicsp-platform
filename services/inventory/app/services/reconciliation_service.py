@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import and_, exists, func, or_, text
+from sqlalchemy import and_, case, exists, func, or_, text, tuple_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -18,6 +18,7 @@ from app.models.inventory import Inventory
 from app.models.outbox import Outbox
 from app.models.reconciliation import ReconciliationRun
 from app.models.stock_ledger import CycleCountTask, StockAdjustment, StockLedger
+from app.models.stock_lot import StockLot
 from app.models.stock_reservation import StockReservation
 from app.services.cache_service import invalidate_inventory_cache
 from app.services.reconciliation_metrics import update_reconciliation_metrics
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 ADJUSTMENT_REASONS = ("count_variance", "damage", "loss", "found", "other")
 _RECONCILIATION_ADVISORY_LOCK_ID = 510001
+_REPAIR_BATCH_SIZE = 500
 
 
 class ReconciliationInProgressError(RuntimeError):
@@ -403,6 +405,111 @@ def _acquire_apply_lock(session: Session) -> bool:
     return True
 
 
+@dataclass
+class _RepairState:
+    inventory: Inventory | None = None
+    ledger_count: int = 0
+    ledger_sum: int = 0
+    first_quantity_before: int = 0
+    has_opening_balance: bool = False
+    active_reserved: int = 0
+    lot_count: int = 0
+    lot_sum: int = 0
+
+
+def _load_repair_states(
+    db: Session, keys: list[tuple[str, str]]
+) -> dict[tuple[str, str], _RepairState]:
+    """Lock the Inventory rows for keys, then re-read their totals with GROUP BY."""
+    states = {key: _RepairState() for key in keys}
+
+    for inv in (
+        db.query(Inventory)
+        .filter(tuple_(Inventory.sku_id, Inventory.warehouse_id).in_(keys))
+        .order_by(Inventory.sku_id, Inventory.warehouse_id)
+        .populate_existing()
+        .with_for_update()
+    ):
+        states[(inv.sku_id, inv.warehouse_id)].inventory = inv
+
+    ledger_key = tuple_(StockLedger.sku_id, StockLedger.warehouse_id)
+    first_ids = []
+    for sku, wh, count, total, first_id, openings in (
+        db.query(
+            StockLedger.sku_id,
+            StockLedger.warehouse_id,
+            func.count(StockLedger.id),
+            func.sum(StockLedger.change),
+            func.min(StockLedger.id),
+            func.sum(case((StockLedger.reason == "opening_balance", 1), else_=0)),
+        )
+        .filter(ledger_key.in_(keys))
+        .group_by(StockLedger.sku_id, StockLedger.warehouse_id)
+    ):
+        state = states[(sku, wh)]
+        state.ledger_count = int(count)
+        state.ledger_sum = int(total)
+        state.has_opening_balance = int(openings) > 0
+        first_ids.append(first_id)
+
+    for sku, wh, before in db.query(
+        StockLedger.sku_id, StockLedger.warehouse_id, StockLedger.quantity_before
+    ).filter(StockLedger.id.in_(first_ids)):
+        states[(sku, wh)].first_quantity_before = int(before)
+
+    for sku, wh, total in (
+        db.query(
+            StockReservation.sku_id,
+            StockReservation.warehouse_id,
+            func.sum(StockReservation.quantity),
+        )
+        .filter(
+            tuple_(StockReservation.sku_id, StockReservation.warehouse_id).in_(keys),
+            StockReservation.status == "ACTIVE",
+        )
+        .group_by(StockReservation.sku_id, StockReservation.warehouse_id)
+    ):
+        states[(sku, wh)].active_reserved = int(total)
+
+    for sku, wh, count, total in (
+        db.query(
+            StockLot.sku_id,
+            StockLot.warehouse_id,
+            func.count(StockLot.lot_id),
+            func.sum(StockLot.quantity_on_hand),
+        )
+        .filter(tuple_(StockLot.sku_id, StockLot.warehouse_id).in_(keys))
+        .group_by(StockLot.sku_id, StockLot.warehouse_id)
+    ):
+        states[(sku, wh)].lot_count = int(count)
+        states[(sku, wh)].lot_sum = int(total)
+
+    return states
+
+
+def _repair_target(state: _RepairState) -> tuple[int, str]:
+    """Return the on-hand the ledger supports, and the reason for a correcting entry."""
+    if state.ledger_count == 0:
+        on_hand = int(state.inventory.quantity_on_hand) if state.inventory else 0
+        return max(0, on_hand), "opening_balance"
+    if not state.has_opening_balance and state.first_quantity_before > 0:
+        # Stock existed before the first ledger entry, but was never recorded.
+        return max(0, state.ledger_sum + state.first_quantity_before), "opening_balance"
+    return max(0, state.ledger_sum), "reconciliation"
+
+
+def _review_reason(state: _RepairState, target: int) -> str | None:
+    """Why a row must be checked by a person instead of repaired, or None."""
+    if state.inventory is None:
+        return "inventory_missing"
+    if target < state.active_reserved:
+        return "below_active_reservations"
+    changes_on_hand = int(state.inventory.quantity_on_hand) != target
+    if changes_on_hand and state.lot_count and state.lot_sum != target:
+        return "lot_total_mismatch"
+    return None
+
+
 def run_reconciliation(
     db: Session | None = None,
     *,
@@ -465,93 +572,57 @@ def run_reconciliation(
 
         if apply and mismatches:
             effective_mismatches: list[dict[str, Any]] = []
-            for mismatch in mismatches:
-                sku_id = mismatch["sku_id"]
-                warehouse_id = mismatch["warehouse_id"]
-
-                inv = (
-                    session.query(Inventory)
-                    .filter(
-                        Inventory.sku_id == sku_id,
-                        Inventory.warehouse_id == warehouse_id,
-                    )
-                    .with_for_update()
-                    .first()
+            for start in range(0, len(mismatches), _REPAIR_BATCH_SIZE):
+                batch = mismatches[start : start + _REPAIR_BATCH_SIZE]
+                states = _load_repair_states(
+                    session, [(m["sku_id"], m["warehouse_id"]) for m in batch]
                 )
-                # Re-read ledger and active reservations under the row lock so
-                # movements committed after _find_mismatches are never overwritten.
-                ledger_row = (
-                    session.query(
-                        func.count(StockLedger.id),
-                        func.coalesce(func.sum(StockLedger.change), 0),
-                    )
-                    .filter(
-                        StockLedger.sku_id == sku_id,
-                        StockLedger.warehouse_id == warehouse_id,
-                    )
-                    .one()
-                )
-                ledger_count = int(ledger_row[0] or 0)
-                ledger_sum = int(ledger_row[1] or 0)
-                active_reserved = int(
-                    session.query(func.coalesce(func.sum(StockReservation.quantity), 0))
-                    .filter(
-                        StockReservation.sku_id == sku_id,
-                        StockReservation.warehouse_id == warehouse_id,
-                        StockReservation.status == "ACTIVE",
-                    )
-                    .scalar()
-                    or 0
-                )
+                for mismatch in batch:
+                    key = (mismatch["sku_id"], mismatch["warehouse_id"])
+                    state = states[key]
+                    inv = state.inventory
+                    target, reason = _repair_target(state)
+                    on_hand = int(inv.quantity_on_hand) if inv is not None else 0
+                    reserved = int(inv.reserved_quantity or 0) if inv is not None else 0
 
-                if inv is not None and ledger_count == 0:
-                    # Seeded/existing Inventory with no ledger history yet: preserve
-                    # on-hand (floored at 0) by writing an opening_balance entry.
-                    target_on_hand = max(0, int(inv.quantity_on_hand))
-                    entry_reason = "opening_balance"
-                else:
-                    # Ledger is source of truth once ledger history exists (or when
-                    # no Inventory row exists); floor at 0.
-                    target_on_hand = max(0, ledger_sum) if inv is not None else 0
-                    entry_reason = "reconciliation"
+                    if (
+                        inv is not None
+                        and on_hand == target == state.ledger_sum
+                        and reserved == state.active_reserved
+                    ):
+                        continue  # already in sync after the re-read
 
-                inv_on_hand = int(inv.quantity_on_hand) if inv is not None else 0
-                inv_reserved = int(inv.reserved_quantity or 0) if inv is not None else 0
-                needs_on_hand_fix = target_on_hand != ledger_sum or (
-                    inv is not None and inv_on_hand != target_on_hand
-                )
-                needs_reserved_fix = inv is not None and inv_reserved != active_reserved
-
-                if needs_on_hand_fix or needs_reserved_fix:
+                    review_reason = _review_reason(state, target)
                     effective_mismatches.append(
                         {
                             **mismatch,
-                            "inventory_on_hand": inv_on_hand,
-                            "ledger_sum": ledger_sum,
-                            "difference": inv_on_hand - ledger_sum,
-                            "inventory_reserved": inv_reserved,
-                            "active_reservations_sum": active_reserved,
-                            "reserved_difference": inv_reserved - active_reserved,
+                            "inventory_on_hand": on_hand,
+                            "ledger_sum": state.ledger_sum,
+                            "difference": on_hand - state.ledger_sum,
+                            "inventory_reserved": reserved,
+                            "active_reservations_sum": state.active_reserved,
+                            "reserved_difference": reserved - state.active_reserved,
+                            "review_reason": review_reason,
                         }
                     )
+                    if inv is None or review_reason is not None:
+                        continue
+
                     record_reconciliation_entry(
                         db=session,
-                        sku_id=sku_id,
-                        warehouse_id=warehouse_id,
+                        sku_id=key[0],
+                        warehouse_id=key[1],
                         inventory=inv,
-                        ledger_sum=ledger_sum,
-                        target_on_hand=target_on_hand,
-                        target_reserved=active_reserved if inv is not None else None,
+                        ledger_sum=state.ledger_sum,
+                        target_on_hand=target,
+                        target_reserved=state.active_reserved,
                         run_id=run_id,
-                        reason=entry_reason,
+                        reason=reason,
                         changed_by=triggered_by,
                         timestamp=datetime.now(UTC),
                     )
                     repaired_count += 1
-                    if inv is not None:
-                        repaired_cache_keys.append(
-                            (sku_id, warehouse_id, int(inv.version))
-                        )
+                    repaired_cache_keys.append((*key, int(inv.version)))
 
             mismatches = effective_mismatches
 

@@ -136,7 +136,6 @@ def record_reconciliation_entry(
             timestamp=now,
         )
         db.add(entry)
-        db.flush()
 
     if inventory is not None:
         changed_inv = False

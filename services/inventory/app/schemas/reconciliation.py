@@ -25,6 +25,7 @@ class ReconciliationMismatchItem(BaseModel):
     active_reservations_sum: int
     reserved_difference: int
     inventory_missing: bool = False
+    review_reason: Optional[str] = None
     last_ledger_entry: Optional[LastLedgerEntrySummary] = None
 
 
@@ -89,7 +90,7 @@ class ReconciliationRunResponse(BaseModel):
                 "missing_ledger_count": 0,
                 "orphan_ledger_count": 0,
                 "repaired_count": 0,
-                "triggered_by": "warehouse_manager@example.com",
+                "triggered_by": "1",
                 "within_time_limit": True,
                 "mismatches": [
                     {

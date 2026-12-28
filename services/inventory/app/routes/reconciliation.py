@@ -84,7 +84,7 @@ def run_reconciliation_route(
         if stuck_outbox_seconds is not None
         else (body.stuck_outbox_seconds if body is not None else None)
     )
-    triggered_by = str(auth.get("email") or auth.get("user_id") or "api")
+    triggered_by = str(auth.get("user_id") or "api")
 
     try:
         summary = run_reconciliation(

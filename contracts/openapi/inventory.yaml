@@ -3290,6 +3290,11 @@ components:
           type: boolean
           title: Inventory Missing
           default: false
+        review_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Reason
         last_ledger_entry:
           anyOf:
           - $ref: '#/components/schemas/LastLedgerEntrySummary'
@@ -3449,7 +3454,7 @@ components:
         status: COMPLETED
         stuck_outbox: []
         stuck_outbox_count: 0
-        triggered_by: warehouse_manager@example.com
+        triggered_by: '1'
         within_time_limit: true
     ReorderCheckResponse:
       properties:
