@@ -451,7 +451,7 @@ def _build_masked_examples(
         masked_row = {k: mask_for_report(k, v) for k, v in item.data.items()}
         if item.extra_values:
             masked_row["extra_values"] = " | ".join(
-                _mask_cell(v, pii_mod, salt, check_names=True)
+                _REDACTED if v.strip() else v
                 for v in item.extra_values
             )
         examples.append(

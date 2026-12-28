@@ -936,3 +936,142 @@ def test_cli_uses_config_for_validator_env(
         "quarantine", "--input", str(path), "--entity", "sales_history",
         "--spec", str(_REAL_SPEC), "--output-dir", str(tmp_path / "out"),
     ]) == exit_code
+
+
+def _write_sales_csv(path: Path, rows: list[dict[str, str]]) -> Path:
+    fieldnames = list(rows[0].keys())
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+    return path
+
+
+def _valid_sales_row(**overrides: str) -> dict[str, str]:
+    base = {
+        "sale_date": "2026-12-21",
+        "product_code": "PRD-10482",
+        "warehouse_code": "HYD-01",
+        "quantity_sold": "10",
+        "unit_price": "99.50",
+        "sales_amount": "995.00",
+        "order_number": "ORD-10001",
+    }
+    base.update(overrides)
+    return base
+
+
+def test_sales_history_extra_phone_column_quarantined_as_pii(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PII_MASK_SALT", "extra-phone-salt")
+    repo_root = Path(__file__).resolve().parents[2]
+    real_spec = repo_root / "etl" / "client_ingest" / "spec.yaml"
+    real_cfg = Path(__file__).resolve().parents[1] / "configs" / "dev" / "quarantine.yaml"
+    raw_phone = "9876543210"
+
+    csv_path = _write_sales_csv(
+        tmp_path / "sales_extra_phone.csv",
+        [_valid_sales_row(phone=raw_phone)],
+    )
+
+    result = quarantine_file(
+        input_csv=csv_path,
+        entity="sales_history",
+        spec_path=real_spec,
+        config_path=real_cfg,
+        output_dir=tmp_path / "out",
+    )
+
+    assert result.quarantined_rows == 1
+    assert REASON_UNMASKED_PII in result.reason_counts
+    json_text = result.report_json_path.read_text(encoding="utf-8")
+    md_text = result.report_md_path.read_text(encoding="utf-8")
+    assert raw_phone not in json_text
+    assert raw_phone not in md_text
+    assert "[REDACTED]" in json_text
+    assert "[REDACTED]" in md_text
+
+
+def test_extra_contact_name_column_redacted_in_both_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PII_MASK_SALT", "extra-contact-salt")
+    repo_root = Path(__file__).resolve().parents[2]
+    real_spec = repo_root / "etl" / "client_ingest" / "spec.yaml"
+    real_cfg = Path(__file__).resolve().parents[1] / "configs" / "dev" / "quarantine.yaml"
+
+    csv_path = _write_sales_csv(
+        tmp_path / "sales_extra_contact.csv",
+        [_valid_sales_row(product_code="BAD-CODE", contact_name="Asha Rao")],
+    )
+
+    result = quarantine_file(
+        input_csv=csv_path,
+        entity="sales_history",
+        spec_path=real_spec,
+        config_path=real_cfg,
+        output_dir=tmp_path / "out",
+    )
+
+    assert result.quarantined_rows == 1
+    assert REASON_NON_CANONICAL_ID in result.reason_counts
+    json_text = result.report_json_path.read_text(encoding="utf-8")
+    md_text = result.report_md_path.read_text(encoding="utf-8")
+    assert "Asha Rao" not in json_text
+    assert "Asha Rao" not in md_text
+    assert "[REDACTED]" in json_text
+    assert "[REDACTED]" in md_text
+
+
+def test_extra_values_redacted_in_both_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PII_MASK_SALT", "extra-values-salt")
+    repo_root = Path(__file__).resolve().parents[2]
+    real_spec = repo_root / "etl" / "client_ingest" / "spec.yaml"
+    real_cfg = Path(__file__).resolve().parents[1] / "configs" / "dev" / "quarantine.yaml"
+
+    csv_path = tmp_path / "sales_overflow.csv"
+    csv_path.write_text(
+        "sale_date,product_code,warehouse_code,quantity_sold,unit_price,sales_amount,order_number\n"
+        "2026-12-21,PRD-10482,HYD-01,10,99.50,995.00,ORD-10001,Asha Rao,90000 00001\n",
+        encoding="utf-8",
+    )
+
+    result = quarantine_file(
+        input_csv=csv_path,
+        entity="sales_history",
+        spec_path=real_spec,
+        config_path=real_cfg,
+        output_dir=tmp_path / "out",
+    )
+
+    assert result.quarantined_rows == 1
+    assert REASON_WRONG_COLUMN_COUNT in result.reason_counts
+    q_text = result.quarantine_path.read_text(encoding="utf-8")
+    assert "Asha Rao | 90000 00001" in q_text
+
+    json_text = result.report_json_path.read_text(encoding="utf-8")
+    md_text = result.report_md_path.read_text(encoding="utf-8")
+    for sensitive in ("Asha Rao", "90000 00001"):
+        assert sensitive not in json_text
+        assert sensitive not in md_text
+    assert "[REDACTED] | [REDACTED]" in json_text
+    assert r"[REDACTED] \| [REDACTED]" in md_text
+
+
+def test_extract_allowed_values_reads_allowed_values_and_enum() -> None:
+    assert q_mod._extract_allowed_values({"allowed_values": ["Open", "Closed"]}) == {
+        "open",
+        "closed",
+    }
+    assert q_mod._extract_allowed_values({"enum": ["Low", "High"]}) == {
+        "low",
+        "high",
+    }
+    assert q_mod._extract_allowed_values({"type": "string", "format": "A | B"}) == {
+        "a",
+        "b",
+    }
+    assert q_mod._extract_allowed_values({"type": "string", "format": ""}) is None
