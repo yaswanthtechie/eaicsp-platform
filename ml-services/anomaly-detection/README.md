@@ -3230,7 +3230,7 @@ The known shape of each detector is the first column of the gate: `known` (festi
 
 ## How it is scored
 
-- **Events.** Each planted episode is an event with the days that count as anomalous. The days of a drift or ramp before half of the move is done are not labelled (nothing is wrong yet). A permanent level shift is labelled to the end of the series, but only its first 14 days (3 weeks for shipments) count for catching it; after that it is the new normal.
+- **Events.** Each planted episode is an event with the days that count as anomalous. The days of a drift or ramp before half of the move is done are not labelled (nothing is wrong yet). A permanent sales level shift is labelled for its first 14 days only: after that the new level is the normal one, so a flag later is a false alarm (an earlier version labelled it to the end of the series, which hid those false alarms). A shipment or shrinkage level shift is different: the extra delay or the missing stock goes on every week, so it is labelled to the last week, and only the first 3 weeks (14 days for shrinkage) count for catching it.
 - **Recall** is per event: an event is caught when one of its days (or weeks, or snapshot windows) has a flag in time. **Delay** is the median number of days from the first labelled day to the first flag of the caught events (a shipment flag is dated the Monday of its week, a shrinkage flag the end of its snapshot window, so a delay of 0 weeks or up to 6 days is the resolution, not speed).
 - **Precision** is the share of flags that belong to an event: a flag from the event's first day to its last day plus `HELD_OUT_GRACE_DAYS` (2) days, plus one snapshot interval for shrinkage. A shipment flag whose carrier or lane had at least 20% slowed shipments that week also counts, as in `src/shipment_delay_eval.py`. Every other flag is a **false alarm**, reported per 1,000 series-days (a shipment week is 7 series-days).
 - Sales are scored from 2025-01-01 (the first year is history only); no event starts before 2025-03-01.
@@ -3246,13 +3246,13 @@ Run `python -m src.held_out_eval` (about 40 seconds). Numbers below are the comm
 | Detector | Pattern | Events | Found | Recall | Precision | Delay (days) | False alarms per 1,000 series-days |
 |---|---|---|---|---|---|---|---|
 | sales_v1 | gradual_drift | 48 | 13 | 0.27 | 0.12 | 7.0 | 6.7 |
-| sales_v1 | level_shift | 24 | 12 | 0.50 | 0.77 | 2.5 | 1.9 |
+| sales_v1 | level_shift | 24 | 12 | 0.50 | 0.11 | 2.5 | 7.2 |
 | sales_v1 | intermittent_zeros | 84 | 83 | 0.99 | 0.44 | 0.0 | 6.1 |
 | sales_v1 | multi_day_ramp | 48 | 22 | 0.46 | 0.26 | 1.5 | 5.1 |
 | sales_v1 | festival_off_calendar | 48 | 16 | 0.33 | 0.14 | 0.0 | 5.6 |
 | sales_v1 | low_volume_noisy | 72 | 52 | 0.72 | 0.30 | 0.0 | 6.8 |
 | sales_v2 | gradual_drift | 48 | 9 | 0.19 | 0.11 | 6.0 | 4.0 |
-| sales_v2 | level_shift | 24 | 12 | 0.50 | 0.76 | 4.0 | 1.4 |
+| sales_v2 | level_shift | 24 | 12 | 0.50 | 0.16 | 4.0 | 5.0 |
 | sales_v2 | intermittent_zeros | 84 | 83 | 0.99 | 0.55 | 0.0 | 3.9 |
 | sales_v2 | multi_day_ramp | 48 | 19 | 0.40 | 0.36 | 2.0 | 2.7 |
 | sales_v2 | festival_off_calendar | 48 | 22 | 0.46 | 0.28 | 0.0 | 3.3 |
@@ -3272,8 +3272,8 @@ By detector (all held-out patterns together):
 
 | Detector | Events | Found | Recall | False alarms per 1,000 series-days |
 |---|---|---|---|---|
-| sales_v1 | 324 | 198 | 0.61 | 5.4 |
-| sales_v2 | 324 | 195 | 0.60 | 3.7 |
+| sales_v1 | 324 | 198 | 0.61 | 6.3 |
+| sales_v2 | 324 | 195 | 0.60 | 4.3 |
 | shipment_delay | 84 | 79 | 0.94 | 0.2 |
 | stock_shrinkage | 249 | 229 | 0.92 | 0.3 |
 
@@ -3291,9 +3291,9 @@ The known shapes, from the existing evaluations (the same code, run again):
 These results were not tuned: no threshold was changed after seeing them, and none should be changed to improve them on this data. They are reported as they are.
 
 **Sales v1 and v2.**
-- *Drift, level shift and ramps are mostly missed* (recall 0.19 to 0.50, 0.40 to 0.46 for ramps). The two rules cannot see them. A spike needs z of 5 or more, and with the over-dispersion allowance (`DISPERSION_K` 8) the scale of a fast seller is about 0.35 of its expected value, so the day must reach about x2.8 of expected. A drop is only flagged below 20% of expected (`DROP_LOW`). A move to x1.5-2.0 or x0.4-0.65, which is where drifts and level shifts end, crosses neither. The few that are caught are the upper end of the range, or an ordinary noisy day inside the window. The baseline (median of the same weekday over 8 weeks) also catches up with a move that lasts weeks, which is why a drift is found late (6 to 7 days) when it is found. Ramps to x2.4-3.2 or x0.2-0.4 are caught only when the peak crosses the same limits.
+- *Drift, level shift and ramps are mostly missed* (recall 0.19 to 0.50, 0.40 to 0.46 for ramps). The two rules cannot see them. A spike needs z of 5 or more, and with the over-dispersion allowance (`DISPERSION_K` 8) the scale of a fast seller is about 0.35 of its expected value, so the day must reach about x2.8 of expected. A drop is only flagged below 20% of expected (`DROP_LOW`). A move to x1.5-2.0 or x0.4-0.65, which is where drifts and level shifts end, crosses neither. Some catches are luck: with nothing planted, v1 still has a flag on 3 of the 24 level shift events (12%) and v2 on 2 (8%), against 12 caught in the real run; the other patterns give 0 to 2 events. The flags on the shifted level long after the first 14 days are false alarms (v1 precision 0.11, 7.2 per 1,000; v2 0.16, 5.0). The few that are caught are the upper end of the range, or an ordinary noisy day inside the window. The baseline (median of the same weekday over 8 weeks) also catches up with a move that lasts weeks, which is why a drift is found late (6 to 7 days) when it is found. Ramps to x2.4-3.2 or x0.2-0.4 are caught only when the peak crosses the same limits.
 - *A festival spike on a day the calendar does not know* is found for 33% (v1) and 46% (v2) of the events, for the same reason: x2.6-3.4 is around the x2.8 limit. v2 finds more (22 against 16 of 48); I did not investigate why. Its calendar does not help here, which is the point: it is not a way to find a surprise festival.
-- *Zero days are found* (83 of 84 events, no delay). The false alarms are not caused by the pattern: on three years of the same festival data with no planted event at all, v1 flags 5.5 days per 1,000 and v2 3.0, so most of the 3.9 to 6.8 per 1,000 in the table is the background rate on this data (v1 is calibrated for about 2 on data without festivals; v2 is the festival-aware one). This also explains the low precision: a few hundred events against a background of flags.
+- *Zero days are found* (83 of 84 events, no delay). The false alarms are not caused by the pattern: with nothing planted at all (same series, same event days) v1 flags 5.0 to 7.5 days per 1,000 and v2 3.0 to 7.9, so most of the 3.9 to 6.8 per 1,000 in the table is the background rate on this data (v1 is calibrated for about 2 on data without festivals; v2 is the festival-aware one). This also explains the low precision: a few hundred events against a background of flags. `python -m src.held_out_eval --background` prints these rates.
 - *Noisy low-volume series* are found for 72% (v1) and 69% (v2) of the spikes, with 6.7 false alarms per 1,000. The noise here (gamma 3) is higher than the one the scale allows for (8), so ordinary days look unusual. Drops on these series cannot be flagged at all: the expected value is under `DROP_MIN_EXPECTED` (15 units).
 
 **Shipment delay.**
@@ -3319,17 +3319,17 @@ The gate runs the whole evaluation (about 30 seconds) and fails when, for any de
 - false alarms per 1,000 series-days, on the held-out patterns together or on the known shape, are above their ceiling (`EVAL_GATE_MAX_FALSE_ALARMS`), or
 - a pattern has no floor (a new pattern must get one on purpose).
 
-The floors and ceilings are not targets. They were set once, from the first run, by one rule: the recall floor is the measured recall minus 0.10 (rounded down to 0.05); the false alarm ceiling is 1.5 times the measured value (rounded up to 0.5, never under 1.0). The room covers small differences between machines; a change that clearly makes a detector worse still fails. A weak pattern has a low floor, for example 0.05 for sales v2 on gradual drift, and passing it does not mean the detector handles it. Do not raise a floor to a number the detector has not reached and do not tune a detector on this data to pass it; if a change improves a pattern, raise its floor in the same PR so the improvement is kept.
+The floors and ceilings are not targets. They were set once, from the first run, by one rule: the recall floor is the measured recall minus 0.10 (rounded down to 0.05); the false alarm ceiling is 1.5 times the measured value (rounded up to 0.5, never under 0.5). The room covers small differences between machines; a change that clearly makes a detector worse still fails. A weak pattern has a low floor, for example 0.05 for sales v2 on gradual drift, and passing it does not mean the detector handles it. Do not raise a floor to a number the detector has not reached and do not tune a detector on this data to pass it; if a change improves a pattern, raise its floor in the same PR so the improvement is kept.
 
 The gate runs in the existing anomaly-detection CI: its tests are ordinary tests (the workflow runs everything except `integration`), so no workflow change was needed. `pytest -m eval_gate` runs only them.
 
 ## MLflow
 
-`python -m src.held_out_eval` logs one run per detector (`held-out-eval-<detector>`) to the experiment `HELD_OUT_MLFLOW_EXPERIMENT` (`anomaly-detection-r16-held-out-eval`): parameters (seed, patterns, grace days, `dataset_hash` of the generated data, the rows compared by the time split check) and metrics per pattern (`recall_<pattern>`, `precision_<pattern>`, `delay_days_<pattern>`, `false_alarms_per_1000_<pattern>`), plus `held_out_recall`, `held_out_false_alarms_per_1000`, `known_recall` and `known_false_alarms_per_1000`. The tracking URI comes from `MLFLOW_TRACKING_URI`; without it nothing is logged. `--no-mlflow` skips it, `--gate` also exits with 1 when the gate fails. It writes `results/held_out_eval.csv` and `results/held_out_eval_known.csv`.
+`python -m src.held_out_eval` logs one run per detector (`held-out-eval-<detector>`) to the experiment `HELD_OUT_MLFLOW_EXPERIMENT` (`anomaly-detection-r16-held-out-eval`): parameters (seed, patterns, grace days, `dataset_hash` of the generated data, the rows compared by the time split check, and the detector thresholds as `threshold_*`) and metrics per pattern (`recall_<pattern>`, `precision_<pattern>`, `delay_days_<pattern>`, `false_alarms_per_1000_<pattern>`), plus `held_out_recall`, `held_out_false_alarms_per_1000`, `known_recall` and `known_false_alarms_per_1000`. The tracking URI comes from `MLFLOW_TRACKING_URI`; without it nothing is logged. `--no-mlflow` skips it, `--gate` also exits with 1 when the gate fails. It writes `results/held_out_eval.csv` and `results/held_out_eval_known.csv`.
 
 ## Tests
 
-`tests/test_held_out_eval.py`: each generator is reproducible by seed (and another seed or dataset number gives other data), parameters come from the config, events start after the history, the off-calendar spikes are outside every calendar window; matching, grace days, precision, recall, delay and false alarms per 1,000; the time split check passes for every detector and catches a detector that reads the whole series and one that scores a day with the next day; the gate passes on the current detectors, fails on a deliberately broken threshold (sales, shipment and shrinkage), on false alarms above the ceiling, on a drop of the known recall, and on a pattern with no floor; every floor has a pattern; MLflow logging (mocked) of params, per pattern metrics and the dataset hash.
+`tests/test_held_out_eval.py` (58 tests): each generator is reproducible by seed (and another seed or dataset number gives other data), parameters come from the config, events start after the history, the off-calendar spikes are outside every calendar window; matching, grace days, precision, recall, delay and false alarms per 1,000; the time split check passes for every detector and catches a detector that reads the whole series and one that scores a day with the next day; the gate passes on the current detectors, fails on a deliberately broken threshold (sales, shipment and shrinkage), on false alarms above the ceiling, on a drop of the known recall, and on a pattern with no floor; every floor has a pattern; a flag months after a sales level shift is a false alarm; the dataset hash is the same on every operating system (line endings fixed) and one hash is pinned; the gate also fails when a real threshold is loosened (shrinkage minimums, shipment limits), not only when the results table is edited; the background rates; MLflow logging (mocked) of params (with the detector thresholds), per pattern metrics and the dataset hash.
 
 ## Not done / limits
 

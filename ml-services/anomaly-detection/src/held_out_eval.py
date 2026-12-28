@@ -277,9 +277,9 @@ def _flag_pairs(scored):
     return list(zip(flagged["key"], pd.to_datetime(flagged["day"]), strict=True))
 
 
-def evaluate_sales(version, pattern, calendar=None, z_spike=None):
+def evaluate_sales(version, pattern, calendar=None, z_spike=None, plant=True):
     calendar = load_calendar() if calendar is None else calendar
-    sales, events = patterns.sales_dataset(pattern, 0, calendar)
+    sales, events = patterns.sales_dataset(pattern, 0, calendar, plant)
     scored = score_sales(version, sales, calendar, z_spike)
     scored = scored[scored["day"] >= pd.Timestamp(config.HELD_OUT_SCORED_FROM)]
     caught, delays, explained = match(
@@ -660,6 +660,58 @@ def _finite(value):
     return value is not None and not (isinstance(value, float) and math.isnan(value))
 
 
+def detector_thresholds(detector):
+    """The numbers a detector decides with, so a run says why its metrics differ."""
+
+    if detector.startswith("sales"):
+        names = (
+            "Z_SPIKE",
+            "SPIKE_MEDIUM",
+            "SPIKE_HIGH",
+            "DROP_LOW",
+            "DROP_MIN_EXPECTED",
+        )
+
+        return {name: getattr(config, name) for name in names}
+
+    if detector == "shipment_delay":
+        return dict(vars(shipment_delay.ShipmentSettings()))
+
+    return {
+        "SHRINK_MIN_UNITS": config.SHRINK_MIN_UNITS,
+        "SHRINK_MIN_PCT": config.SHRINK_MIN_PCT,
+    }
+
+
+def background_rates():
+    """
+    What the sales detectors flag by chance. For every sales pattern the same
+    series and the same event days are drawn with nothing planted. Returns one
+    row per detector and pattern: the events a flag lands on anyway (luck_found,
+    luck_recall: compare with the recall of the real run) and flags per 1,000
+    series-days (all of them are false alarms there).
+    """
+
+    calendar = load_calendar()
+    rows = []
+
+    for version in ("v1", "v2"):
+        for name in patterns.SALES_PATTERNS:
+            row = evaluate_sales(version, name, calendar, plant=False)
+            rows.append(
+                {
+                    "detector": row["detector"],
+                    "pattern": name,
+                    "events": row["events"],
+                    "luck_found": row["found"],
+                    "luck_recall": row["recall"],
+                    "flags_per_1000": 1000 * row["flags"] / row["series_days"],
+                }
+            )
+
+    return pd.DataFrame(rows)
+
+
 def log_to_mlflow(results, known, split):
     """One MLflow run per detector. Returns the number of runs logged."""
 
@@ -698,6 +750,10 @@ def log_to_mlflow(results, known, split):
                 ),
                 "dataset_hash_all": overall,
                 "time_split_rows_checked": split.get(detector),
+                **{
+                    f"threshold_{k}": v
+                    for k, v in detector_thresholds(detector).items()
+                },
             },
             data_start=config.HELD_OUT_SALES_START
             if detector.startswith("sales")
@@ -741,6 +797,11 @@ def main(argv=None):
         "--no-mlflow", action="store_true", help="Do not log to MLflow."
     )
     parser.add_argument(
+        "--background",
+        action="store_true",
+        help="Also print what the sales detectors flag with nothing planted.",
+    )
+    parser.add_argument(
         "--gate", action="store_true", help="Exit 1 when the regression gate fails."
     )
     args = parser.parse_args(argv)
@@ -765,6 +826,10 @@ def main(argv=None):
     results.to_csv(RESULTS_DIR / "held_out_eval.csv", index=False)
     known.to_csv(RESULTS_DIR / "held_out_eval_known.csv", index=False)
     print("written: results/held_out_eval.csv, results/held_out_eval_known.csv")
+
+    if args.background:
+        print("\nsales flags with nothing planted (same series and event days):")
+        print(background_rates().to_string(index=False, float_format="%.2f"))
 
     if not args.no_mlflow:
         print("MLflow runs logged:", log_to_mlflow(results, known, split))

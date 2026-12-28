@@ -6,7 +6,8 @@ slowdown of a few weeks. The generators here plant other shapes:
 
     gradual_drift        a slow move to a new level over two to three weeks (or
                          weeks, for shipments), then back to normal
-    level_shift          a permanent jump to a new level
+    level_shift          a permanent jump to a new level (only its first days are
+                         labelled; after that it is the new normal)
     intermittent_zeros   scattered single days of zero sales (zero shrinkage
                          days in between losses, slow weeks in between normal
                          weeks)
@@ -26,9 +27,9 @@ weeks) on which a detector may be credited for them.
     start, end   the days of the episode that count as anomalous (the days of
                  a drift before half the move is done are not labelled)
     catch_end    the last day on which a first flag still counts as catching
-                 it (a permanent level shift has end = last day of the series,
-                 because every day is truly at the new level, but only the
-                 first days count for catching it)
+                 it (for the sales level shift it is the end; for a shipment or
+                 shrinkage level shift, which really goes on every week, end is
+                 the last week and only the first weeks count for catching it)
 
 The base data of each detector is the data of its existing evaluation
 (src/sales_anomaly_festival_eval.py, src/shipment_delay_eval.py), so nothing is
@@ -109,7 +110,9 @@ def dataset_hash(frames):
     digest = hashlib.sha256()
 
     for frame in frames:
-        digest.update(frame.to_csv(index=False, float_format="%.6g").encode())
+        # lineterminator: the same text on Windows as on Linux
+        text = frame.to_csv(index=False, float_format="%.6g", lineterminator="\n")
+        digest.update(text.encode())
         digest.update(b"\x00")
 
     return digest.hexdigest()[:16]
@@ -146,12 +149,14 @@ def _ramp(move, start, target, length):
         move[start + k] = 1 + (target - 1) * (k + 1) / length
 
 
-def sales_dataset(pattern, number=0, calendar=None):
+def sales_dataset(pattern, number=0, calendar=None, plant=True):
     """
     (sales frame, events) for one sales pattern. The sales frame has sale_date,
     sku_id, warehouse and quantity_sold (three years of daily series, the first
     year is history); events is a list of dicts (see the module text) keyed
-    (product, warehouse).
+    (product, warehouse). With plant=False the same series and the same events
+    are drawn but nothing is planted: the baseline of what a detector flags on
+    those days by chance (see held_out_eval.background_rates).
     """
 
     spec = config.HELD_OUT_SALES_PATTERNS[pattern]
@@ -210,15 +215,10 @@ def sales_dataset(pattern, number=0, calendar=None):
                 else _draw(rng, spec["down"])
             )
             move[start:] = target
-            events.append(
-                _event(
-                    key,
-                    dates[start],
-                    dates[n - 1],
-                    pattern,
-                    catch_end=dates[start + spec["label_days"] - 1],
-                )
-            )
+            # Only the first label_days are anomalous. After that the new level
+            # is the normal one, so a later flag is a false alarm.
+            last_day = dates[start + spec["label_days"] - 1]
+            events.append(_event(key, dates[start], last_day, pattern))
 
         elif pattern == "intermittent_zeros":
             for start in _place(
@@ -279,6 +279,9 @@ def sales_dataset(pattern, number=0, calendar=None):
             for day in _place(rng, first, last, spec["episodes"], 1, separation):
                 move[day] = _draw(rng, spec["spike"])
                 events.append(_event(key, dates[day], dates[day], pattern))
+
+        if not plant:
+            move, zeros = np.ones(n), []
 
         qty = rng.poisson(lam * move).astype(float)
 

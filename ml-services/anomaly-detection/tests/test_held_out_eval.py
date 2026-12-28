@@ -110,27 +110,84 @@ def test_a_planted_pattern_has_the_shape_it_is_named_for():
 
     assert float(row["quantity_sold"].iloc[0]) == 0.0
 
-    # a level shift stays: the last event runs to the end of the series
-    _, shifts = hp.sales_dataset("level_shift", 0)
+    # a level shift stays, but only its first 14 days are anomalous: after that
+    # it is the new normal and a flag is a false alarm
+    sales, shifts = hp.sales_dataset("level_shift", 0)
 
-    assert all(e["end"] == pd.Timestamp(config.HELD_OUT_SALES_END) for e in shifts)
-    assert all((e["catch_end"] - e["start"]).days == 13 for e in shifts)
+    assert all((e["end"] - e["start"]).days == 13 for e in shifts)
+    assert all(e["catch_end"] == e["end"] for e in shifts)
+
+    shift = shifts[0]
+    moves = []
+
+    for e in shifts:
+        series = sales[sales["sku_id"] == e["key"][0]].set_index("sale_date")[
+            "quantity_sold"
+        ]
+        before = series[e["start"] - pd.Timedelta(days=28) : e["start"]].mean()
+        later = series[e["end"] + pd.Timedelta(days=60) :][:28].mean()
+        moves.append(abs(later / before - 1))
+
+    assert np.median(moves) > 0.2  # the level really did move, and stayed
+    _, _, explained = he.match(
+        shifts,
+        [(shift["key"], shift["end"] + pd.Timedelta(days=70))],
+        config.HELD_OUT_GRACE_DAYS,
+    )
+    assert explained == [False]
 
 
 def test_shipment_events_carry_extra_delay_only_in_their_weeks():
-    rows, events = hp.shipment_dataset("level_shift", 0)
-    slowed = rows[rows["slowed"] == "1"]
+    rows, events = hp.shipment_dataset("intermittent_zeros", 0)
+    delay = (
+        pd.to_datetime(rows["actual_delivery_date"])
+        - pd.to_datetime(rows["planned_delivery_date"])
+    ).dt.days.clip(lower=0)
+    slowed = rows["slowed"] == "1"
 
-    assert len(slowed) and len(slowed) < len(rows)
-    assert {e["key"][0] for e in events} <= {"carrier", "lane"}
+    assert slowed.any() and not slowed.all()
+    # a planted week is clearly later than a normal one
+    assert delay[slowed].mean() > delay[~slowed].mean() + 2
+
+    # every slowed shipment belongs to an entity and a week of an event
+    week = pd.to_datetime(rows["actual_delivery_date"])
+    week = week - pd.to_timedelta(week.dt.weekday, unit="D")
+
+    def in_event(i):
+        row = rows.loc[i]
+
+        for e in events:
+            kind = e["key"][0]
+            same = (
+                row["carrier_name"] == e["key"][1]
+                if kind == "carrier"
+                else (row["origin_city"], row["warehouse_id"]) == e["key"][1:]
+            )
+
+            if same and e["start"] <= week[i] <= e["end"]:
+                return True
+
+        return False
+
+    assert all(in_event(i) for i in rows.index[slowed])
 
 
-def test_shrinkage_losses_are_real_gaps_in_the_stock_flow():
-    inventory, _sales, orders, events = hp.shrinkage_dataset("known_one_off", 0)
+def test_shrinkage_losses_show_as_gaps_in_the_stock_flow():
+    inventory, sales, orders, events = hp.shrinkage_dataset("known_one_off", 0)
 
     assert len(events) == config.HELD_OUT_SHRINK_SERIES * 3
-    assert set(inventory.columns) >= {"snapshot_date", "quantity_on_hand"}
-    assert set(orders["po_status"]) == {"received"}
+
+    flagged, _ = he.score_shrinkage(inventory, sales, orders)
+    caught, _, explained = he.match(
+        events,
+        he._flag_pairs(flagged),
+        config.HELD_OUT_SNAPSHOT_DAYS - 1 + config.HELD_OUT_GRACE_DAYS,
+    )
+
+    # the planted losses are gaps between expected and counted stock ...
+    assert sum(caught) / len(caught) > 0.9
+    # ... and the rest of the stock flow balances: no other week has one
+    assert sum(not e for e in explained) <= 0.01 * len(flagged)
 
 
 # ---------------------------------------------------------------------
@@ -504,3 +561,117 @@ def test_without_a_tracking_uri_nothing_is_logged(monkeypatch, results, known, s
     monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
 
     assert he.log_to_mlflow(results, known, split) == 0
+
+
+# ---------------------------------------------------------------------
+# review fixes (R16-K11)
+# ---------------------------------------------------------------------
+
+
+def test_the_dataset_hash_is_the_same_on_every_operating_system(monkeypatch):
+    import hashlib
+    import os
+
+    frame = pd.DataFrame({"a": [1, 2], "b": [0.5, 1.25]})
+    expected = hashlib.sha256(b"a,b\n1,0.5\n2,1.25\n\x00").hexdigest()[:16]
+
+    monkeypatch.setattr(os, "linesep", "\r\n")
+
+    assert hp.dataset_hash([frame]) == expected
+
+
+def test_the_hash_of_the_level_shift_data_is_pinned():
+    sales, _ = hp.sales_dataset("level_shift", 0)
+
+    assert hp.dataset_hash([sales]) == "0d9bb821c10d49af"
+
+
+@pytest.mark.eval_gate
+def test_the_gate_fails_when_a_shrinkage_threshold_is_loosened(
+    monkeypatch, results, known
+):
+    monkeypatch.setattr(config, "SHRINK_MIN_UNITS", 5)
+    monkeypatch.setattr(config, "SHRINK_MIN_PCT", 0.02)
+    loose = he.evaluate_detector("stock_shrinkage")
+    rows = pd.concat([results[results["detector"] != "stock_shrinkage"], loose])
+    failures = he.gate_failures(rows, known)
+
+    assert any(
+        f.startswith("stock_shrinkage / held_out") and "above the ceiling" in f
+        for f in failures
+    )
+
+
+@pytest.mark.eval_gate
+def test_the_gate_fails_when_the_shipment_limits_are_loosened(results, known):
+    settings = ShipmentSettings(z_low=2.8, z_medium=4.2, z_high=7.0)
+    loose = he.evaluate_detector("shipment_delay", overrides={"settings": settings})
+    rows = pd.concat([results[results["detector"] != "shipment_delay"], loose])
+    failures = he.gate_failures(rows, known)
+
+    assert any(
+        f.startswith("shipment_delay / held_out") and "above the ceiling" in f
+        for f in failures
+    )
+
+
+def test_the_ceilings_leave_no_more_than_a_few_tenths_of_room_for_quiet_detectors():
+    for detector in ("shipment_delay", "stock_shrinkage"):
+        assert config.EVAL_GATE_MAX_FALSE_ALARMS[detector]["held_out"] == 0.5
+        assert config.EVAL_GATE_MAX_FALSE_ALARMS[detector]["known"] == 0.5
+
+
+def test_a_flag_months_after_a_level_shift_counts_as_a_false_alarm(results):
+    for detector in ("sales_v1", "sales_v2"):
+        row = results[
+            (results["detector"] == detector) & (results["pattern"] == "level_shift")
+        ].iloc[0]
+
+        # most flags of the whole series fall outside the 14 labelled days
+        assert row["true_flags"] < 0.3 * row["flags"]
+
+
+def test_the_background_rates_say_what_a_detector_flags_by_chance():
+    background = he.background_rates()
+    shift = background[
+        (background["detector"] == "sales_v1")
+        & (background["pattern"] == "level_shift")
+    ].iloc[0]
+
+    assert len(background) == 2 * len(hp.SALES_PATTERNS)
+    assert 0 < shift["luck_recall"] < 0.25
+    assert shift["flags_per_1000"] > 0
+
+
+def test_nothing_is_planted_without_plant(monkeypatch):
+    planted, events = hp.sales_dataset("intermittent_zeros", 0)
+    clean, same_events = hp.sales_dataset("intermittent_zeros", 0, plant=False)
+    zero = events[0]
+    pick = lambda d: d[
+        (d["sku_id"] == zero["key"][0]) & (d["sale_date"] == zero["start"])
+    ]["quantity_sold"].iloc[0]
+
+    assert events == same_events
+    assert pick(planted) == 0.0 and pick(clean) > 0.0
+
+
+def test_the_mlflow_params_carry_the_detector_thresholds(
+    mlflow_calls, results, known, split
+):
+    he.log_to_mlflow(results, known, split)
+
+    params = {
+        name: p
+        for name, p in zip(
+            [c.kwargs["run_name"] for c in mlflow_calls.start_run.call_args_list],
+            [c.args[0] for c in mlflow_calls.log_params.call_args_list],
+            strict=True,
+        )
+    }
+
+    assert params["held-out-eval-sales_v1"]["threshold_Z_SPIKE"] == config.Z_SPIKE
+    assert params["held-out-eval-stock_shrinkage"]["threshold_SHRINK_MIN_UNITS"] == 10
+    assert (
+        params["held-out-eval-shipment_delay"]["threshold_z_low"]
+        == config.SHIPMENT_Z_LOW
+    )

@@ -434,7 +434,8 @@ HELD_OUT_MIN_SEPARATION_DAYS = 28
 #   gradual_drift       sales move linearly to the target over `days`, then the
 #                       episode ends; labelled from the day half the move is done
 #   level_shift         sales jump to the target and stay there; labelled for
-#                       the first `label_days` days (after that it is the new normal)
+#                       the first `label_days` days only (after that it is the
+#                       new normal, so a later flag is a false alarm)
 #   intermittent_zeros  `zero_days` scattered days of zero sales inside `span`
 #                       days (each zero day is one event)
 #   multi_day_ramp      sales climb (or fall) to the peak over `ramp_days`, then
@@ -532,7 +533,7 @@ HELD_OUT_SHRINK_PATTERNS = {
 # first run of src/held_out_eval.py, by one rule: the recall floor is the
 # measured event recall minus 0.10, rounded down to 0.05 (never below 0); the
 # false alarm ceiling is 1.5 times the measured false alarms per 1,000
-# series-days, rounded up to 0.5 and never below 1.0. The rule leaves room for
+# series-days, rounded up to 0.5 and never below 0.5. The rule leaves room for
 # the small differences between machines (library versions) and still stops a
 # change that makes a detector clearly worse. A weak pattern has a low floor
 # because the detector is weak there (see the README); do not raise a floor to
@@ -577,8 +578,8 @@ EVAL_GATE_MIN_RECALL = {
     },
 }
 EVAL_GATE_MAX_FALSE_ALARMS = {
-    "sales_v1": {"known": 6.5, "held_out": 8.5},
-    "sales_v2": {"known": 4.5, "held_out": 6.0},
-    "shipment_delay": {"known": 1.0, "held_out": 1.0},
-    "stock_shrinkage": {"known": 1.0, "held_out": 1.0},
+    "sales_v1": {"known": 6.5, "held_out": 9.5},
+    "sales_v2": {"known": 4.5, "held_out": 6.5},
+    "shipment_delay": {"known": 0.5, "held_out": 0.5},
+    "stock_shrinkage": {"known": 0.5, "held_out": 0.5},
 }
