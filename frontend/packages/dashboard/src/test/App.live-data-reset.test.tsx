@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import type { WebSocketMessage } from "../types/forecast";
@@ -325,5 +325,59 @@ describe("App live data reset on logout", () => {
     expect(
       await screen.findByText(testIncident.payload.incident_id),
     ).toBeTruthy();
+  });
+
+  it("restores browser language after logout", async () => {
+    let currentSession: typeof firstSession | null = null;
+
+    mocks.login.mockResolvedValue({
+      access_token: "token",
+      refresh_token: "refresh",
+      token_type: "Bearer",
+    });
+
+    mocks.saveAuthSession.mockImplementation(() => {
+      currentSession = firstSession;
+      return currentSession;
+    });
+
+    mocks.getAuthSession.mockImplementation(() => currentSession);
+
+    const { default: i18n } = await import("../i18n");
+    const { default: App } = await import("../App");
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    const emailInputs = screen.getAllByLabelText("Email");
+
+    fireEvent.change(emailInputs[emailInputs.length - 1], {
+      target: { value: "ceo@example.com" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Password"), {
+      target: { value: "password123" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
+
+    await screen.findByText("Alerts Panel");
+
+    vi.spyOn(navigator, "language", "get").mockReturnValue("hi-IN");
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: /log out|logout/i }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(i18n.language).toBe("hi");
+      expect(document.documentElement).toHaveAttribute("lang", "hi");
+    });
+
+    expect(mocks.clearAuthSession).toHaveBeenCalled();
   });
 });

@@ -191,6 +191,43 @@ describe("AnalyticsKpiPanel", () => {
     });
   });
 
+
+  it("keeps existing KPI values visible when refresh fails", async () => {
+    apiMocks.fetchKpiDashboard
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(new Error("Service unavailable"));
+
+    render(<AnalyticsKpiPanel />);
+
+    expect(
+      await screen.findByRole("article", {
+        name: "Order Fill Rate: 94.8%",
+      }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refresh" }),
+    );
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    expect(
+      screen.getByRole("article", {
+        name: "Order Fill Rate: 94.8%",
+      }),
+    ).toBeInTheDocument();
+
+    expect(
+      screen.getByRole("article", {
+        name: "Inventory Stockouts: 14",
+      }),
+    ).toBeInTheDocument();
+
+    expect(
+      screen.getByRole("button", { name: "Retry" }),
+    ).toBeInTheDocument();
+  });
+
   it("shows previously saved KPI values when the API fails", async () => {
     localStorage.setItem(
       "analytics-kpi-snapshot:v1",

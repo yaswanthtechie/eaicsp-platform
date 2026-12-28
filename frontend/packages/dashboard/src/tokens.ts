@@ -4,6 +4,8 @@ export const colors = {
   border: "#5B6680",
   text: "#E6EAF2",
   textMuted: "#8B95A8",
+  printText: "#111827",
+  printBackground: "#ffffff",
   primary: "#3B82F6",
   info: "#3B82F6",
   focus: "#3B82F6",

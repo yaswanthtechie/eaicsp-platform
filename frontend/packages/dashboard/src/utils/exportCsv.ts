@@ -31,7 +31,7 @@ const escapeCsvValue = (
 
     const isNegativeNumber =
         typeof value === "string" &&
-        /^-\d+(?:\.\d+)?$/.test(value);
+        /^(?:-\d+|-\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(value);
 
     if (
         typeof value === "string" && 

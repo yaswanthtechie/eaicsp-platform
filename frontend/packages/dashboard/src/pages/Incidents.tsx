@@ -11,7 +11,7 @@ import {
   updateIncidentUrl,
   type IncidentSort,
 } from "../utils/dashboardUrlState";
-import { formatDateTime, formatNumber } from "../utils/formatting";
+import { formatDate, formatDateTime, formatNumber } from "../utils/formatting";
 
 interface IncidentsProps {
   incidents: Incident[];
@@ -434,17 +434,17 @@ export default function Incidents({
           {
             key: "firstSeen",
             label: t("incidents.details.firstSeen"),
-            value: formatDateTime(selectedIncident.first_seen),
+            value: formatDate(selectedIncident.first_seen),
           },
           {
             key: "lastSeen",
             label: t("incidents.details.lastSeen"),
-            value: formatDateTime(selectedIncident.last_seen),
+            value: formatDate(selectedIncident.last_seen),
           },
           {
             key: "anomalyCount",
             label: t("incidents.details.anomalyCount"),
-            value: formatDateTime(selectedIncident.anomaly_count),
+            value: formatNumber(selectedIncident.anomaly_count),
           },
           {
             key: "lastEventId",
@@ -834,8 +834,8 @@ export default function Incidents({
                   </span>
                 </td>
                 <td style={bodyCellStyle}>{formatNumber(incident.anomaly_count)}</td>
-                <td style={bodyCellStyle}>{formatDateTime(incident.first_seen)}</td>
-                <td style={bodyCellStyle}>{formatDateTime(incident.last_seen)}</td>
+                <td style={bodyCellStyle}>{formatDate(incident.first_seen)}</td>
+                <td style={bodyCellStyle}>{formatDate(incident.last_seen)}</td>
               </tr>
             ))}
           </tbody>

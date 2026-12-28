@@ -165,7 +165,7 @@ describe("C9 - Client KPI Tiles", () => {
       ...mockResponse,
       stock_cover: {
         status: "error",
-        message: "Stock-cover data unavailable.",
+        errorCode: "stockCoverUnavailable",
       },
     });
 
@@ -176,7 +176,7 @@ describe("C9 - Client KPI Tiles", () => {
     });
 
     expect(
-      screen.getByText("Stock-cover data unavailable."),
+      screen.getByText("Stock cover data is unavailable or invalid."),
     ).toBeInTheDocument();
     expect(screen.getByText("Units sold (last 7 days)")).toBeInTheDocument();
     expect(screen.getByText("1,240")).toBeInTheDocument();
@@ -224,14 +224,14 @@ describe("C9 - Client KPI Tiles", () => {
       ...mockResponse,
       supplier_on_time: {
         status: "error",
-        message: "Supplier data unavailable.",
+        errorCode: "supplierOnTimeUnavailable",
       },
     });
 
     render(<ClientKpiTiles />);
 
     expect(
-      await screen.findByText("Supplier data unavailable."),
+      await screen.findByText("Supplier on-time data is unavailable or invalid."),
     ).toBeInTheDocument();
 
     expect(
@@ -248,14 +248,14 @@ describe("C9 - Client KPI Tiles", () => {
       ...mockResponse,
       units_sold: {
         status: "error",
-        message: "Sales data unavailable.",
+        errorCode: "salesUnavailable",
       },
     });
 
     render(<ClientKpiTiles />);
 
     expect(
-      await screen.findByText("Sales data unavailable."),
+      await screen.findByText("Sales data is unavailable or invalid."),
     ).toBeInTheDocument();
 
     expect(

@@ -40,10 +40,17 @@ export class ClientKpiApiError extends Error {
   }
 }
 
+export type ClientKpiErrorCode =
+  | "stockCoverUnavailable"
+  | "stockCoverCountMismatch"
+  | "stockCoverInconsistent"
+  | "supplierOnTimeUnavailable"
+  | "salesUnavailable";
+
 export type KpiResult<T> =
   | { status: "success"; data: T }
   | { status: "empty"; data: T }
-  | { status: "error"; message: string };
+  | { status: "error"; errorCode: ClientKpiErrorCode };
 
 export interface StockCoverData {
   under_7_days_count: number;
@@ -63,6 +70,7 @@ export interface UnitsSoldData {
 export interface ClientDataTrust {
   is_trusted: boolean;
   message: string | null;
+  errorCode?: "invalidLoadMetadata";
 }
 
 export interface ClientKpiDashboardResponse {
@@ -80,10 +88,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   );
 }
 
-function errorResult<T>(message: string): KpiResult<T> {
+function errorResult<T>(errorCode: ClientKpiErrorCode): KpiResult<T> {
   return {
     status: "error",
-    message,
+    errorCode,
   };
 }
 
@@ -93,15 +101,13 @@ function validateStockCover(
   const parsed = zStockCoverKpi.safeParse(value);
 
   if (!parsed.success) {
-    return errorResult(
-      "Stock cover data is unavailable or invalid.",
-    );
+    return errorResult("stockCoverUnavailable");
   }
 
   const stockCover: StockCoverKpi = parsed.data;
 
   if (stockCover.count_under_threshold !== stockCover.items.length) {
-    return errorResult("Stock-cover count does not match the SKU list.");
+    return errorResult("stockCoverCountMismatch");
   }
 
   if (
@@ -109,9 +115,7 @@ function validateStockCover(
       (item) => item.days >= stockCover.threshold_days,
     )
   ) {
-    return errorResult(
-      "Stock-cover data contains inconsistent SKU information.",
-    );
+    return errorResult("stockCoverInconsistent");
   }
 
   const skus: StockCoverSku[] = stockCover.items.map((item) => ({
@@ -138,9 +142,7 @@ function validateSupplierOnTime(
   const parsed = zSupplierOnTimeKpi.safeParse(value);
 
   if (!parsed.success) {
-    return errorResult(
-      "Supplier on-time data is unavailable or invalid.",
-    );
+    return errorResult("supplierOnTimeUnavailable");
   }
 
   const supplierOnTime: SupplierOnTimeKpi = parsed.data;
@@ -162,9 +164,7 @@ function validateUnitsSold(
   const parsed = zUnitsSoldKpi.safeParse(value);
 
   if (!parsed.success) {
-    return errorResult(
-      "Sales data is unavailable or invalid.",
-    );
+    return errorResult("salesUnavailable");
   }
 
   const unitsSold: UnitsSoldKpi = parsed.data;
@@ -190,8 +190,8 @@ function validateDataTrust(value: unknown): ClientDataTrust | null {
   if (!parsed.success) {
     return {
       is_trusted: false,
-      message:
-        "The latest client data has invalid load metadata. KPI values may be incomplete or stale.",
+      message: null,
+      errorCode: "invalidLoadMetadata",
     };
   }
 

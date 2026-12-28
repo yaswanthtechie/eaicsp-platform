@@ -140,12 +140,13 @@ describe("AlertsPanel", () => {
 
       expect(
         screen.getByText(
-          i18n.t("alerts.messages.lowStockWithReorderPoint", {
-            sku: "Product ABC",
-            warehouse: "Bengaluru Warehouse",
-            quantity: 35,
-            reorderPoint: 15,
-          }),
+          /Bengaluru Warehouse में Product ABC का स्टॉक 35 यूनिट है/,
+        ),
+      ).toBeInTheDocument();
+
+      expect(
+        screen.getByText(
+          /Stock is running low for SKU-000123 at WH-BLR-01/,
         ),
       ).toBeInTheDocument();
 
@@ -157,6 +158,72 @@ describe("AlertsPanel", () => {
         await i18n.changeLanguage("en");
       });
     }
+  });
+
+  it("preserves anomaly producer messages", () => {
+    const anomalyAlert: AlertMessage = {
+      ...getMockAlert(),
+      id: "anomaly-1",
+      type: "cold-chain-anomaly",
+      eventType: "iot.anomaly.detected",
+      message:
+        "Temperature unusually high at WH-BLR-01: 6 abnormal readings.",
+      payload: {
+        warehouse_id: "WH-BLR-01",
+        message:
+          "Temperature unusually high at WH-BLR-01: 6 abnormal readings.",
+      },
+    };
+
+    render(<AlertsPanel {...defaultProps} alerts={[anomalyAlert]} />);
+
+    expect(
+      screen.getByText(
+        /Temperature unusually high at WH-BLR-01: 6 abnormal readings/,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("preserves supplier risk explanations", () => {
+    const supplierAlert: AlertMessage = {
+      ...getMockAlert(),
+      id: "supplier-1",
+      type: "supplier-risk-change",
+      eventType: "supplierrisk.score.changed",
+      message: "Supplier risk increased.",
+      payload: {
+        supplier: "Supplier ABC",
+        new_tier: "high",
+        explanation: "Repeated delivery delays increased supplier risk.",
+      },
+    };
+
+    render(<AlertsPanel {...defaultProps} alerts={[supplierAlert]} />);
+
+    expect(
+      screen.getByText(
+        /Repeated delivery delays increased supplier risk/,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("displays numeric run IDs in pipeline alerts", () => {
+    const pipelineAlert: AlertMessage = {
+      ...getMockAlert(),
+      id: "pipeline-1",
+      type: "system",
+      eventType: "data.pipeline.completed",
+      message: "Pipeline completed.",
+      payload: {
+        run_id: 1042,
+        status: "completed",
+      },
+    };
+
+    render(<AlertsPanel {...defaultProps} alerts={[pipelineAlert]} />);
+
+    expect(screen.getByText(/1042/)).toBeInTheDocument();
+    expect(screen.queryByText(/Unknown/)).not.toBeInTheDocument();
   });
 
   it("shows forecast change alert", () => {
@@ -667,6 +734,46 @@ describe("AlertsPanel", () => {
       const results = await axe(container);
 
       expect(results.violations).toEqual([]);
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+    }
+  });
+
+  it("has no accessibility violations in the Hindi alert drawer", async () => {
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("hi");
+      });
+
+      const liveAlert = getMockAlert();
+
+      const { container } = render(
+        <AlertsPanel
+          {...defaultProps}
+          alerts={[liveAlert]}
+          productNames={{ "SKU-000123": "Product ABC" }}
+          warehouseNames={{ "WH-BLR-01": "Bengaluru Warehouse" }}
+        />,
+      );
+      act(() => {
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: new RegExp(i18n.t("alerts.titles.lowStock")),
+          }),
+        );
+    });
+
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(
+        screen.getByText(i18n.t("alerts.detailsTitle")),
+      ).toBeInTheDocument();
+
+      const results = await axe(container);
+
+      expect(results.violations).toEqual([]);
+      expect(document.documentElement).toHaveAttribute("lang", "hi");
     } finally {
       await act(async () => {
         await i18n.changeLanguage("en");

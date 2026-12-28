@@ -259,7 +259,8 @@ describe("C9 - Client KPI API", () => {
 
     expect(result.data_trust).toEqual({
       is_trusted: false,
-      message: expect.stringContaining("invalid load metadata"),
+      errorCode: "invalidLoadMetadata",
+      message: null,
     });
 
     expect(result.supplier_on_time.status).toBe("success");
@@ -299,7 +300,7 @@ describe("C9 - Client KPI API", () => {
 
     expect(result.stock_cover).toEqual({
       status: "error",
-      message: "Stock-cover count does not match the SKU list.",
+      errorCode: "stockCoverCountMismatch",
     });
   });
 

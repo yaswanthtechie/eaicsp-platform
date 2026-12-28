@@ -280,7 +280,9 @@ export default function ClientKpiTiles() {
           }}
         >
           <strong>{t("clientKpi.dataQualityWarning")}</strong>{" "}
-          {trust.message ?? t("clientKpi.untrustedData")}
+          {trust.errorCode
+            ? t(`clientKpi.errors.${trust.errorCode}`)
+            : trust.message ?? t("clientKpi.untrustedData")}
         </div>
       )}
 
@@ -297,7 +299,7 @@ export default function ClientKpiTiles() {
             <p style={labelStyle}>{t("clientKpi.stockCoverTitle")}</p>
 
             <p role="alert" style={errorStyle}>
-              {stockCover.message}
+              {t(`clientKpi.errors.${stockCover.errorCode}`)}
             </p>
           </div>
         ) : (
@@ -351,7 +353,7 @@ export default function ClientKpiTiles() {
 
           {supplier.status === "error" ? (
             <p role="alert" style={errorStyle}>
-              {supplier.message}
+              {t(`clientKpi.errors.${supplier.errorCode}`)}
             </p>
           ) : supplier.status === "empty" ? (
             <p style={emptyStyle}>{t("clientKpi.noSupplierData")}</p>
@@ -382,7 +384,7 @@ export default function ClientKpiTiles() {
 
           {sales.status === "error" ? (
             <p role="alert" style={errorStyle}>
-              {sales.message}
+              {t(`clientKpi.errors.${sales.errorCode}`)}
             </p>
           ) : sales.status === "empty" ? (
             <p style={emptyStyle}>{t("clientKpi.noSalesData")}</p>

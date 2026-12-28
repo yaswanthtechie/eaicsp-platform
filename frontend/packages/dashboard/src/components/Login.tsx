@@ -32,7 +32,7 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
       onLogin();
     } catch (err) {
       setError(
-        translateApiError(err, t, "auth.loginFailed"),
+        translateApiError(err, t, "auth.loginFailed", "auth.invalidCredentials"),
       );
     } finally {
       setLoading(false);

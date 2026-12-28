@@ -62,7 +62,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2,tff}"],
+        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2,ttf}"],
         runtimeCaching: [
           {
             urlPattern: ({ url }) =>

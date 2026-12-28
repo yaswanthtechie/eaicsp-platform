@@ -263,7 +263,15 @@
     "daysCover": "Days of Cover",
     "days": "days",
     "lastMonthLabel": "Last month",
-    "previous7DaysLabel": "Previous 7 days"
+    "previous7DaysLabel": "Previous 7 days",
+    "errors": {
+      "stockCoverUnavailable": "Stock cover data is unavailable or invalid.",
+      "stockCoverCountMismatch": "Stock-cover count does not match the SKU list.",
+      "stockCoverInconsistent": "Stock-cover data contains inconsistent SKU information.",
+      "supplierOnTimeUnavailable": "Supplier on-time data is unavailable or invalid.",
+      "salesUnavailable": "Sales data is unavailable or invalid.",
+      "invalidLoadMetadata": "The latest client data has invalid load metadata. KPI values may be incomplete or stale."
+    }
   },
   "errorBoundary": {
     "title": "Something went wrong",
@@ -523,6 +531,7 @@
     },
     "topRiskReasons": "Top risk reasons",
     "noRiskReasons": "No risk reasons available.",
+    "riskReasonsLoadError": "Unable to load supplier risk reasons. Please try again.",
     "pagination": "Page {{page}} of {{totalPages}} · {{count}} suppliers",
     "previous": "Previous",
     "next": "Next"
@@ -540,7 +549,8 @@
     "password": "Password",
     "signIn": "Sign in",
     "signingIn": "Signing in...",
-    "loginFailed": "Login failed. Please try again."
+    "loginFailed": "Login failed. Please try again.",
+    "invalidCredentials": "Invalid email or password. Please try again."
   },
   "roles": {
     "ceo": "CEO",

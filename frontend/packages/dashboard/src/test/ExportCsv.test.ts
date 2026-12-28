@@ -484,6 +484,39 @@ describe("exportDashboardCsv", () => {
         expect(csv).not.toContain(",'-5,");
     });
 
+    it("does not prefix negative numbers with grouped thousands", async () => {
+        const inventory: InventoryItem[] = [
+            {
+                sku_id: "SKU-000001",
+                product_name: "Kestrel Sticky Notes",
+                category: "Stationery",
+                warehouse_id: "WH-BLR-01",
+                quantity_on_hand: -1250,
+                reorder_point: 20,
+                needs_reorder: true,
+                avg_daily_demand: 10,
+            },
+        ];
+
+        const createObjectURL = vi.fn();
+
+        vi.stubGlobal("URL", {
+            createObjectURL,
+            revokeObjectURL: vi.fn(),
+        });
+
+        const link = document.createElement("a");
+        vi.spyOn(document, "createElement").mockReturnValue(link);
+
+        exportDashboardCsv("inventory", inventory);
+
+        const csv = await createObjectURL.mock.calls[0][0].text();
+
+        expect(csv).toContain('"-1,250"');
+        expect(csv).not.toContain("'-1,250");
+    });
+
+
     it("exports product and warehouse names along with their IDs", async () => {
         const inventory: InventoryItem[] = [
             {

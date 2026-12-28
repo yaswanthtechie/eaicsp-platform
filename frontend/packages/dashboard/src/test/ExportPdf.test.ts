@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-
+import i18n from "../i18n";
 import { exportDashboardPdf } from "../utils/exportPdf";
 
 const textMock = vi.fn();
@@ -155,5 +155,71 @@ describe("exportDashboardPdf", () => {
         expect(saveMock).toHaveBeenCalledWith(
             "executive-dashboard-report.pdf"
         );
+    });
+
+    it("exports PDF using the Hindi browser print path", async () => {
+        const printDocument = {
+            open: vi.fn(),
+            write: vi.fn(),
+            close: vi.fn(),
+            fonts: {
+                load: vi.fn().mockResolvedValue([]),
+                ready: Promise.resolve(),
+                check: vi.fn().mockReturnValue(true),
+            },
+        };
+
+        const printWindow = {
+            document: printDocument,
+            requestAnimationFrame: vi.fn((callback: FrameRequestCallback) => {
+                callback(0);
+                return 1;
+            }),
+            focus: vi.fn(),
+            print: vi.fn(),
+            close: vi.fn(),
+        };
+
+        const openSpy = vi.spyOn(window, "open").mockReturnValue(
+            printWindow as unknown as Window,
+        );
+
+        try {
+            await i18n.changeLanguage("hi");
+
+            await exportDashboardPdf({
+                role: "ceo",
+                inventory,
+                productNames: {
+                    "SKU-000001": "Kestrel Sticky Notes - Pack of 10 1",
+                },
+                warehouseNames: {
+                    "WH-BLR-01": "Bangalore Warehouse",
+                },
+                suppliers,
+                shipments,
+                filters,
+                kpis,
+            });
+
+            const html = printDocument.write.mock.calls[0][0] as string;
+
+            expect(openSpy).toHaveBeenCalledWith("", "_blank");
+            expect(html).toContain('<html lang="hi">');
+            expect(html).toContain("Noto Sans Devanagari");
+            expect(html).toContain("NotoSansDevanagari-Regular.ttf");
+            expect(html).toContain(i18n.t("pdf.title", { lng: "hi" }));
+
+            expect(printDocument.fonts.load).toHaveBeenCalled();
+            expect(printDocument.fonts.check).toHaveBeenCalled();
+
+            expect(printWindow.focus).toHaveBeenCalled();
+            expect(printWindow.print).toHaveBeenCalled();
+
+            expect(saveMock).not.toHaveBeenCalled();
+        } finally {
+            await i18n.changeLanguage("en");
+            openSpy.mockRestore();
+        }
     });
 });

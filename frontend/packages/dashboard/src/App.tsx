@@ -64,6 +64,7 @@ import {
 import SavedViews from "./components/SavedViews";
 import { useTranslation } from "react-i18next";
 import {
+  getBrowserLanguage,
   getLanguagePreference,
   setLanguagePreference,
   type AppLanguage,
@@ -185,16 +186,6 @@ function DashboardApp({
   inventoryNames,
 }: DashboardAppProps) {
   const { t, i18n } = useTranslation();
-
-  useLayoutEffect(() => {
-    const language = getLanguagePreference(
-      authUserId,
-      USE_MOCK_AUTH,
-    );
-    if (i18n.language !== language) {
-      void i18n.changeLanguage(language);
-    }
-  }, [authUserId, i18n]);
 
   const {
     data: dashboardData,
@@ -956,6 +947,20 @@ function DashboardApp({
 function App() {
   const { t, i18n } = useTranslation();
   const [authSession, setAuthSession] = useState(getAuthSession);
+
+  const authUserId = authSession?.userId;
+
+  useLayoutEffect(() => {
+    const language =
+      !USE_MOCK_AUTH && !authUserId
+        ? getBrowserLanguage()
+        : getLanguagePreference(authUserId, USE_MOCK_AUTH);
+
+    if (i18n.language !== language) {
+      void i18n.changeLanguage(language);
+    }
+  }, [authUserId, i18n]);
+
   const [incidents, setIncidents] = useState<Incident[]>([]);
 
   const [inventoryNames, setInventoryNames] = useState<InventoryNameMaps>({
@@ -1207,7 +1212,7 @@ function App() {
           return;
         }
         void clearUserData(authSession?.userId);
-        void i18n.changeLanguage("en");
+        void i18n.changeLanguage(getBrowserLanguage());
         clearAuthSession();
         setAuthSession(null);
         setAuthError(t("auth.sessionExpired"));
@@ -1238,7 +1243,7 @@ function App() {
     authOperationId.current += 1;
 
     await clearUserData(sessionToLogout?.userId);
-    void i18n.changeLanguage("en");
+    void i18n.changeLanguage(getBrowserLanguage());
     clearAuthSession();
     setAuthSession(null);
     resetLiveData();

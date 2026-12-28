@@ -111,17 +111,18 @@ export default function AnalyticsKpiPanel({
           saveAnalyticsKpiSnapshot(data);
         }
       } catch (error: unknown) {
+        setErrorMessage(
+          translateApiError(error, t, "analyticsKpi.loadError"),
+        );
+        setState("error");
+
         if (!hasKpisRef.current) {
           const snapshot = readAnalyticsKpiSnapshot();
 
-          setErrorMessage(
-            translateApiError(error, t, "analyticsKpi.loadError"),
-          );
           setKpis(snapshot?.kpis ?? null);
           hasKpisRef.current = Boolean(snapshot?.kpis.length);
           setLastRefreshedAt(snapshot?.savedAt ?? null);
           setShowingSnapshot(snapshot !== null && snapshot.kpis.length > 0);
-          setState("error");
         }
       } finally {
         setIsLoading(false);
@@ -163,17 +164,18 @@ export default function AnalyticsKpiPanel({
       } catch (error: unknown) {
         if (cancelled) return;
 
+        setErrorMessage(
+          translateApiError(error, t, "analyticsKpi.loadError"),
+        );
+        setState("error");
+
         if (!hasKpisRef.current) {
           const snapshot = readAnalyticsKpiSnapshot();
 
-          setErrorMessage(
-            translateApiError(error, t, "analyticsKpi.loadError"),
-          );
           setKpis(snapshot?.kpis ?? null);
           hasKpisRef.current = Boolean(snapshot?.kpis.length);
           setLastRefreshedAt(snapshot?.savedAt ?? null);
           setShowingSnapshot(snapshot !== null && snapshot.kpis.length > 0);
-          setState("error");
         }
       } finally {
         if (!cancelled) {

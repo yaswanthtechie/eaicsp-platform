@@ -203,6 +203,57 @@ describe("C8 Supplier Risk Scorecard", () => {
     expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0);
   });
 
+
+  it("shows a risk-reasons load error when the risk request fails", async () => {
+    vi.mocked(fetchSupplierScorecard).mockResolvedValue([
+      {
+        ...mockSuppliers[0],
+        risk: null,
+        risk_error: "Risk service unavailable",
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <SupplierScorecard />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText("ALPHA SANCTIONS CORP");
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Show risk reasons for ALPHA SANCTIONS CORP",
+      }),
+    );
+
+    expect(
+      await screen.findByText(
+        "Unable to load supplier risk reasons. Please try again.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the normal empty state when a supplier has no risk reasons", async () => {
+    render(
+      <MemoryRouter>
+        <SupplierScorecard />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText("ALPHA SANCTIONS CORP");
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Show risk reasons for ALPHA SANCTIONS CORP",
+      }),
+    );
+
+    expect(
+      await screen.findByText("No risk reasons available."),
+    ).toBeInTheDocument();
+  });
+
   it("displays loading state while API request is pending", () => {
     vi.mocked(fetchSupplierScorecard).mockReturnValue(
       new Promise(() => {}),

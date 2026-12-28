@@ -11,6 +11,7 @@ export function translateApiError(
   error: unknown,
   t: TFunction,
   fallbackKey: string,
+  unauthorizedKey = "common.apiErrors.unauthorized",
 ): string {
   if (!(error instanceof Error)) {
     return t(fallbackKey);
@@ -19,7 +20,7 @@ export function translateApiError(
   const details = error as Error & ApiErrorDetails;
 
   if (details.kind === "unauthorized" || details.status === 401) {
-    return t("common.apiErrors.unauthorized");
+    return t(unauthorizedKey);
   }
 
   if (details.kind === "unsupported") {

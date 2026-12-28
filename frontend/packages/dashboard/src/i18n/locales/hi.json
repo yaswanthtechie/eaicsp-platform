@@ -263,7 +263,15 @@
     "daysCover": "स्टॉक कवरेज के दिन",
     "days": "दिन",
     "lastMonthLabel": "पिछला महीना",
-    "previous7DaysLabel": "पिछले 7 दिन"
+    "previous7DaysLabel": "पिछले 7 दिन",
+    "errors": {
+      "stockCoverUnavailable": "स्टॉक कवरेज डेटा अनुपलब्ध या अमान्य है।",
+      "stockCoverCountMismatch": "स्टॉक कवरेज की संख्या SKU सूची से मेल नहीं खाती।",
+      "stockCoverInconsistent": "स्टॉक कवरेज डेटा में असंगत SKU जानकारी है।",
+      "supplierOnTimeUnavailable": "सप्लायर की समय पर डिलीवरी का डेटा अनुपलब्ध या अमान्य है।",
+      "salesUnavailable": "बिक्री डेटा अनुपलब्ध या अमान्य है।",
+      "invalidLoadMetadata": "नवीनतम क्लाइंट डेटा का लोड मेटाडेटा अमान्य है। KPI मान अधूरे या पुराने हो सकते हैं।"
+    }
   },
   "errorBoundary": {
     "title": "कुछ गलत हो गया",
@@ -523,6 +531,7 @@
     },
     "topRiskReasons": "मुख्य जोखिम कारण",
     "noRiskReasons": "जोखिम के कोई कारण उपलब्ध नहीं हैं।",
+    "riskReasonsLoadError": "सप्लायर जोखिम के कारण लोड नहीं हो सके। कृपया दोबारा प्रयास करें।",
     "pagination": "पृष्ठ {{page}} / {{totalPages}} · {{count}} आपूर्तिकर्ता",
     "previous": "पिछला",
     "next": "अगला"
@@ -540,7 +549,8 @@
     "password": "पासवर्ड",
     "signIn": "साइन इन करें",
     "signingIn": "साइन इन हो रहा है...",
-    "loginFailed": "लॉगिन विफल हुआ। कृपया फिर से प्रयास करें।"
+    "loginFailed": "लॉगिन विफल हुआ। कृपया फिर से प्रयास करें।",
+    "invalidCredentials": "ईमेल या पासवर्ड गलत है। कृपया दोबारा प्रयास करें।"
   },
   "roles": {
     "ceo": "मुख्य कार्यकारी अधिकारी",

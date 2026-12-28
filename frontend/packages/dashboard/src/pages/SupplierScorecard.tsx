@@ -867,11 +867,7 @@ export default function SupplierScorecard({
                           ) : (
                             <p style={{ color: colors.textMuted }}>
                               {row.risk_error
-                                ? translateApiError(
-                                    new Error(row.risk_error),
-                                    t,
-                                    "supplierScorecard.noRiskReasons",
-                                  )
+                                ? t("supplierScorecard.riskReasonsLoadError")
                                 : t("supplierScorecard.noRiskReasons")}
                             </p>
                           )}

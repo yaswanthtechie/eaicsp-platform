@@ -125,7 +125,7 @@ const EVENT_PAYLOAD_FIELDS: Record<string, string[]> = {
 };
 
 function formatFieldLabel(key: string): string {
-  const fallback =  key
+  const fallback = key
     .replace(/_/g, " ")
     .replace(/\b\w/g, (character) => character.toUpperCase());
 
@@ -153,11 +153,17 @@ function formatAlertMessage(
 ): string {
   const payload = alert.payload ?? {};
 
-  const getText = (key: string, fallback = "Unknown"): string => {
+  const getText = (key: string, fallback = i18n.t("common.notAvailable")): string => {
     const value = payload[key];
-    return typeof value === "string" && value.length > 0
-      ? value
-      : fallback;
+
+    if (
+      (typeof value === "string" && value.length > 0) ||
+      (typeof value === "number" && Number.isFinite(value))
+    ) {
+      return String(value);
+    }
+
+    return fallback;
   };
 
   const getNumeric = (key: string): number | undefined => {
@@ -238,7 +244,27 @@ function formatAlertMessage(
   const translate = translations[alert.eventType ?? ""];
 
   if (translate) {
-    return translate();
+    const translatedMessage = translate();
+
+    const producerDetails = [
+      alert.message,
+      payload.message,
+      payload.explanation,
+    ]
+      .filter(
+        (detail): detail is string =>
+          typeof detail === "string" && detail.trim().length > 0,
+      )
+      .map((detail) => detail.trim())
+      .filter(
+        (detail, index, details) => details.indexOf(detail) === index,
+      );
+
+    if (producerDetails.length === 0) {
+      return translatedMessage;
+    }
+
+    return `${translatedMessage} — ${producerDetails.join(" | ")}`;
   }
 
   let message = alert.message;

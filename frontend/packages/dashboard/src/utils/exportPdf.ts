@@ -44,6 +44,7 @@ const translateKpiTitle = (title: string): string => {
         "Alerts": "kpis.alerts",
         "Warehouse SKUs": "kpis.warehouseSkus",
         "Warehouse Units": "kpis.warehouseUnits",
+        "Warehouse Alerts": "dashboard.warehouseAlerts",
         "Reorder Items": "kpis.reorderItems",
     };
 
@@ -157,6 +158,7 @@ const renderHindiPdf = async (
             "Alerts": "dashboard.alerts",
             "Warehouse SKUs": "dashboard.warehouseSkus",
             "Warehouse Units": "dashboard.warehouseUnits",
+            "Warehouse Alerts": "dashboard.warehouseAlerts",
             "Reorder Items": "dashboard.reorderItems",
         };
 
@@ -352,8 +354,8 @@ const renderHindiPdf = async (
                     @media print {
                         body {
                             padding: 0;
-                            color: #111827;
-                            background: #ffffff;
+                            color: ${colors.printText};
+                            background: ${colors.printBackground};
                             -webkit-print-color-adjust: exact;
                             print-color-adjust: exact;
                         }
