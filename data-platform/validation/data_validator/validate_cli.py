@@ -99,10 +99,17 @@ def _add_quarantine_subparser(subparsers: argparse._SubParsersAction) -> None:
     q_parser.add_argument("--spec", required=True, type=Path, help="Path to read-only spec.yaml.")
     q_parser.add_argument(
         "--config",
-        default=PROJECT_ROOT / "configs" / "dev" / "quarantine.yaml",
+        default=None,
         type=Path,
-        help="Path to quarantine.yaml.",
+        help="Path to quarantine.yaml. Default: configs/<env>/quarantine.yaml.",
     )
+    q_parser.add_argument(
+        "--env",
+        type=str,
+        default=os.getenv("VALIDATOR_ENV"),
+        help="Target environment (dev, staging, prod). Overrides VALIDATOR_ENV. Ignored with --config.",
+    )
+
     q_parser.add_argument("--output-dir", required=True, type=Path, help="Output directory.")
     q_parser.add_argument("--log-to-file", action="store_true", help="Enable timestamped file logging.")
     q_parser.set_defaults(func=_run_quarantine_cli)
@@ -112,11 +119,14 @@ def _run_quarantine_cli(args: argparse.Namespace) -> int:
     from data_validator.quarantine import quarantine_file
 
     try:
+        config_path = args.config or resolve_env_path(
+            PROJECT_ROOT / "configs" / "quarantine.yaml", args.env
+        )
         result = quarantine_file(
             input_csv=args.input,
             entity=args.entity,
             spec_path=args.spec,
-            config_path=args.config,
+            config_path=config_path,
             output_dir=args.output_dir,
         )
     except Exception as exc:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 import importlib.util
 import json
 import logging
@@ -16,6 +17,7 @@ from typing import Any, Callable, Mapping
 
 import yaml
 
+from data_validator.client_ingest import _parse_allowed_values
 from data_validator.load_diff import get_spec_columns, load_spec
 
 logger = logging.getLogger(__name__)
@@ -32,7 +34,13 @@ _PROFILING_PII_FILE = (
     Path(__file__).resolve().parents[2] / "profiling" / "src" / "pii.py"
 )
 _BOOL_VALUES = {"true", "false", "1", "0", "yes", "no"}
-
+# Same text formats the loader's validate() checks
+_TEXT_FORMATS = (
+    ("email", re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")),
+    ("10 digits", re.compile(r"\d{10}")),
+    ("6 digits", re.compile(r"\d{6}")),
+)
+_REDACTED = "[REDACTED]"
 
 def _load_pii_module() -> Any:
     """Import data-platform/profiling/src/pii.py without polluting sys.path."""
@@ -145,7 +153,7 @@ def _load_code_patterns(
     if not rules_path.is_absolute():
         rules_path = config_path.parent / rules_path
     if not rules_path.is_file():
-        return {}
+        raise FileNotFoundError(f"client_ingest_rules_path not found: {rules_path}")
     raw_rules = yaml.safe_load(rules_path.read_text(encoding="utf-8")) or {}
     patterns = raw_rules.get("code_patterns") or {}
     return {
@@ -241,11 +249,32 @@ def _extract_allowed_values(col_rule: Mapping[str, Any]) -> set[str] | None:
     for key in ("values", "allowed_values", "enum"):
         vals = col_rule.get(key)
         if isinstance(vals, list) and vals:
-            return {str(v).strip() for v in vals}
-    fmt = str(col_rule.get("format", "")).strip()
-    if "|" in fmt:
-        return {part.strip() for part in fmt.split("|") if part.strip()}
-    return None
+            return {str(v).strip().casefold() for v in vals}
+        parsed = _parse_allowed_values(
+            str(col_rule.get("type", "string")).lower(), str(col_rule.get("format", ""))
+        )
+        return {v.casefold() for v in parsed} if parsed else None
+
+def _matches_text_format(value: str, spec_fmt: str) -> bool:
+    """Check email, phone and pincode formats the same way the loader does."""
+    fmt = spec_fmt.lower()
+    return all(p.fullmatch(value) for marker, p in _TEXT_FORMATS if marker in fmt)
+
+def _too_many_decimals(value: str, spec_fmt: str) -> bool:
+    """True if the spec allows 2 decimal places and the value has more."""
+    return "2 decimal" in spec_fmt.lower() and Decimal(value).as_tuple().exponent < -2
+
+def _check_code_formats(
+        columns_spec: Mapping[str, Mapping[str, Any]], config: QuarantineConfig
+) -> None:
+    """Fail loudly if a code format in the spec has no pattern to check it with."""
+    unknown = sorted(
+        fmt
+        for fmt in {str(r.get("format", "")).strip() for r in columns_spec.values()}
+        if "#" in fmt and fmt not in config.code_patterns
+    )
+    if unknown:
+        raise ValueError(f"No code_patterns entry for spec format(s): {', '.join(unknown)}")
 
 
 def _check_numeric_bounds(
@@ -323,6 +352,10 @@ def _evaluate_row(
         if raw_val == "":
             continue
 
+        # A line break inside a value usually means a stray quote swallowed other rows
+        if col_name not in config.free_text_columns and re.search(r"[\r\n]", raw_val):
+            reasons.add(REASON_INVALID_TYPE_OR_DATE)
+
         # 2. Canonical ID check (only for canonical ID columns)
         id_kind = col_rule.get("canonical_id") or config.canonical_id_columns.get(col_name)
         if id_kind and id_kind in canonical_patterns:
@@ -341,8 +374,11 @@ def _evaluate_row(
             parsed = _parse_numeric(raw_val, col_type)
             if parsed is None:
                 reasons.add(REASON_INVALID_TYPE_OR_DATE)
-            elif not _check_numeric_bounds(col_name, parsed, col_rule):
-                reasons.add(REASON_OUT_OF_RANGE)
+            else:
+                if _too_many_decimals(raw_val, spec_fmt):
+                    reasons.add(REASON_INVALID_TYPE_OR_DATE)
+                if not _check_numeric_bounds(col_name, parsed, col_rule):
+                    reasons.add(REASON_OUT_OF_RANGE)
         elif col_type in {"bool", "boolean"}:
             if raw_val.lower() not in _BOOL_VALUES:
                 reasons.add(REASON_INVALID_TYPE_OR_DATE)
@@ -351,8 +387,10 @@ def _evaluate_row(
                 reasons.add(REASON_INVALID_TYPE_OR_DATE)
         else:
             allowed = _extract_allowed_values(col_rule)
-            if allowed is not None and raw_val not in allowed:
+            if allowed is not None and raw_val.casefold() not in allowed:
                 reasons.add(REASON_OUT_OF_RANGE)
+            if not _matches_text_format(raw_val, spec_fmt):
+                reasons.add(REASON_INVALID_TYPE_OR_DATE)
 
         # 4. Unmasked personal data (skip columns where spec expects PII, e.g. supplier_master)
         if col_name not in config.pii_allowed_columns:
@@ -395,15 +433,22 @@ def _build_masked_examples(
     max_examples: int,
     pii_mod: Any,
     salt: str,
-    free_text_columns: frozenset[str],
+    config: QuarantineConfig,
+    spec_columns: frozenset[str],
 ) -> list[dict[str, Any]]:
     """Build masked example rows for JSON/Markdown reports (including PII-allowed & extra cols)."""
+
+    def mask_for_report(col: str, value: str) -> str:
+        # Known personal data columns: hide the whole value, even if it is badly formatted
+        if col in config.pii_allowed_columns:
+            return _REDACTED if value.strip() else value
+        # Same name check as _evaluate_row: free text and columns outside the spec
+        check_names = col in config.free_text_columns or col not in spec_columns
+        return _mask_cell(value, pii_mod, salt, check_names=check_names)
+
     examples: list[dict[str, Any]] = []
     for item in quarantined[:max_examples]:
-        masked_row = {
-            k: _mask_cell(v, pii_mod, salt, check_names=(k in free_text_columns))
-            for k, v in item.data.items()
-        }
+        masked_row = {k: mask_for_report(k, v) for k, v in item.data.items()}
         if item.extra_values:
             masked_row["extra_values"] = " | ".join(
                 _mask_cell(v, pii_mod, salt, check_names=True)
@@ -492,6 +537,7 @@ def quarantine_file(
 
     spec = load_spec(Path(spec_path))
     columns_spec = _get_entity_columns(spec, entity)
+    _check_code_formats(columns_spec, config)
 
     loader = pii_module_loader or _load_pii_module
     pii_mod = loader()
@@ -503,7 +549,8 @@ def quarantine_file(
 
     # utf-8-sig strips Excel UTF-8 BOM automatically
     with input_csv.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle)
+        # strict=True: an unclosed quote raises csv.Error instead of swallowing the rows after it
+        reader = csv.DictReader(handle, strict=True)
         fieldnames = list(reader.fieldnames or [])
         if not fieldnames:
             raise ValueError(f"Input file '{input_csv.name}' is empty or missing a header.")
@@ -589,7 +636,8 @@ def quarantine_file(
             config.max_examples,
             pii_mod,
             salt,
-            config.free_text_columns,
+            config,
+            frozenset(columns_spec),
         ),
     }
 

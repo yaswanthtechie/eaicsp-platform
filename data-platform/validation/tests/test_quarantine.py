@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import csv
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 import hashlib
 import hmac
 import json
@@ -574,7 +577,8 @@ def test_error_paths_and_helpers(
 
     # _load_code_patterns edge cases
     assert q_mod._load_code_patterns(config_file, None) == {}
-    assert q_mod._load_code_patterns(config_file, "missing_rules.yaml") == {}
+    with pytest.raises(FileNotFoundError, match="missing_rules.yaml"):
+        q_mod._load_code_patterns(config_file, "missing_rules.yaml")
 
     # _mask_cell empty passthrough and env salt save/restore (both None and set branches)
     fake_pii = _make_fake_pii_module()
@@ -789,3 +793,146 @@ def test_all_10_real_client_samples_against_real_spec_and_pii(
             assert result.status == "PASSED", f"{entity} failed: {result.reason_counts}"
             assert result.clean_path is not None and result.clean_path.exists()
         assert result.quarantine_path.exists()
+
+
+_DATA_PLATFORM = Path(__file__).resolve().parents[2]
+_CLIENT_INGEST = _DATA_PLATFORM / "etl" / "client_ingest"
+_SAMPLES = _CLIENT_INGEST / "samples" / "client_format"
+_REAL_SPEC = _CLIENT_INGEST / "spec.yaml"
+_CONFIGS = Path(__file__).resolve().parents[1] / "configs"
+
+
+def _loader_validate():
+    """Get validate() from the loader without importing it (the import needs a database)."""
+    source = (_CLIENT_INGEST / "load_client_data.py").read_text(encoding="utf-8")
+    func = next(
+        n for n in ast.parse(source).body
+        if isinstance(n, ast.FunctionDef) and n.name == "validate"
+    )
+    namespace = {
+        "re": re, "datetime": datetime, "Decimal": Decimal, "InvalidOperation": InvalidOperation,
+    }
+    exec(compile(ast.Module([func], []), "load_client_data.py", "exec"), namespace)
+    return namespace["validate"]
+
+
+def _sample_rows(entity: str) -> list[dict[str, str]]:
+    with (_SAMPLES / f"{entity}.csv").open(encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def _run_real(tmp_path: Path, entity: str, rows: list[dict[str, str]]):
+    path = tmp_path / f"{entity}.csv"
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    return quarantine_file(
+        path, entity, _REAL_SPEC, _CONFIGS / "dev" / "quarantine.yaml", tmp_path / "out"
+    )
+
+
+@pytest.mark.parametrize("entity", sorted(p.stem for p in _SAMPLES.glob("*.csv")))
+def test_quarantine_agrees_with_loader_on_samples(
+    entity: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PII_MASK_SALT", "parity-salt")
+    rules = yaml.safe_load(_REAL_SPEC.read_text(encoding="utf-8"))["files"][entity]["columns"]
+    validate = _loader_validate()
+    rows = _sample_rows(entity)
+    expected = {i for i, row in enumerate(rows, start=1) if validate(row, rules)}
+
+    result = _run_real(tmp_path, entity, rows)
+    with result.quarantine_path.open(encoding="utf-8", newline="") as handle:
+        actual = {int(r["row_number"]) for r in csv.DictReader(handle)}
+    assert actual == expected
+
+
+@pytest.mark.parametrize(
+    ("entity", "column", "value", "reason"),
+    [
+        ("supplier_incidents", "severity", "catastrophic", REASON_OUT_OF_RANGE),
+        ("supplier_master", "phone", "12345", REASON_INVALID_TYPE_OR_DATE),
+        ("supplier_master", "contact_email", "not-an-email", REASON_INVALID_TYPE_OR_DATE),
+        ("warehouse_master", "pincode", "ABC", REASON_INVALID_TYPE_OR_DATE),
+        ("product_master", "unit_price", "10.999", REASON_INVALID_TYPE_OR_DATE),
+        ("sales_history", "order_number", "ORD-1\nORD-2", REASON_INVALID_TYPE_OR_DATE),
+        ("shipment_history", "shipment_status", "delivered", None),
+        ("purchase_order_history", "po_status", "received", None),
+        ("supplier_incidents", "severity", "HIGH", None),
+    ],
+)
+def test_real_spec_formats(
+    entity: str, column: str, value: str, reason: str | None,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PII_MASK_SALT", "format-salt")
+    row = {**_sample_rows(entity)[0], column: value}
+    result = _run_real(tmp_path, entity, [row])
+    assert result.reason_counts == ({reason: 1} if reason else {})
+
+
+@pytest.mark.parametrize(
+    ("entity", "changes", "secret"),
+    [
+        ("sales_history", {"agent_note": "Spoke to Asha Rao"}, "Asha Rao"),
+        ("supplier_master", {"supplier_code": "BAD", "phone": "90000 00001"}, "90000 00001"),
+        ("supplier_master", {"supplier_code": "BAD", "contact_email": "asha.rao@corp"}, "asha.rao@corp"),
+    ],
+)
+def test_personal_data_never_reaches_reports(
+    entity: str, changes: dict[str, str], secret: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PII_MASK_SALT", "leak-salt")
+    result = _run_real(tmp_path, entity, [{**_sample_rows(entity)[0], **changes}])
+    assert result.quarantined_rows == 1
+    assert secret not in result.report_json_path.read_text(encoding="utf-8")
+    assert secret not in result.report_md_path.read_text(encoding="utf-8")
+
+
+def test_unclosed_quote_fails_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PII_MASK_SALT", "quote-salt")
+    lines = (_SAMPLES / "sales_history.csv").read_text(encoding="utf-8-sig").splitlines()[:25]
+    cells = lines[4].split(",")
+    cells[-1] = '"' + cells[-1]
+    lines[4] = ",".join(cells)
+    path = tmp_path / "sales_history.csv"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    with pytest.raises(csv.Error):
+        quarantine_file(
+            path, "sales_history", _REAL_SPEC, _CONFIGS / "dev" / "quarantine.yaml", tmp_path / "out"
+        )
+    assert not (tmp_path / "out" / "sales_history.clean.csv").exists()
+
+
+def test_code_format_without_pattern_fails(
+    tmp_path: Path, spec_file: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PII_MASK_SALT", "pattern-salt")
+    (config_file.parent / "client_ingest_rules.yaml").write_text("code_patterns: {}\n", encoding="utf-8")
+    csv_path = _write_input_csv(tmp_path / "orders.csv", [_valid_row()])
+    with pytest.raises(ValueError, match="PRD-#####"):
+        quarantine_file(csv_path, "orders", spec_file, config_file, tmp_path / "out")
+
+
+@pytest.mark.parametrize(("env", "exit_code"), [("dev", 0), ("prod", 2)])
+def test_cli_uses_config_for_validator_env(
+    env: str, exit_code: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from data_validator import validate_cli
+
+    monkeypatch.setenv("PII_MASK_SALT", "env-salt")
+    monkeypatch.setenv("VALIDATOR_ENV", env)
+    good = _sample_rows("sales_history")[0]
+    path = tmp_path / "sales_history.csv"
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(good))
+        writer.writeheader()
+        writer.writerows([good] * 13 + [{**good, "product_code": "BAD"}])  # 7.14% bad
+
+    assert validate_cli.main([
+        "quarantine", "--input", str(path), "--entity", "sales_history",
+        "--spec", str(_REAL_SPEC), "--output-dir", str(tmp_path / "out"),
+    ]) == exit_code
