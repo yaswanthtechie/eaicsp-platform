@@ -41,6 +41,11 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
         /password.{0,30}expir|expir.{0,30}password/i.test(err.message)
       ) {
         setError(t("auth.passwordExpired"));
+      } else if (
+        err instanceof AuthError &&
+        err.kind === "unsupported"
+      ) {
+        setError(t("auth.unsupportedAccount"));
       } else {
         setError(
           translateApiError(

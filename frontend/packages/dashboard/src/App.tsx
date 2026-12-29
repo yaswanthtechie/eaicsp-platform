@@ -1166,7 +1166,7 @@ function App() {
       window.clearTimeout(retryTimer);
     };
   }, [authSession?.role]);
-  const [authError, setAuthError] = useState("");
+  const [authErrorKey, setAuthErrorKey] = useState("");
   const lastRefreshAttemptAt = useRef(0);
   const authOperationId = useRef(0);
 
@@ -1215,7 +1215,7 @@ function App() {
         void i18n.changeLanguage(getBrowserLanguage());
         clearAuthSession();
         setAuthSession(null);
-        setAuthError(t("auth.sessionExpired"));
+        setAuthErrorKey("auth.sessionExpired");
       }
     }
 
@@ -1247,7 +1247,7 @@ function App() {
     clearAuthSession();
     setAuthSession(null);
     resetLiveData();
-    setAuthError("");
+    setAuthErrorKey("");
 
     if (sessionToLogout) {
       try {
@@ -1318,9 +1318,9 @@ function App() {
   if (!authSession) {
     return (
       <Login
-        errorMessage={authError}
+        errorMessage={authErrorKey ? t(authErrorKey) : ""}
         onLogin={() => {
-          setAuthError("");
+          setAuthErrorKey("");
           setAuthSession(getAuthSession());
         }}
       />

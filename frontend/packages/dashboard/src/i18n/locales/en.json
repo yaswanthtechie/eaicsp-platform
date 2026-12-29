@@ -412,7 +412,8 @@
   "exportPdf": {
     "button": "Export PDF",
     "exporting": "Exporting...",
-    "error": "PDF export failed. Please try again."
+    "error": "PDF export failed. Please try again.",
+    "popupBlocked": "Your browser blocked the PDF window. Allow pop-ups for this site and try again."
   },
   "incidents": {
     "title": "Anomaly Incidents",
@@ -553,9 +554,11 @@
     "signingIn": "Signing in...",
     "loginFailed": "Login failed. Please try again.",
     "invalidCredentials": "Invalid email or password. Please try again.",
-    "accountLocked": "Your account is locked. Contact your administrator.",
+    "accountLocked": "Your account is temporarily locked. Try again later.",
     "tooManyAttempts": "Too many login attempts. Please try again later.",
-    "passwordExpired": "Your password has expired. Reset your password to continue."
+    "passwordExpired": "Your password has expired. Reset your password to continue.",
+    "unsupportedAccount": "Your account is not configured to access this dashboard. Contact your administrator for assistance."
+
   },
   "roles": {
     "ceo": "CEO",

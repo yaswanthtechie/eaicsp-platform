@@ -8,7 +8,7 @@ import type {
 } from "../../types/dashboard";
 import type { UserRole } from "../../mocks/user";
 import { exportDashboardPdf } from "../../utils/exportPdf";
-import { colors} from "../../tokens";
+import { colors } from "../../tokens";
 
 interface ExportPdfButtonProps {
     role: UserRole;
@@ -58,8 +58,15 @@ const ExportPdfButton = ({
                 filters,
                 kpis,
             });
-        } catch {
-            setError(t("exportPdf.error"));
+        } catch (err) {
+            if (
+                err instanceof Error &&
+                err.message.includes("Allow pop-ups")
+            ) {
+                setError(t("exportPdf.popupBlocked"));
+            } else {
+                setError(t("exportPdf.error"));
+            }
         } finally {
             setExporting(false);
         }

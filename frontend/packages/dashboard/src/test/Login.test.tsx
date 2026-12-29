@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Login from "../components/Login";
 import { AuthError, login, saveAuthSession } from "../api/auth";
+import en from "../i18n/locales/en.json";
+import hi from "../i18n/locales/hi.json";
 
 vi.mock("../api/auth", () => ({
   AuthError: class AuthError extends Error {
@@ -42,11 +44,12 @@ vi.mock("react-i18next", async (importOriginal) => {
           "auth.password": "Password",
           "auth.signIn": "Sign in",
           "auth.signingIn": "Signing in...",
-          "auth.accountLocked": "Your account is locked.",
+          "auth.accountLocked": "Your account is temporarily locked. Try again later.",
           "auth.tooManyAttempts": "Too many login attempts. Try again later.",
           "auth.passwordExpired": "Your password has expired. Reset your password.",
           "auth.loginFailed": "Login failed.",
           "auth.invalidCredentials": "Invalid email or password.",
+          "auth.unsupportedAccount": "Your account is not configured to access this dashboard. Contact your administrator for assistance.",
         };
 
         return translations[key] ?? key;
@@ -60,6 +63,26 @@ describe("Login error handling", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("has the correct temporary account lock message in both languages", () => {
+    expect(en.auth.accountLocked).toBe(
+      "Your account is temporarily locked. Try again later.",
+    );
+
+    expect(hi.auth.accountLocked).toBe(
+      "आपका खाता अस्थायी रूप से लॉक है। कृपया कुछ देर बाद फिर प्रयास करें।",
+    );
+  });
+
+  it("has the correct unsupported account message in both languages", () => {
+    expect(en.auth.unsupportedAccount).toBe(
+      "Your account is not configured to access this dashboard. Contact your administrator for assistance.",
+    );
+
+    expect(hi.auth.unsupportedAccount).toBe(
+      "आपका खाता इस डैशबोर्ड का उपयोग करने के लिए कॉन्फ़िगर नहीं है। सहायता के लिए अपने व्यवस्थापक से संपर्क करें।",
+    );
   });
 
   async function submitLogin() {
@@ -78,13 +101,28 @@ describe("Login error handling", () => {
     return screen.findByRole("alert");
   }
 
-  it("shows the account locked message for HTTP 423", async () => {
+  it("shows the temporary account locked message for HTTP 423", async () => {
     vi.mocked(login).mockRejectedValueOnce(
       new AuthError("unauthorized", "Account locked", 423),
     );
 
     expect(await submitLogin()).toHaveTextContent(
-      "Your account is locked.",
+      "Your account is temporarily locked. Try again later.",
+    );
+
+    expect(onLogin).not.toHaveBeenCalled();
+  });
+
+  it("shows a clear message when the account has no dashboard access", async () => {
+    vi.mocked(login).mockRejectedValueOnce(
+      new AuthError(
+        "unsupported",
+        "Your account's role does not have access to this dashboard.",
+      ),
+    );
+
+    expect(await submitLogin()).toHaveTextContent(
+      "Your account is not configured to access this dashboard. Contact your administrator for assistance.",
     );
 
     expect(onLogin).not.toHaveBeenCalled();

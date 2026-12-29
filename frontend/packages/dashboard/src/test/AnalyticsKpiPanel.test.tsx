@@ -225,10 +225,13 @@ describe("AnalyticsKpiPanel", () => {
       }),
     ).toBeInTheDocument();
 
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Retry" }),
+    ).toBeInTheDocument();
   });
 
-  it("shows previously saved KPI values without an error when the API fails", async () => {
+  it("shows previously saved KPI values with an error when the API fails", async () => {
     localStorage.setItem(
       "analytics-kpi-snapshot:v1",
       JSON.stringify({kpis: kpiData, savedAt: "2026-12-01T10:30:00.000Z"}),
@@ -250,8 +253,11 @@ describe("AnalyticsKpiPanel", () => {
       screen.getAllByText("Last saved value"),
     ).toHaveLength(4);
 
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
     expect(
-      screen.queryByRole("alert")).not.toBeInTheDocument();
+      screen.getByRole("button", { name: "Retry" }),
+    ).toBeInTheDocument();
   });
 
   it("keeps the last saved value label after Refresh fails", async () => {
@@ -277,6 +283,12 @@ describe("AnalyticsKpiPanel", () => {
 
     expect(screen.getAllByText("Last saved value")).toHaveLength(4);
 
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    expect(
+      screen.getByRole("button", { name: "Retry" }),
+    ).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
 
     await waitFor(() => {
@@ -291,7 +303,11 @@ describe("AnalyticsKpiPanel", () => {
       }),
     ).toBeInTheDocument();
 
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+
+    expect(
+      screen.getByRole("button", { name: "Retry" }),
+    ).toBeInTheDocument();
   });
 
   it("handles invalid saved snapshot data without crashing", async () => {

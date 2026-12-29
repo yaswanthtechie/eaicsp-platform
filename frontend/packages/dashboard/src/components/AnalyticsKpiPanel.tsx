@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { TOptions } from "i18next";
 import { Button } from "@/components/ui/button";
 import { colors, radius, space } from "../tokens";
 import {
@@ -19,7 +20,7 @@ import {
   formatPercentage,
   formatTime,
 } from "../utils/formatting";
-import { translateApiError } from "../utils/apiErrorTranslation";
+import { getApiErrorTranslation } from "../utils/apiErrorTranslation";
 
 type KpiPanelState = "error" | "empty" | null;
 
@@ -80,25 +81,24 @@ export default function AnalyticsKpiPanel({
 
   const [kpis, setKpis] = useState<AnalyticsKpi[] | null>(null);
   const [state, setState] = useState<KpiPanelState>(null);
-  const [errorMessage, setErrorMessage] = useState("");
+  const [errorKey, setErrorKey] = useState("analyticsKpi.loadError");
+  const [errorValues, setErrorValues] = useState<TOptions | undefined>(
+    undefined,
+  );
   const [showingSnapshot, setShowingSnapshot] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
   const isOnline = useOnlineStatus();
   const wasOffline = useRef(false);
   const hasKpisRef = useRef(false);
-  const tRef = useRef(t);
-
-  useEffect(() => {
-    tRef.current = t;
-  }, [t]);
 
   const loadKpis = useCallback(
     async (refresh = false) => {
       if (refresh) {
         setIsLoading(true);
         setState(null);
-        setErrorMessage("");
+        setErrorKey("analyticsKpi.loadError");
+        setErrorValues(undefined);
       }
 
       try {
@@ -114,22 +114,23 @@ export default function AnalyticsKpiPanel({
         if (data.length > 0) {
           saveAnalyticsKpiSnapshot(data);
         }
-      } catch (error: unknown) {
+      } catch (caughtError) {
+        const error = getApiErrorTranslation(
+          caughtError,
+          "analyticsKpi.loadError",
+        );
+
+        setErrorKey(error.key);
+        setErrorValues(error.values);
+        setState("error");
 
         if (!hasKpisRef.current) {
-          setErrorMessage(
-            translateApiError(error, tRef.current, "analyticsKpi.loadError"),
-          );
-          setState("error");
-
           const snapshot = readAnalyticsKpiSnapshot();
 
           setKpis(snapshot?.kpis ?? null);
           hasKpisRef.current = Boolean(snapshot?.kpis.length);
           setLastRefreshedAt(snapshot?.savedAt ?? null);
           setShowingSnapshot(snapshot !== null && snapshot.kpis.length > 0);
-        } else {
-          setState(null);
         }
       } finally {
         setIsLoading(false);
@@ -168,23 +169,25 @@ export default function AnalyticsKpiPanel({
         if (data.length > 0) {
           saveAnalyticsKpiSnapshot(data);
         }
-      } catch (error: unknown) {
+      } catch (caughtError) {
         if (cancelled) return;
 
-        if (!hasKpisRef.current) {
-          setErrorMessage(
-            translateApiError(error, tRef.current, "analyticsKpi.loadError"),
-          );
-          setState("error");
+        const error = getApiErrorTranslation(
+          caughtError,
+          "analyticsKpi.loadError",
+        );
 
+        setErrorKey(error.key);
+        setErrorValues(error.values);
+        setState("error");
+
+        if (!hasKpisRef.current) {
           const snapshot = readAnalyticsKpiSnapshot();
 
           setKpis(snapshot?.kpis ?? null);
           hasKpisRef.current = Boolean(snapshot?.kpis.length);
           setLastRefreshedAt(snapshot?.savedAt ?? null);
           setShowingSnapshot(snapshot !== null && snapshot.kpis.length > 0);
-        } else {
-          setState(null);
         }
       } finally {
         if (!cancelled) {
@@ -279,7 +282,7 @@ export default function AnalyticsKpiPanel({
         </div>
       )}
 
-      {state === "error" && !hasKpis && (
+      {state === "error" && (
         <div
           role="alert"
           style={{
@@ -292,7 +295,9 @@ export default function AnalyticsKpiPanel({
           <p>
             {showingSnapshot
               ? t("analyticsKpi.snapshotUnavailable")
-              : errorMessage}
+              : errorValues?.status !== undefined
+                ? t(errorKey, { status: errorValues.status })
+                : t(errorKey)}
           </p>
           <Button
             type="button"
