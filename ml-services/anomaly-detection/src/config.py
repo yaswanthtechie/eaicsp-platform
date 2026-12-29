@@ -395,3 +395,191 @@ SCALE_CHUNK_ROWS_MAX = 1_000_000
 SHRINKAGE_INCIDENT_MAX_GAP_DAYS = INCIDENT_MAX_GAP_DAYS
 SHRINKAGE_INCIDENT_RESOLVE_AFTER_DAYS = INCIDENT_RESOLVE_AFTER_DAYS
 SHRINKAGE_INCIDENT_COOLDOWN_DAYS = INCIDENT_COOLDOWN_DAYS
+
+
+# ---------------------------------------------------------------------
+# Held-out evaluation on unseen anomaly patterns (R16-K11)
+# ---------------------------------------------------------------------
+# Every detector was tuned and evaluated on planted spikes, drops and
+# slowdowns of one shape. src/held_out_eval.py plants six other shapes that no
+# threshold was ever tuned on and reports precision, recall, detection delay
+# and false alarms for each detector and each shape. All values below are
+# design values chosen before the first run and not tuned on the results (the
+# regression gate floors further down are set from the first run, see the
+# README).
+
+HELD_OUT_SEED = 6200
+HELD_OUT_MLFLOW_EXPERIMENT = "anomaly-detection-r16-held-out-eval"
+
+# A flag up to this many days after a planted event still belongs to it (the
+# day after a spike, a rebound). Later flags are false alarms.
+HELD_OUT_GRACE_DAYS = 2
+
+# Sales: three years of daily series with weekday, yearly and festival
+# patterns (the generator of src/sales_anomaly_festival_eval.py). The first
+# year is history only; days from HELD_OUT_SCORED_FROM are scored; planted
+# events start no earlier than HELD_OUT_FIRST_EVENT_DAY and end by
+# HELD_OUT_LAST_EVENT_DAY.
+HELD_OUT_SALES_SERIES = 24
+HELD_OUT_SALES_START = "2024-01-01"
+HELD_OUT_SALES_END = "2026-12-31"
+HELD_OUT_SCORED_FROM = "2025-01-01"
+HELD_OUT_FIRST_EVENT_DAY = "2025-03-01"
+HELD_OUT_LAST_EVENT_DAY = "2026-11-15"
+HELD_OUT_MIN_SEPARATION_DAYS = 28
+
+# Pattern parameters. A range is (low, high), drawn per event from the seed.
+# "up" and "down" are the multipliers of expected sales for an increase and a
+# decrease; the direction is drawn per event.
+#   gradual_drift       sales move linearly to the target over `days`, then the
+#                       episode ends; labelled from the day half the move is done
+#   level_shift         sales jump to the target and stay there; labelled for
+#                       the first `label_days` days only (after that it is the
+#                       new normal, so a later flag is a false alarm)
+#   intermittent_zeros  `zero_days` scattered days of zero sales inside `span`
+#                       days (each zero day is one event)
+#   multi_day_ramp      sales climb (or fall) to the peak over `ramp_days`, then
+#                       return over the same number of days; labelled from half the move
+#   festival_off_calendar  a festival-sized spike on a day the calendar does not
+#                       know, and a smaller rebound the day after
+#   low_volume_noisy    slow sellers (a few units a day, very noisy) with a big spike
+HELD_OUT_SALES_PATTERNS = {
+    "gradual_drift": {
+        "episodes": 2,
+        "days": (14, 21),
+        "up": (1.6, 2.0),
+        "down": (0.4, 0.6),
+    },
+    "level_shift": {
+        "episodes": 1,
+        "label_days": 14,
+        "up": (1.5, 1.9),
+        "down": (0.45, 0.65),
+    },
+    "intermittent_zeros": {
+        "episodes": 1,
+        "span": 21,
+        "zero_days": (3, 4),
+        "min_gap": 3,
+    },
+    "multi_day_ramp": {
+        "episodes": 2,
+        "ramp_days": (3, 5),
+        "up": (2.4, 3.2),
+        "down": (0.2, 0.4),
+    },
+    "festival_off_calendar": {
+        "episodes": 2,
+        "spike": (2.6, 3.4),
+        "rebound": (1.4, 1.6),
+    },
+    "low_volume_noisy": {
+        "episodes": 3,
+        "base": (1.0, 3.0),
+        "dispersion": 3.0,
+        "spike": (6.0, 10.0),
+    },
+}
+HELD_OUT_SALES_BASE = (20.0, 80.0)
+
+# Shipment delay: weekly carrier and lane delays on the synthetic shipment
+# history of src/shipment_delay_eval.py, with extra delay days planted on
+# whole carriers or lanes. `peak` is the extra days a week reaches. The
+# profile of each pattern is in src/held_out_patterns.py.
+HELD_OUT_SHIPMENT_SEEDS = 3
+HELD_OUT_SHIPMENT_WEEKS = 52
+HELD_OUT_SHIPMENT_FIRST_WEEK = 16
+HELD_OUT_SHIPMENT_ENTITIES = 4
+HELD_OUT_SHIPMENT_PATTERNS = {
+    "gradual_drift": {"weeks": 3, "peak": (3, 5)},
+    "level_shift": {"label_weeks": 3, "peak": (2, 4)},
+    "intermittent_zeros": {"slow_weeks": 3, "peak": (3, 5)},
+    "multi_day_ramp": {"weeks": 5, "peak": (4, 6)},
+    "low_volume_noisy": {"keep": 0.25, "weeks": 4, "peak": (4, 6)},
+}
+
+# Stock shrinkage: daily stock with sales and received orders, a snapshot every
+# HELD_OUT_SNAPSHOT_DAYS days, and stock removed without a sale. Losses are a
+# share of the stock on hand per day. `known_one_off` is the shape the
+# detector was built for (one big loss); it is the known pattern of the gate.
+HELD_OUT_SHRINK_SERIES = 24
+HELD_OUT_SHRINK_DAYS = 280
+HELD_OUT_SHRINK_FIRST_DAY = 60
+HELD_OUT_SNAPSHOT_DAYS = 7
+HELD_OUT_SHRINK_DEMAND = (8.0, 25.0)
+HELD_OUT_SHRINK_START_STOCK = (400, 900)
+HELD_OUT_SHRINK_NATURAL_LOSS = 0.15
+HELD_OUT_SHRINK_PATTERNS = {
+    "known_one_off": {"episodes": 3, "share": (0.20, 0.35)},
+    "gradual_drift": {"episodes": 1, "days": (14, 21), "peak": (0.03, 0.05)},
+    "level_shift": {"episodes": 1, "label_days": 14, "share": (0.015, 0.03)},
+    "intermittent_zeros": {
+        "episodes": 1,
+        "span": 21,
+        "loss_days": (4, 5),
+        "share": (0.06, 0.10),
+    },
+    "multi_day_ramp": {"episodes": 2, "ramp_days": (3, 5), "peak": (0.08, 0.12)},
+    "low_volume_noisy": {
+        "episodes": 2,
+        "demand": (0.5, 2.5),
+        "stock": (30, 80),
+        "share": (0.25, 0.45),
+    },
+}
+
+# Regression gate of the held-out evaluation (R16-K11, `pytest -m eval_gate`).
+# These are floors and ceilings, not targets. They were set once, from the
+# first run of src/held_out_eval.py, by one rule: the recall floor is the
+# measured event recall minus 0.10, rounded down to 0.05 (never below 0); the
+# false alarm ceiling is 1.5 times the measured false alarms per 1,000
+# series-days, rounded up to 0.5 and never below 0.5. The rule leaves room for
+# the small differences between machines (library versions) and still stops a
+# change that makes a detector clearly worse. A weak pattern has a low floor
+# because the detector is weak there (see the README); do not raise a floor to
+# a number the detector has not reached, and do not tune a detector on the
+# held-out data to reach one. "known" is the shape each detector was built
+# for (src/sales_anomaly_festival_eval.py, src/shipment_delay_eval.py, the
+# one-off shrinkage loss); "held_out" is all held-out patterns together.
+EVAL_GATE_MIN_RECALL = {
+    "sales_v1": {
+        "known": 0.60,
+        "gradual_drift": 0.15,
+        "level_shift": 0.40,
+        "intermittent_zeros": 0.85,
+        "multi_day_ramp": 0.35,
+        "festival_off_calendar": 0.20,
+        "low_volume_noisy": 0.60,
+    },
+    "sales_v2": {
+        "known": 0.60,
+        "gradual_drift": 0.05,
+        "level_shift": 0.40,
+        "intermittent_zeros": 0.85,
+        "multi_day_ramp": 0.25,
+        "festival_off_calendar": 0.35,
+        "low_volume_noisy": 0.55,
+    },
+    "shipment_delay": {
+        "known": 0.80,
+        "gradual_drift": 0.90,
+        "level_shift": 0.90,
+        "intermittent_zeros": 0.90,
+        "multi_day_ramp": 0.90,
+        "low_volume_noisy": 0.45,
+    },
+    "stock_shrinkage": {
+        "known": 0.85,
+        "gradual_drift": 0.90,
+        "level_shift": 0.90,
+        "intermittent_zeros": 0.75,
+        "multi_day_ramp": 0.90,
+        "low_volume_noisy": 0.70,
+    },
+}
+EVAL_GATE_MAX_FALSE_ALARMS = {
+    "sales_v1": {"known": 6.5, "held_out": 9.5},
+    "sales_v2": {"known": 4.5, "held_out": 6.5},
+    "shipment_delay": {"known": 0.5, "held_out": 0.5},
+    "stock_shrinkage": {"known": 0.5, "held_out": 0.5},
+}
