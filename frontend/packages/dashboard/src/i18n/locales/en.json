@@ -557,7 +557,8 @@
     "accountLocked": "Your account is temporarily locked. Try again later.",
     "tooManyAttempts": "Too many login attempts. Please try again later.",
     "passwordExpired": "Your password has expired. Reset your password to continue.",
-    "unsupportedAccount": "Your account is not configured to access this dashboard. Contact your administrator for assistance."
+    "unsupportedAccount": "Your account is not configured to access this dashboard. Contact your administrator for assistance.",
+    "mfaUnsupported": "This dashboard does not support multi-factor sign-in yet."
 
   },
   "roles": {

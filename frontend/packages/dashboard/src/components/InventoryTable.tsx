@@ -137,6 +137,8 @@ function InventoryTable({
     return true;
   });
 
+  const today = getTodayInIndia();
+
   const searchedInventory: InventoryRow[] = filteredInventory
     .filter(
       (item) =>
@@ -150,8 +152,6 @@ function InventoryTable({
         item.avg_daily_demand > 0
           ? Math.ceil(item.quantity_on_hand / item.avg_daily_demand)
           : 0;
-
-      const today = getTodayInIndia();
 
       const expectedOrderDate = new Date(
         Date.UTC(

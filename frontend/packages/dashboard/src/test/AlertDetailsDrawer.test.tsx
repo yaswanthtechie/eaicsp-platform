@@ -165,7 +165,7 @@ describe("C6 - Alert Details Drawer", () => {
 
     expect(dialog).toHaveTextContent("1042");
     expect(dialog).toHaveTextContent("SUCCESS");
-    expect(dialog).toHaveTextContent("12450");
+    expect(dialog).toHaveTextContent("12,450");
     expect(dialog).toHaveTextContent("320");
     expect(dialog).toHaveTextContent("sales_etl_pipeline");
     expect(dialog).toHaveTextContent("dbt_build");

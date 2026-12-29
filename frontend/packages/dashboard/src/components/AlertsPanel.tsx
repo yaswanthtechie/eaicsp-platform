@@ -136,6 +136,10 @@ function formatFieldValue(value: unknown): string {
     return JSON.stringify(value, null, 2) ?? i18n.t("common.notAvailable");
   }
 
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return formatNumber(value);
+  }
+
   return String(value);
 }
 
@@ -195,8 +199,14 @@ function formatAlertMessage(
           : "alerts.messages.lowStockWithReorderPoint",
         {
           ...values,
-          quantity: values.quantity ?? i18n.t("common.notAvailable"),
-          reorderPoint: values.reorderPoint,
+          quantity:
+            values.quantity === undefined
+              ? i18n.t("common.notAvailable")
+              : formatNumber(values.quantity),
+          reorderPoint:
+            values.reorderPoint === undefined
+              ? undefined
+              : formatNumber(values.reorderPoint),
         },
       ),
 

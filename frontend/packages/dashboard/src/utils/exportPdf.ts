@@ -114,9 +114,12 @@ const renderHindiPdf = async (
     const printWindow = window.open("", "_blank");
 
     if (!printWindow) {
-        throw new Error(
+        const error = new Error(
             "Unable to open PDF window. Allow pop-ups and try again.",
-        );
+        ) as Error & { code: string };
+
+        error.code = "POPUP_BLOCKED";
+        throw error;
     }
 
     try {

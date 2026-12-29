@@ -9,12 +9,14 @@ vi.mock("../api/auth", () => ({
   AuthError: class AuthError extends Error {
     kind: string;
     status?: number;
+    code?: string;
 
-    constructor(kind: string, message: string, status?: number) {
+    constructor(kind: string, message: string, status?: number, code?: string,) {
       super(message);
       this.name = "AuthError";
       this.kind = kind;
       this.status = status;
+      this.code = code;
     }
   },
   login: vi.fn(),
@@ -50,6 +52,7 @@ vi.mock("react-i18next", async (importOriginal) => {
           "auth.loginFailed": "Login failed.",
           "auth.invalidCredentials": "Invalid email or password.",
           "auth.unsupportedAccount": "Your account is not configured to access this dashboard. Contact your administrator for assistance.",
+          "auth.mfaUnsupported": "This dashboard does not support multi-factor sign-in yet.",
         };
 
         return translations[key] ?? key;
@@ -82,6 +85,16 @@ describe("Login error handling", () => {
 
     expect(hi.auth.unsupportedAccount).toBe(
       "आपका खाता इस डैशबोर्ड का उपयोग करने के लिए कॉन्फ़िगर नहीं है। सहायता के लिए अपने व्यवस्थापक से संपर्क करें।",
+    );
+  });
+
+  it("has the correct MFA unsupported message in both languages", () => {
+    expect(en.auth.mfaUnsupported).toBe(
+      "This dashboard does not support multi-factor sign-in yet.",
+    );
+
+    expect(hi.auth.mfaUnsupported).toBe(
+      "यह डैशबोर्ड अभी मल्टी-फैक्टर साइन-इन का समर्थन नहीं करता है।",
     );
   });
 
@@ -118,6 +131,40 @@ describe("Login error handling", () => {
       new AuthError(
         "unsupported",
         "Your account's role does not have access to this dashboard.",
+      ),
+    );
+
+    expect(await submitLogin()).toHaveTextContent(
+      "Your account is not configured to access this dashboard. Contact your administrator for assistance.",
+    );
+
+    expect(onLogin).not.toHaveBeenCalled();
+  });
+
+  it("shows the MFA-specific message when MFA is unsupported", async () => {
+    vi.mocked(login).mockRejectedValueOnce(
+      new AuthError(
+        "unsupported",
+        "MFA is not supported",
+        undefined,
+        "MFA_UNSUPPORTED",
+      ),
+    );
+
+    expect(await submitLogin()).toHaveTextContent(
+      "This dashboard does not support multi-factor sign-in yet.",
+    );
+
+    expect(onLogin).not.toHaveBeenCalled();
+  });
+
+  it("shows the unsupported account message when the role is not assigned", async () => {
+    vi.mocked(login).mockRejectedValueOnce(
+      new AuthError(
+        "unsupported",
+        "User role is not assigned",
+        401,
+        "ROLE_UNASSIGNED",
       ),
     );
 

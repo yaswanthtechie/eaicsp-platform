@@ -50,15 +50,19 @@ const zStoredSession = z.object({
  */
 export type AuthErrorKind = "unauthorized" | "unavailable" | "unsupported";
 
+export type AuthErrorCode = "MFA_UNSUPPORTED" | "ROLE_UNASSIGNED";
+
 export class AuthError extends Error {
   readonly kind: AuthErrorKind;
   readonly status?: number;
+  readonly code?: AuthErrorCode;
 
-  constructor(kind: AuthErrorKind, message: string, status?: number) {
+  constructor(kind: AuthErrorKind, message: string, status?: number, code?: AuthErrorCode) {
     super(message);
     this.name = "AuthError";
     this.kind = kind;
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -102,6 +106,18 @@ async function errorFromResponse(response: Response): Promise<AuthError> {
     // Keep the generic message for non-JSON error bodies.
   }
 
+  if (
+    response.status === 401 &&
+    /user role is not assigned/i.test(message)
+  ) {
+    return new AuthError(
+      "unsupported",
+      message,
+      response.status,
+      "ROLE_UNASSIGNED",
+    );
+  }
+
   return new AuthError("unauthorized", message, response.status);
 }
 
@@ -140,6 +156,8 @@ async function readTokens(
       throw new AuthError(
         "unsupported",
         "This account uses multi-factor sign-in, which the dashboard does not support yet.",
+        undefined,
+        "MFA_UNSUPPORTED",
       );
     }
 

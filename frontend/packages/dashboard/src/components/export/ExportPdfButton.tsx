@@ -10,6 +10,10 @@ import type { UserRole } from "../../mocks/user";
 import { exportDashboardPdf } from "../../utils/exportPdf";
 import { colors } from "../../tokens";
 
+type PdfExportError = Error & {
+    code?: string;
+};
+
 interface ExportPdfButtonProps {
     role: UserRole;
     inventory: InventoryItem[];
@@ -61,7 +65,7 @@ const ExportPdfButton = ({
         } catch (err) {
             if (
                 err instanceof Error &&
-                err.message.includes("Allow pop-ups")
+                (err as PdfExportError).code === "POPUP_BLOCKED"
             ) {
                 setError(t("exportPdf.popupBlocked"));
             } else {

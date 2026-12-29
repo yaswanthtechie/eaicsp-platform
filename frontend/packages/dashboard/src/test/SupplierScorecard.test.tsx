@@ -323,6 +323,30 @@ describe("C8 Supplier Risk Scorecard", () => {
     expect(screen.queryByText(/showing data from/i)).not.toBeInTheDocument();
   });
 
+  it("shows the expired-session message when 401 is inside the error cause", async () => {
+    saveSupplierScorecardSnapshot(mockSuppliers);
+
+    const cause = Object.assign(new Error("Unauthorized"), {
+      status: 401,
+    });
+
+    vi.mocked(fetchSupplierScorecard).mockRejectedValue(
+      new Error("Failed to load supplier data", { cause }),
+    );
+
+    render(
+      <MemoryRouter>
+        <SupplierScorecard />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your session is invalid or has expired. Please sign in again.",
+    );
+
+    expect(screen.queryByText("ALPHA SANCTIONS CORP")).not.toBeInTheDocument();
+  });
+
   it("shows saved data when API returns 503", async () => {
     saveSupplierScorecardSnapshot(mockSuppliers);
 

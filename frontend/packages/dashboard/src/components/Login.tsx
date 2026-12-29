@@ -43,6 +43,11 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
         setError(t("auth.passwordExpired"));
       } else if (
         err instanceof AuthError &&
+        err.code === "MFA_UNSUPPORTED"
+      ) {
+        setError(t("auth.mfaUnsupported"));
+      } else if (
+        err instanceof AuthError &&
         err.kind === "unsupported"
       ) {
         setError(t("auth.unsupportedAccount"));

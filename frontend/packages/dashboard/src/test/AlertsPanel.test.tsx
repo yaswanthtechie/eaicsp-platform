@@ -117,6 +117,47 @@ describe("AlertsPanel", () => {
     expect(screen.getByText("Product ABC is running low.")).toBeInTheDocument();
   });
 
+  it("formats low-stock quantity and reorder point using Indian grouping", () => {
+    const stockAlert: AlertMessage = {
+      ...getMockAlert(),
+      payload: {
+        sku_id: "SKU-000123",
+        warehouse_id: "WH-BLR-01",
+        quantity_on_hand: 125000,
+        reorder_point: 25000,
+      },
+    };
+
+    render(<AlertsPanel {...defaultProps} alerts={[stockAlert]} />);
+
+    const alertButton = screen.getByRole("button", {
+      name: /press enter to view details/i,
+    });
+
+    expect(alertButton).toHaveTextContent(/1,25,000.*25,000/);
+  });
+
+  it("formats numeric payload values in the alert details drawer", () => {
+    const stockAlert: AlertMessage = {
+      ...getMockAlert(),
+      payload: {
+        ...getMockAlert().payload,
+        quantity_on_hand: 125000,
+      },
+    };
+
+    render(<AlertsPanel {...defaultProps} alerts={[stockAlert]} />);
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /press enter to view details/i,
+      }),
+    );
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText("1,25,000")).toBeInTheDocument();
+  });
+
   it("translates live WebSocket alert titles and messages into Hindi", async () => {
     try {
       await act(async () => {

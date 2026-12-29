@@ -30,7 +30,11 @@ import {
   updateSupplierUrl,
   type SupplierSortKey,
 } from "../utils/dashboardUrlState";
-import { formatDecimalNumber, formatPercentage } from "../utils/formatting";
+import {
+  formatDecimalNumber,
+  formatPercentage,
+  formatNumber,
+} from "../utils/formatting";
 import { translateApiError } from "../utils/apiErrorTranslation";
 
 type SortDirection = "asc" | "desc";
@@ -537,8 +541,8 @@ export default function SupplierScorecard({
               }}
             >
               {t("supplierScorecard.showingSuppliers", {
-                shown: sortedRows.length,
-                total: rows.length,
+                shown: formatNumber(sortedRows.length),
+                total: formatNumber(rows.length),
               })}
             </p>
           </div>
@@ -660,8 +664,8 @@ export default function SupplierScorecard({
           }}
         >
           {t("supplierScorecard.riskDataWarning", {
-            failed: riskFailures,
-            total: rows.length,
+            failed: formatNumber(riskFailures),
+            total: formatNumber(rows.length),
           })}
         </section>
       )}
@@ -828,7 +832,7 @@ export default function SupplierScorecard({
                       </td>
 
                       <td style={tableCellStyle}>
-                        {incidentCount == null ? t("supplierScorecard.unavailable") : incidentCount}
+                        {incidentCount == null ? t("supplierScorecard.unavailable") : formatNumber(incidentCount)}
                       </td>
                     </tr>
 
@@ -900,7 +904,7 @@ export default function SupplierScorecard({
               {t("supplierScorecard.pagination", {
                 page: validPage,
                 totalPages,
-                count: sortedRows.length,
+                count: formatNumber(sortedRows.length),
               })}
             </span>
 

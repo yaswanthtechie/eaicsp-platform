@@ -212,4 +212,36 @@ describe("exportDashboardPdf", () => {
       openSpy.mockRestore();
     }
   });
+
+  it("throws POPUP_BLOCKED when the Hindi PDF popup is blocked", async () => {
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+
+    try {
+      await i18n.changeLanguage("hi");
+
+      await expect(
+        exportDashboardPdf({
+          role: "ceo",
+          inventory,
+          productNames: {
+          "SKU-000001": "Kestrel Sticky Notes - Pack of 10 1",
+          },
+          warehouseNames: {
+          "WH-BLR-01": "Bangalore Warehouse",
+          },
+          suppliers,
+          shipments,
+          filters,
+          kpis,
+        }),
+      ).rejects.toMatchObject({
+        code: "POPUP_BLOCKED",
+      });
+
+      expect(openSpy).toHaveBeenCalledWith("", "_blank");
+    } finally {
+      await i18n.changeLanguage("en");
+      openSpy.mockRestore();
+    }
+  });
 });
