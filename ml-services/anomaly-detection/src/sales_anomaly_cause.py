@@ -44,6 +44,7 @@ import numpy as np
 import pandas as pd
 
 from . import config
+from . import explanation as explain_shape
 from .sales_anomaly_versions import detect
 from .stock_shrinkage import KEY, _prepare
 
@@ -123,7 +124,8 @@ def attach_cause(scores, on_hand, floor=None, window=None):
     """
     Return a copy of scores with the columns cause, on_hand_min and
     on_hand_used. Only DROP anomalies get a cause; every other row keeps an
-    empty cause, so spikes never have one.
+    empty cause, so spikes never have one. The cause is also put into the
+    day's explanation (context and summary; a stockout becomes the top factor).
     """
 
     out = scores.copy()
@@ -141,6 +143,16 @@ def attach_cause(scores, on_hand, floor=None, window=None):
         out.loc[i, "cause"] = cause
         out.loc[i, "on_hand_min"] = np.nan if lowest is None else float(lowest)
         out.loc[i, "on_hand_used"] = used
+
+        # The explanation says it too (R16-K10).
+        if "explanation" in out.columns and out.at[i, "explanation"]:
+            out.at[i, "explanation"] = explain_shape.with_cause(
+                out.at[i, "explanation"],
+                cause,
+                lowest,
+                config.STOCKOUT_ON_HAND_FLOOR if floor is None else floor,
+                config.STOCKOUT_WINDOW_DAYS if window is None else window,
+            )
 
     return out
 

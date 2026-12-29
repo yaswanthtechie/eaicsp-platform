@@ -59,6 +59,7 @@ import numpy as np
 import pandas as pd
 
 from . import config
+from . import explanation as explain_shape
 from .sales_anomaly import COLUMN_ALIASES, _score_series, normalize_columns
 from .sales_incident_events import CATEGORY_MAX_LENGTH
 
@@ -79,6 +80,7 @@ COLUMNS = [
     "rows_today",
     "rows_expected",
     "reason",
+    "explanation",
 ]
 
 CATEGORY_ALIASES = ("category", "product_category")
@@ -387,6 +389,12 @@ def _scope_records(data, scored, group, scope, settings):
         # Share of the group that moved: the flagged SKUs, or the rows lost.
         impact = max(record["share"], missing) if data_issue else record["share"]
         members = record["flagged"] or _silent_skus(data, group, name, day)
+        severity = _severity(impact, settings)
+        rows_expected = (
+            None
+            if math.isnan(record["rows_expected"])
+            else float(record["rows_expected"])
+        )
 
         records.append(
             {
@@ -395,19 +403,34 @@ def _scope_records(data, scored, group, scope, settings):
                 "category": name if scope == "category" else None,
                 "direction": direction,
                 "date": day,
-                "severity": _severity(impact, settings),
+                "severity": severity,
                 "classification": record["classification"],
                 "member_count": int(members),
                 "group_size": record["eligible"],
                 "share": record["share"] if record["eligible"] else None,
                 "impact": float(impact),
                 "rows_today": record["rows"],
-                "rows_expected": (
-                    None
-                    if math.isnan(record["rows_expected"])
-                    else float(record["rows_expected"])
-                ),
+                "rows_expected": rows_expected,
                 "reason": _describe(scope, name, direction, day, record),
+                # Why it fired (R16-K10), from the numbers above.
+                "explanation": explain_shape.dumps(
+                    explain_shape.systemic_day(
+                        scope=scope,
+                        warehouse=name if scope == "warehouse" else None,
+                        direction=direction,
+                        classification=record["classification"],
+                        severity=severity,
+                        flagged=record["flagged"],
+                        eligible=record["eligible"],
+                        share=record["share"],
+                        impact=impact,
+                        rows=record["rows"],
+                        rows_expected=rows_expected,
+                        judged=record["judged"],
+                        settings=settings,
+                        missing=missing,
+                    )
+                ),
             }
         )
 

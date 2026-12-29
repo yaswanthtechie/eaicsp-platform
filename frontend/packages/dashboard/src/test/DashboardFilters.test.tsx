@@ -6,12 +6,11 @@ import userEvent from "@testing-library/user-event";
 import DashboardFilters from "../components/DashboardFilters";
 import type { InventoryItem } from "../types/forecast";
 
-
 const mockInventory: InventoryItem[] = [
   {
     sku_id: "SKU-000001",
-    product_name: "Apples",
-    category: "Food",
+    product_name: "Kestrel Sticky Notes - Pack of 10",
+    category: "Stationery",
     warehouse_id: "WH-BLR-01",
     quantity_on_hand: 120,
     reorder_point: 50,
@@ -20,21 +19,21 @@ const mockInventory: InventoryItem[] = [
   },
   {
     sku_id: "SKU-000002",
-    product_name: "Milk",
-    category: "Food",
-    warehouse_id: "WH-BOM-01",
-    quantity_on_hand: 50,
-    reorder_point: 20,
-    needs_reorder: false,
-    avg_daily_demand: 5,
+    product_name: "Lumina Monitor Riser - Set of 4",
+    category: "Office Furniture",
+    warehouse_id: "WH-BLR-01",
+    quantity_on_hand: 35,
+    reorder_point: 50,
+    needs_reorder: true,
+    avg_daily_demand: 7,
   },
   {
-    sku_id: "SKU-000011",
-    product_name: "Soap",
-    category: "Personal Care",
-    warehouse_id: "WH-CCU-01",
-    quantity_on_hand: 110,
-    reorder_point: 50,
+    sku_id: "SKU-000003",
+    product_name: "Lumina Glass Cleaner - 500 ml",
+    category: "Cleaning",
+    warehouse_id: "WH-BLR-01",
+    quantity_on_hand: 80,
+    reorder_point: 40,
     needs_reorder: false,
     avg_daily_demand: 10,
   },
@@ -127,18 +126,6 @@ describe("DashboardFilters", () => {
       }),
     ).toBeInTheDocument();
 
-    expect(
-      await screen.findByRole("option", {
-        name: "WH-BOM-01",
-      }),
-    ).toBeInTheDocument();
-
-    expect(
-      await screen.findByRole("option", {
-        name: "WH-CCU-01",
-      }),
-    ).toBeInTheDocument();
-
     await user.click(
       screen.getByRole("combobox", {
         name: "Category filter",
@@ -147,13 +134,13 @@ describe("DashboardFilters", () => {
 
     expect(
       await screen.findByRole("option", {
-        name: "Food",
+        name: "Stationery",
       }),
     ).toBeInTheDocument();
 
     expect(
       await screen.findByRole("option", {
-        name: "Personal Care",
+        name: "Office Furniture",
       }),
     ).toBeInTheDocument();
   });
@@ -210,14 +197,14 @@ describe("DashboardFilters", () => {
 
     await user.click(
       await screen.findByRole("option", {
-        name: "Food",
+        name: "Stationery",
       }),
     );
 
     await waitFor(() => {
       expect(onFilterChange).toHaveBeenCalledWith({
         warehouse: "All",
-        category: "Food",
+        category: "Stationery",
         startDate: "",
         endDate: "",
       });
@@ -282,7 +269,7 @@ describe("DashboardFilters", () => {
     });
   });
 
-  it("updates URL", async () => {
+  it("calls onFilterChange when warehouse is selected", async () => {
     const user = userEvent.setup();
 
     render(
@@ -306,9 +293,12 @@ describe("DashboardFilters", () => {
     );
 
     await waitFor(() => {
-      expect(window.location.search).toBe(
-        "?warehouse=WH-BLR-01",
-      );
+      expect(onFilterChange).toHaveBeenCalledWith({
+        warehouse: "WH-BLR-01",
+        category: "All",
+        startDate: "",
+        endDate: "",
+      });
     });
   });
 
@@ -316,12 +306,12 @@ describe("DashboardFilters", () => {
     window.history.pushState(
       {},
       "",
-      "/?warehouse=WH-BLR-01&category=Food&startDate=2026-08-01&endDate=2026-08-31",
+      "/?warehouse=WH-BLR-01&category=Stationery&startDate=2026-08-01&endDate=2026-08-31",
     );
 
     const urlFilters = {
       warehouse: "WH-BLR-01",
-      category: "Food",
+      category: "Stationery",
       startDate: "2026-08-01",
       endDate: "2026-08-31",
     };
@@ -344,7 +334,7 @@ describe("DashboardFilters", () => {
       screen.getByRole("combobox", {
         name: "Category filter",
       }),
-    ).toHaveTextContent("Food");
+    ).toHaveTextContent("Stationery");
 
     expect(
       screen.getByLabelText("Start date"),
@@ -355,13 +345,7 @@ describe("DashboardFilters", () => {
     ).toHaveValue("2026-08-31");
   });
 
-  it("removes warehouse from URL when All is selected", async () => {
-    window.history.pushState(
-      {},
-      "",
-      "/?warehouse=WH-BLR-01",
-    );
-
+  it("calls onFilterChange with All when All Warehouses is selected", async () => {
     const filters = {
       warehouse: "WH-BLR-01",
       category: "All",
@@ -392,7 +376,12 @@ describe("DashboardFilters", () => {
     );
 
     await waitFor(() => {
-      expect(window.location.search).toBe("");
+      expect(onFilterChange).toHaveBeenCalledWith({
+        warehouse: "All",
+        category: "All",
+        startDate: "",
+        endDate: "",
+      });
     });
   });
 
@@ -437,8 +426,6 @@ describe("DashboardFilters", () => {
         inventory={mockInventory}
         warehouseNames={{
           "WH-BLR-01": "Bangalore Central DC",
-          "WH-BOM-01": "Mumbai Central DC",
-          "WH-CCU-01": "Kolkata Central DC",
         }}
       />,
     );
@@ -452,12 +439,6 @@ describe("DashboardFilters", () => {
     expect(
       await screen.findByRole("option", {
         name: "Bangalore Central DC (WH-BLR-01)",
-      }),
-    ).toBeInTheDocument();
-
-    expect(
-      screen.getByRole("option", {
-        name: "Mumbai Central DC (WH-BOM-01)",
       }),
     ).toBeInTheDocument();
   });

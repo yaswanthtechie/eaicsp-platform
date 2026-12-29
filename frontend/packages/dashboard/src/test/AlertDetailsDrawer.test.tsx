@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, beforeEach } from "vitest";
 import { axe } from "vitest-axe";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -88,6 +88,9 @@ function openAlert(alert: AlertMessage) {
 }
 
 describe("C6 - Alert Details Drawer", () => {
+  beforeEach(() => {
+    window.history.replaceState({}, "", window.location.pathname);
+  });
   // 1. Inventory stock event
   it("displays inventory stock details", () => {
     const alert = getMockAlert("inventory.stock.low");

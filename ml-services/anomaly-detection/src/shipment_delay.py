@@ -45,6 +45,7 @@ import pandas as pd
 import sqlalchemy as sa
 
 from . import config
+from . import explanation as explain_shape
 
 log = logging.getLogger("shipment_delay")
 
@@ -72,6 +73,7 @@ FLAG_COLUMNS = [
     "excess_days",
     "score",
     "severity",
+    "explanation",
 ]
 
 REQUIRED_COLUMNS = (
@@ -450,6 +452,12 @@ def detect_delays(shipments, settings=None):
                         "origin_city": key[0] if scope == "lane" else None,
                         "warehouse": key[1] if scope == "lane" else None,
                         **found,
+                        # Why it fired (R16-K10), from the numbers above.
+                        "explanation": explain_shape.dumps(
+                            explain_shape.shipment_week(
+                                {"scope": scope, **found}, settings
+                            )
+                        ),
                     }
                 )
 
@@ -517,7 +525,14 @@ def incident_anomalies(flags):
     """
 
     frame = flags[
-        ["carrier", "origin_city", "warehouse", "week_start", "severity"]
+        [
+            "carrier",
+            "origin_city",
+            "warehouse",
+            "week_start",
+            "severity",
+            "explanation",
+        ]
     ].copy()
     frame = frame.rename(columns={"week_start": "date"})
     frame["direction"] = TYPE

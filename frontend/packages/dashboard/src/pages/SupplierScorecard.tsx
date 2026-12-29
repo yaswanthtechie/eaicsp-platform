@@ -23,15 +23,16 @@ import {
 import OfflineBanner from "../components/OfflineBanner";
 
 import { colors, radius, space } from "../tokens";
+import {
+  DEFAULT_SUPPLIER_URL_STATE,
+  parseSupplierUrlState,
+  updateSupplierUrl,
+  type SupplierSortKey,
+} from "../utils/dashboardUrlState";
 
 type SortDirection = "asc" | "desc";
 
-type SortKey =
-  | "supplier_name"
-  | "score"
-  | "tier"
-  | "on_time_delivery_percent"
-  | "incident_count";
+type SortKey = SupplierSortKey;
 
 interface SortConfig {
   key: SortKey;
@@ -154,6 +155,11 @@ export default function SupplierScorecard({
   onAuthSessionRefreshed,
   onLogout,
 }: SupplierScorecardProps) {
+
+  const initialUrlState = useMemo(
+    () => parseSupplierUrlState(window.location.search),
+    [],
+  );
   const [rows, setRows] = useState<SupplierScorecardRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -162,16 +168,36 @@ export default function SupplierScorecard({
   const [showingCachedData, setShowingCachedData] = useState(false);
   const isOnline = useOnlineStatus();
 
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(initialUrlState.search);
 
-  const [expandedSupplier, setExpandedSupplier] = useState<string | null>(null);
+  const [expandedSupplier, setExpandedSupplier] = useState<string | null>(initialUrlState.supplier || null);
 
   const [sortConfig, setSortConfig] = useState<SortConfig>({
-    key: "score",
-    direction: "desc",
+    key: initialUrlState.sort,
+    direction: initialUrlState.direction,
   });
 
-  const [currentPage, setCurrentPage] = useState(1);
+  const [currentPage, setCurrentPage] = useState(initialUrlState.page);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const urlState = parseSupplierUrlState(window.location.search);
+
+      setSearchQuery(urlState.search);
+      setSortConfig({
+        key: urlState.sort,
+        direction: urlState.direction,
+      });
+      setExpandedSupplier(urlState.supplier || null);
+      setCurrentPage(urlState.page);
+    };
+
+    window.addEventListener("popstate", handlePopState);
+
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -183,8 +209,6 @@ export default function SupplierScorecard({
       setRows(data);
       setSavedAt(new Date().toISOString());
       setShowingCachedData(false);
-      setCurrentPage(1);
-      setExpandedSupplier(null);
     } catch (err) {
       if (shouldUseSnapshot(err)) {
         const snapshot = getSupplierScorecardSnapshot();
@@ -356,46 +380,73 @@ export default function SupplierScorecard({
     });
   }, [filteredRows, sortConfig]);
 
+  const validExpandedSupplier =
+    expandedSupplier &&
+    rows.some((row) => row.supplier_id === expandedSupplier)
+      ? expandedSupplier
+      : null;
+
   const riskFailures = rows.filter((row) => row.risk_error).length;
 
   const totalPages = Math.max(1, Math.ceil(sortedRows.length / PAGE_SIZE));
 
+  const validPage = Math.min(currentPage, totalPages);
+
   const paginatedRows = useMemo(() => {
-    const startIndex = (currentPage - 1) * PAGE_SIZE;
+    const startIndex = (validPage - 1) * PAGE_SIZE;
 
     return sortedRows.slice(startIndex, startIndex + PAGE_SIZE);
-  }, [sortedRows, currentPage]);
+  }, [sortedRows, validPage]);
 
   const handleSort = (key: SortKey) => {
-    setSortConfig((current) => {
-      if (current.key === key) {
-        return {
-          key,
-          direction: current.direction === "asc" ? "desc" : "asc",
-        };
-      }
+    const nextSortConfig: SortConfig =
+      sortConfig.key === key
+        ? {
+            key,
+            direction: sortConfig.direction === "asc" ? "desc" : "asc",
+          }
+        : {
+            key,
+            direction: key === "score" ? "desc" : "asc",
+          };
 
-      return {
-        key,
-        direction: key === "score" ? "desc" : "asc",
-      };
-    });
-
+    setSortConfig(nextSortConfig);
     setCurrentPage(1);
+
+    updateSupplierUrl({
+      sort: nextSortConfig.key,
+      direction: nextSortConfig.direction,
+      page: DEFAULT_SUPPLIER_URL_STATE.page,
+    });
   };
 
   const handleSearch = (value: string) => {
     setSearchQuery(value);
     setCurrentPage(1);
     setExpandedSupplier(null);
+
+    updateSupplierUrl(
+      {
+        search: value.trim(),
+        page: DEFAULT_SUPPLIER_URL_STATE.page,
+        supplier: "",
+      },
+      "replace",
+    );
   };
 
   const handlePreviousPage = () => {
-    setCurrentPage((page) => Math.max(1, page - 1));
+    const nextPage = Math.max(1, validPage - 1);
+
+    setCurrentPage(nextPage);
+    updateSupplierUrl({ page: nextPage});
   };
 
   const handleNextPage = () => {
-    setCurrentPage((page) => Math.min(totalPages, page + 1));
+    const nextPage = Math.min(totalPages, validPage + 1);
+
+    setCurrentPage(nextPage);
+    updateSupplierUrl({ page: nextPage});
   };
 
   return (
@@ -659,7 +710,7 @@ export default function SupplierScorecard({
 
             <tbody>
               {paginatedRows.map((row) => {
-                const isExpanded = expandedSupplier === row.supplier_id;
+                const isExpanded = validExpandedSupplier === row.supplier_id;
 
                 const tier = row.risk?.tier;
                 const incidentCount = getIncidentCount(row);
@@ -672,11 +723,14 @@ export default function SupplierScorecard({
                           type="button"
                           aria-expanded={isExpanded}
                           aria-label={`${isExpanded ? "Hide" : "Show"} risk reasons for ${row.supplier_name}`}
-                          onClick={() =>
-                            setExpandedSupplier(
-                              isExpanded ? null : row.supplier_id,
-                            )
-                          }
+                          onClick={() => {
+                            const nextSupplier = isExpanded ? "" : row.supplier_id;
+                              setExpandedSupplier(nextSupplier || null);
+
+                              updateSupplierUrl({
+                                supplier: nextSupplier,
+                              });
+                          }}
                           style={{
                             background: "transparent",
                             border: "none",
@@ -796,7 +850,7 @@ export default function SupplierScorecard({
                 fontSize: 13,
               }}
             >
-              Page {currentPage} of {totalPages} · {sortedRows.length} suppliers
+              Page {validPage} of {totalPages} · {sortedRows.length} suppliers
             </span>
 
             <div
@@ -807,12 +861,12 @@ export default function SupplierScorecard({
             >
               <button
                 type="button"
-                disabled={currentPage === 1}
+                disabled={validPage === 1}
                 onClick={handlePreviousPage}
                 style={{
                   ...buttonStyle,
-                  opacity: currentPage === 1 ? 0.5 : 1,
-                  cursor: currentPage === 1 ? "not-allowed" : "pointer",
+                  opacity: validPage === 1 ? 0.5 : 1,
+                  cursor: validPage === 1 ? "not-allowed" : "pointer",
                 }}
               >
                 Previous
@@ -820,12 +874,12 @@ export default function SupplierScorecard({
 
               <button
                 type="button"
-                disabled={currentPage >= totalPages}
+                disabled={validPage >= totalPages}
                 onClick={handleNextPage}
                 style={{
                   ...buttonStyle,
-                  opacity: currentPage >= totalPages ? 0.5 : 1,
-                  cursor: currentPage >= totalPages ? "not-allowed" : "pointer",
+                  opacity: validPage >= totalPages ? 0.5 : 1,
+                  cursor: validPage >= totalPages ? "not-allowed" : "pointer",
                 }}
               >
                 Next

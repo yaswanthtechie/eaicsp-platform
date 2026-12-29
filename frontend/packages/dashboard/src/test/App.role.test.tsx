@@ -5,6 +5,7 @@ import { axe } from "vitest-axe";
 import type { WebSocketMessage } from "../types/forecast";
 import { snapshotStorageKey } from "../utils/kpiSnapshot";
 import { MemoryRouter } from "react-router-dom";
+Element.prototype.scrollIntoView = vi.fn();
 
 vi.mock("../api/dashboardGraphql", () => ({
   useDashboardData: vi.fn(),
@@ -289,6 +290,53 @@ describe("App role-based views", () => {
     const warehouseSelect = await screen.findByLabelText("Warehouse filter");
     expect(warehouseSelect).not.toBeDisabled();
   });
+});
+
+it("preserves shared warehouse and category filters before inventory loads", () => {
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  localStorage.clear();
+  ws.connected = true;
+
+  const sharedUrl =
+    "/?role=ceo&warehouse=WH-BLR-01&category=Food";
+
+  window.history.replaceState({}, "", sharedUrl);
+
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+
+  localStorage.setItem(
+    snapshotStorageKey("ceo"),
+    JSON.stringify({
+      kpis: [
+        { title: "SKUs", value: 7 },
+        { title: "Low Stock", value: 3 },
+      ],
+      savedAt: "2026-10-01T10:42:00.000Z",
+    }),
+  );
+
+  mockQuery({
+    error: new Error("Failed to fetch") as never,
+  });
+
+  render(
+    <MemoryRouter initialEntries={[sharedUrl]}>
+      <App />
+    </MemoryRouter>,
+  );
+
+  expect(screen.getByText(/Offline, data from/)).toBeInTheDocument();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /Low Stock\s*3/ }),
+  );
+
+  const params = new URLSearchParams(window.location.search);
+
+  expect(params.get("warehouse")).toBe("WH-BLR-01");
+  expect(params.get("category")).toBe("Food");
+  expect(params.get("lowStock")).toBe("true");
 });
 
 describe("App KPIs and offline snapshot", () => {

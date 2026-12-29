@@ -19,6 +19,10 @@ import {
   ALERT_ANNOUNCE_CLEAR_MS,
   ALERT_ANNOUNCE_THROTTLE_MS,
 } from "../config/alerts";
+import {
+  parseAlertUrlState,
+  updateAlertUrl,
+} from "../utils/dashboardUrlState";
 
 interface AlertsPanelProps {
   alerts: AlertMessage[];
@@ -588,10 +592,32 @@ function AlertsPanelBody({
   warehouseNames = EMPTY_NAMES,
 }: AlertsPanelProps) {
   const [severityFilter, setSeverityFilter] = useState<
-    "all" | "critical" | "warning" | "info"
-  >("all");
+  "all" | "critical" | "warning" | "info"
+>(() => parseAlertUrlState(window.location.search).alertSeverity);
 
-  const [selectedAlert, setSelectedAlert] = useState<AlertMessage | null>(null);
+  const [selectedAlertId, setSelectedAlertId] = useState(
+    () => parseAlertUrlState(window.location.search).alert,
+  );
+
+  const selectedAlert =
+    alerts.find((alert) => alert.id === selectedAlertId) ?? null;
+
+  const hasUnknownAlert =
+    selectedAlertId !== "" && selectedAlert === null;
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const urlState = parseAlertUrlState(window.location.search);
+      setSelectedAlertId(urlState.alert);
+      setSeverityFilter(urlState.alertSeverity);
+    };
+
+    window.addEventListener("popstate", handlePopState);
+
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, []);
   const alertTriggerRef = useRef<HTMLElement | null>(null);
   const alertListContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -722,11 +748,13 @@ function AlertsPanelBody({
 
   const openAlert = useCallback((alert: AlertMessage, trigger: HTMLElement) => {
     alertTriggerRef.current = trigger;
-    setSelectedAlert(alert);
+    setSelectedAlertId(alert.id);
+    updateAlertUrl({ alert: alert.id });
   }, []);
 
   const closeAlert = useCallback(() => {
-    setSelectedAlert(null);
+    setSelectedAlertId("");
+    updateAlertUrl({ alert: "" }, "replace");
 
     requestAnimationFrame(() => {
       if (alertTriggerRef.current?.isConnected) {
@@ -839,6 +867,23 @@ function AlertsPanelBody({
             </button>
           )}
         </div>
+      ) : hasUnknownAlert ? (
+        <div
+          role="alert"
+          style={{
+            background: colors.surface,
+            padding: space.md,
+            borderRadius: radius.md,
+            border: `1px solid ${colors.warning}`,
+          }}
+        >
+          <h2 style={{ color: colors.text, margin: 0 }}>
+            Alert not found.
+          </h2>
+          <p style={{ color: colors.textMuted }}>
+            The requested alert is unavailable or no longer exists.
+          </p>
+        </div>
       ) : alerts.length === 0 ? (
         <div
           style={{
@@ -939,7 +984,10 @@ function AlertsPanelBody({
                     <button
                       key={filter}
                       type="button"
-                      onClick={() => setSeverityFilter(filter)}
+                      onClick={() => {
+                        setSeverityFilter(filter);
+                        updateAlertUrl({ alertSeverity: filter }, "push");
+                      }}
                       aria-pressed={severityFilter === filter}
                       style={{
                         padding: `${space.xs}px ${space.md}px`,

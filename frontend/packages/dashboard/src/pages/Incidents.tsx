@@ -4,6 +4,11 @@ import { Link } from "react-router-dom";
 import type { Incident } from "../types/incident";
 import { formatProductLabel, formatWarehouseLabel } from "../api/inventory";
 import { colors, radius, space } from "../tokens";
+import {
+  parseIncidentUrlState,
+  updateIncidentUrl,
+  type IncidentSort,
+} from "../utils/dashboardUrlState";
 
 interface IncidentsProps {
   incidents: Incident[];
@@ -82,15 +87,81 @@ export default function Incidents({
   productNames,
   warehouseNames,
 }: IncidentsProps) {
-  const [stateFilter, setStateFilter] = useState<StateFilter>("all");
-  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("all");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [initialUrlState] = useState(() =>
+    parseIncidentUrlState(window.location.search),
+  );
+  const [stateFilter, setStateFilter] = useState<StateFilter>(
+    initialUrlState.state,
+  );
+  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>(
+    initialUrlState.severity,
+  );
+
+  const [warehouseFilter, setWarehouseFilter] = useState(
+    initialUrlState.warehouse || "All",
+  );
+  const [startDate, setStartDate] = useState(initialUrlState.startDate || "");
+  const [endDate, setEndDate] = useState(initialUrlState.endDate || "");
+
+  const [searchQuery, setSearchQuery] = useState(initialUrlState.search);
   const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(
-    null,
+    initialUrlState.incident || null,
+  );
+  const [sortOrder, setSortOrder] = useState<IncidentSort>(
+    initialUrlState.sort,
   );
 
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    function handlePopState() {
+      const urlState = parseIncidentUrlState(window.location.search);
+
+      setStateFilter(urlState.state);
+      setSeverityFilter(urlState.severity);
+      setWarehouseFilter(urlState.warehouse || "All");
+      setStartDate(urlState.startDate || "");
+      setEndDate(urlState.endDate || "");
+      setSearchQuery(urlState.search);
+      setSortOrder(urlState.sort);
+      setSelectedIncidentId(urlState.incident || null);
+    }
+
+    window.addEventListener("popstate", handlePopState);
+
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, []);
+
+  function updateIncidentFilters(update: {
+    state?: StateFilter;
+    severity?: SeverityFilter;
+    warehouse?: string;
+    startDate?: string;
+    endDate?: string;
+    sort?: IncidentSort;
+  }) {
+    updateIncidentUrl(update, "push");
+
+    if (update.state !== undefined) setStateFilter(update.state);
+    if (update.severity !== undefined) setSeverityFilter(update.severity);
+    if (update.warehouse !== undefined) setWarehouseFilter(update.warehouse);
+    if (update.startDate !== undefined) setStartDate(update.startDate);
+    if (update.endDate !== undefined) setEndDate(update.endDate);
+    if (update.sort !== undefined) setSortOrder(update.sort);
+  }
+
+  function openIncident(incidentId: string) {
+    updateIncidentUrl({ incident: incidentId }, "push");
+    setSelectedIncidentId(incidentId);
+  }
+
+  function closeIncident() {
+    updateIncidentUrl({ incident: "" }, "replace");
+    setSelectedIncidentId(null);
+  }
 
   const selectedIncident =
     incidents.find((incident) => incident.incident_id === selectedIncidentId) ??
@@ -119,6 +190,7 @@ export default function Incidents({
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        updateIncidentUrl({ incident: "" }, "replace");
         setSelectedIncidentId(null);
         return;
       }
@@ -168,6 +240,15 @@ export default function Incidents({
     const matchesSeverity =
       severityFilter === "all" || incident.severity === severityFilter;
 
+    const matchesWarehouse =
+      warehouseFilter === "All" || incident.warehouse_id === warehouseFilter;
+
+    const incidentDate = incident.first_seen.slice(0, 10);
+
+    const matchesStartDate = !startDate || incidentDate >= startDate;
+
+    const matchesEndDate = !endDate || incidentDate <= endDate;
+
     const matchesSearch =
       !query ||
       incident.incident_id.toLowerCase().includes(query) ||
@@ -184,24 +265,46 @@ export default function Incidents({
             .includes(query)
         : false);
 
-    return matchesState && matchesSeverity && matchesSearch;
+    return (
+      matchesState &&
+      matchesSeverity &&
+      matchesWarehouse &&
+      matchesStartDate &&
+      matchesEndDate &&
+      matchesSearch
+    );
   });
 
-  const stateOrder: Record<string, number> = {
-    open: 0,
-    updated: 1,
-    resolved: 2,
+  const severityOrder: Record<string, number> = {
+    high: 0,
+    medium: 1,
+    low: 2,
   };
 
   const sortedIncidents = [...filteredIncidents].sort((a, b) => {
-    const aOrder = stateOrder[a.state] ?? 3;
-    const bOrder = stateOrder[b.state] ?? 3;
+    if (a.state === "resolved" && b.state !== "resolved") return 1;
+    if (a.state !== "resolved" && b.state === "resolved") return -1;
 
-    if (aOrder !== bOrder) {
-      return aOrder - bOrder;
+    switch (sortOrder) {
+      case "lastSeen-asc":
+        return a.last_seen.localeCompare(b.last_seen);
+
+      case "lastSeen-desc":
+        return b.last_seen.localeCompare(a.last_seen);
+
+      case "severity-asc":
+        return (
+          (severityOrder[a.severity] ?? 3) - (severityOrder[b.severity] ?? 3)
+        );
+
+      case "severity-desc":
+        return (
+          (severityOrder[b.severity] ?? 3) - (severityOrder[a.severity] ?? 3)
+        );
+
+      default:
+        return 0;
     }
-
-    return b.last_seen.localeCompare(a.last_seen);
   });
 
   const selectStyle: CSSProperties = {
@@ -388,7 +491,11 @@ export default function Incidents({
           <input
             type="text"
             value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
+            onChange={(event) => {
+              const value = event.target.value.slice(0, 200);
+              setSearchQuery(value);
+              updateIncidentUrl({ search: value }, "replace");
+            }}
             placeholder="Search incidents..."
             style={{
               ...selectStyle,
@@ -412,7 +519,9 @@ export default function Incidents({
           <select
             value={stateFilter}
             onChange={(event) =>
-              setStateFilter(event.target.value as StateFilter)
+              updateIncidentFilters({
+                state: event.target.value as StateFilter,
+              })
             }
             style={selectStyle}
           >
@@ -437,7 +546,9 @@ export default function Incidents({
           <select
             value={severityFilter}
             onChange={(event) =>
-              setSeverityFilter(event.target.value as SeverityFilter)
+              updateIncidentFilters({
+                severity: event.target.value as SeverityFilter,
+              })
             }
             style={selectStyle}
           >
@@ -445,6 +556,94 @@ export default function Incidents({
             <option value="high">High</option>
             <option value="medium">Medium</option>
             <option value="low">Low</option>
+          </select>
+        </label>
+        <label>
+          <span
+            style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}
+          >
+            Warehouse
+          </span>
+          <select
+            value={warehouseFilter}
+            onChange={(event) =>
+              updateIncidentFilters({ warehouse: event.target.value })
+            }
+            style={selectStyle}
+          >
+            <option value="All">All warehouses</option>
+            {[
+              ...new Set(
+                incidents
+                  .map((incident) => incident.warehouse_id)
+                  .filter(
+                    (warehouseId): warehouseId is string =>
+                      typeof warehouseId === "string" && warehouseId.length > 0,
+                  ),
+              ),
+            ]
+              .sort()
+              .map((warehouseId) => (
+                <option key={warehouseId} value={warehouseId}>
+                  {formatWarehouseLabel(warehouseId, warehouseNames)}
+                </option>
+              ))}
+          </select>
+        </label>
+
+        <label>
+          <span
+            style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}
+          >
+            Start date
+          </span>
+          <input
+            type="date"
+            value={startDate}
+            max={endDate || undefined}
+            onChange={(event) =>
+              updateIncidentFilters({ startDate: event.target.value })
+            }
+            style={selectStyle}
+          />
+        </label>
+
+        <label>
+          <span
+            style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}
+          >
+            End date
+          </span>
+          <input
+            type="date"
+            value={endDate}
+            min={startDate || undefined}
+            onChange={(event) =>
+              updateIncidentFilters({ endDate: event.target.value })
+            }
+            style={selectStyle}
+          />
+        </label>
+
+        <label>
+          <span
+            style={{ display: "block", marginBottom: space.xs, fontSize: 13 }}
+          >
+            Sort by
+          </span>
+          <select
+            value={sortOrder}
+            onChange={(event) =>
+              updateIncidentFilters({
+                sort: event.target.value as IncidentSort,
+              })
+            }
+            style={selectStyle}
+          >
+            <option value="lastSeen-desc">Latest first</option>
+            <option value="lastSeen-asc">Oldest first</option>
+            <option value="severity-desc">Highest severity first</option>
+            <option value="severity-asc">Lowest severity first</option>
           </select>
         </label>
       </section>
@@ -491,7 +690,7 @@ export default function Incidents({
                 <td style={bodyCellStyle}>
                   <button
                     type="button"
-                    onClick={() => setSelectedIncidentId(incident.incident_id)}
+                    onClick={() => openIncident(incident.incident_id)}
                     style={{
                       background: "transparent",
                       border: 0,
@@ -515,7 +714,10 @@ export default function Incidents({
                 </td>
                 <td style={bodyCellStyle}>
                   {incident.warehouse_id
-                    ? formatWarehouseLabel(incident.warehouse_id, warehouseNames)
+                    ? formatWarehouseLabel(
+                        incident.warehouse_id,
+                        warehouseNames,
+                      )
                     : "—"}
                   <span
                     style={{
@@ -617,7 +819,7 @@ export default function Incidents({
               <button
                 ref={closeButtonRef}
                 type="button"
-                onClick={() => setSelectedIncidentId(null)}
+                onClick={closeIncident}
                 aria-label="Close incident details"
                 style={{
                   background: colors.surface,
@@ -689,6 +891,28 @@ export default function Incidents({
               ))}
             </dl>
           </aside>
+        </div>
+      )}
+      {selectedIncidentId && !selectedIncident && incidents.length > 0 && (
+        <div
+          role="alert"
+          style={{
+            position: "fixed",
+            right: space.lg,
+            bottom: space.lg,
+            zIndex: 1100,
+            background: colors.surface,
+            color: colors.text,
+            border: `1px solid ${colors.border}`,
+            borderRadius: radius.md,
+            padding: space.lg,
+          }}
+        >
+          <p>Incident "{selectedIncidentId}" was not found.</p>
+
+          <button type="button" onClick={closeIncident}>
+            Close
+          </button>
         </div>
       )}
     </main>

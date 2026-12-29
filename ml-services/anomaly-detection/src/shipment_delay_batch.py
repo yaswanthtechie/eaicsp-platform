@@ -86,6 +86,7 @@ def run(
                 dry_run=dry_run,
                 settings=sales_incidents.shipment_settings(),
                 family=sales_incidents.SHIPMENT,
+                require_explanation=True,
             )
         except Exception as error:
             log.exception("Incident tracking failed.")

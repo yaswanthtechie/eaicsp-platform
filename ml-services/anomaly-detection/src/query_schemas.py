@@ -46,7 +46,44 @@ class ShrinkageNumbers(BaseModel):
     actual_on_hand: int | None = None
 
 
-class AnomalyItem(Subject, ShrinkageNumbers):
+class ExplanationDeviation(BaseModel):
+    value: float
+    unit: Literal["z", "pct"]
+
+
+class ExplanationThreshold(BaseModel):
+    metric: str
+    value: float
+
+
+class ExplanationFactor(BaseModel):
+    name: str
+    contribution: float
+
+
+class Explanation(BaseModel):
+    """Why an anomaly fired (R16-K10): what was expected, what was seen, by how
+    much, the limit that was crossed, what the detector used and the biggest
+    factors, with a one-line summary. deviation is a z-score (unit z) or a
+    percent above (+) or below (-) the expected value (unit pct). null on
+    anomalies stored before R16-K10."""
+
+    expected: float
+    observed: float
+    deviation: ExplanationDeviation
+    threshold_used: ExplanationThreshold
+    context: dict[str, str | float | int | bool | None]
+    top_factors: list[ExplanationFactor]
+    summary: str
+
+
+class WithExplanation(BaseModel):
+    """For an incident: the explanation of its latest day."""
+
+    explanation: Explanation | None = None
+
+
+class AnomalyItem(Subject, ShrinkageNumbers, WithExplanation):
     """One stored anomaly day. A SKU anomaly day that a systemic incident covers
     has its id in systemic_incident_id; a day of a systemic incident has
     member_count, classification and reason."""
@@ -68,7 +105,7 @@ class AnomalyPage(BaseModel):
     offset: int
 
 
-class IncidentItem(Subject, ShrinkageNumbers):
+class IncidentItem(Subject, ShrinkageNumbers, WithExplanation):
     incident_id: str
     state: IncidentState
     severity: Severity
@@ -89,7 +126,7 @@ class IncidentPage(BaseModel):
     offset: int
 
 
-class IncidentDay(ShrinkageNumbers):
+class IncidentDay(ShrinkageNumbers, WithExplanation):
     anomaly_id: str
     day: date
     severity: Severity

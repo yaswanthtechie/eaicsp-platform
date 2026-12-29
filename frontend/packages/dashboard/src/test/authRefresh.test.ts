@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   getAuthSession,
+  getUserIdentifierFromToken,
   refreshAuthSession,
   saveAuthSession,
 } from "../api/auth";
@@ -23,6 +24,51 @@ function mockRefreshResponse() {
       ),
   );
 }
+
+describe("getUserIdentifierFromToken", () => {
+  it("returns user_id instead of the subject from the JWT", () => {
+    const payload = btoa(
+      JSON.stringify({
+        role: "ceo",
+        exp: 4102444800,
+        sub: "user@example.com",
+        user_id: "user-123",
+      }),
+    );
+    const token = `header.${payload}.signature`;
+
+    expect(getUserIdentifierFromToken(token)).toBe("user-123");
+  });
+
+  it("falls back to user_uuid when user_id is missing", () => {
+    const payload = btoa(
+      JSON.stringify({
+        role: "ceo",
+        exp: 4102444800,
+        sub: "user@example.com",
+        user_uuid: "uuid-123",
+      }),
+    );
+    const token = `header.${payload}.signature`;
+
+    expect(getUserIdentifierFromToken(token)).toBe("uuid-123");
+  });
+
+  it("returns null when user_id and user_uuid are missing", () => {
+    const payload = btoa(
+      JSON.stringify({
+        role: "ceo",
+        exp: 4102444800,
+        sub: "user@example.com",
+        username: "user",
+        email: "user@example.com",
+      }),
+    );
+    const token = `header.${payload}.signature`;
+
+    expect(getUserIdentifierFromToken(token)).toBeNull();
+  });
+});
 
 describe("refreshAuthSession", () => {
   afterEach(() => {

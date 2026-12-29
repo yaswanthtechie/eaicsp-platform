@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, beforeEach } from "vitest";
 import Incidents from "../pages/Incidents";
 import type { Incident } from "../types/incident";
 
@@ -32,6 +32,10 @@ function renderIncidents(incidents: Incident[]) {
     </MemoryRouter>,
   );
 }
+
+beforeEach(() => {
+  window.history.replaceState({}, "", "/");
+});
 
 describe("Incidents page", () => {
   it("displays a new incident", () => {

@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from . import config
+from . import explanation as explain_shape
 from .feedback_store import SALES_TYPES
 from .product_classes import UNKNOWN
 from .sales_anomaly import run_starts
@@ -271,8 +272,25 @@ def apply_thresholds(scores, thresholds, classes):
 
         out.loc[quiet, "is_anomaly"] = False
 
-        for column in ("severity", "direction", "reason"):
-            out.loc[quiet, column] = ""
+        # A day that stays flagged was flagged under the tuned threshold too:
+        # say so in its explanation (R16-K10).
+        if "explanation" in out.columns:
+            for i in out.index[of_class & out["is_anomaly"].astype(bool) & ~quiet]:
+                if not out.at[i, "explanation"]:
+                    continue
+
+                spike = out.at[i, "direction"] == "spike"
+                tuned = z_spike if spike else drop_low
+                default = defaults["z_spike"] if spike else defaults["drop_low"]
+
+                if tuned != default:
+                    out.at[i, "explanation"] = explain_shape.with_threshold(
+                        out.at[i, "explanation"], tuned, "tuned"
+                    )
+
+        for column in ("severity", "direction", "reason", "explanation"):
+            if column in out.columns:
+                out.loc[quiet, column] = ""
 
     out["run_start"] = False
 
