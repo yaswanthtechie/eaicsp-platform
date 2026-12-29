@@ -1,0 +1,35 @@
+defaults:
+  max_quarantine_share: 0.05
+  max_examples: 10
+  date_formats:
+    - "%Y-%m-%d"
+  pii_salt_env: "PII_MASK_SALT"
+  client_ingest_rules_path: "client_ingest_rules.yaml"
+
+canonical_id_columns:
+  sku_id: "SKU"
+  warehouse_id: "WH"
+  supplier_id: "SUP"
+  po_id: "PO"
+
+pii_allowed_columns:
+  - contact_email
+  - email
+  - phone
+  - contact_phone
+
+free_text_columns:
+  - description
+  - notes
+  - comments
+  - incident_description
+  - remarks
+
+entities:
+  purchase_order_history:
+    max_quarantine_share: 0.05
+    max_examples: 15
+  carriers:
+    max_quarantine_share: 0.20
+  warehouse_master:
+    max_quarantine_share: 0.30
