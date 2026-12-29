@@ -87,6 +87,11 @@ export default function AnalyticsKpiPanel({
   const isOnline = useOnlineStatus();
   const wasOffline = useRef(false);
   const hasKpisRef = useRef(false);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const loadKpis = useCallback(
     async (refresh = false) => {
@@ -94,7 +99,6 @@ export default function AnalyticsKpiPanel({
         setIsLoading(true);
         setState(null);
         setErrorMessage("");
-        setShowingSnapshot(false);
       }
 
       try {
@@ -111,24 +115,27 @@ export default function AnalyticsKpiPanel({
           saveAnalyticsKpiSnapshot(data);
         }
       } catch (error: unknown) {
-        setErrorMessage(
-          translateApiError(error, t, "analyticsKpi.loadError"),
-        );
-        setState("error");
 
         if (!hasKpisRef.current) {
+          setErrorMessage(
+            translateApiError(error, tRef.current, "analyticsKpi.loadError"),
+          );
+          setState("error");
+
           const snapshot = readAnalyticsKpiSnapshot();
 
           setKpis(snapshot?.kpis ?? null);
           hasKpisRef.current = Boolean(snapshot?.kpis.length);
           setLastRefreshedAt(snapshot?.savedAt ?? null);
           setShowingSnapshot(snapshot !== null && snapshot.kpis.length > 0);
+        } else {
+          setState(null);
         }
       } finally {
         setIsLoading(false);
       }
     },
-    [filters, t],
+    [filters],
   );
 
   useEffect(() => {
@@ -164,18 +171,20 @@ export default function AnalyticsKpiPanel({
       } catch (error: unknown) {
         if (cancelled) return;
 
-        setErrorMessage(
-          translateApiError(error, t, "analyticsKpi.loadError"),
-        );
-        setState("error");
-
         if (!hasKpisRef.current) {
+          setErrorMessage(
+            translateApiError(error, tRef.current, "analyticsKpi.loadError"),
+          );
+          setState("error");
+
           const snapshot = readAnalyticsKpiSnapshot();
 
           setKpis(snapshot?.kpis ?? null);
           hasKpisRef.current = Boolean(snapshot?.kpis.length);
           setLastRefreshedAt(snapshot?.savedAt ?? null);
           setShowingSnapshot(snapshot !== null && snapshot.kpis.length > 0);
+        } else {
+          setState(null);
         }
       } finally {
         if (!cancelled) {
@@ -189,7 +198,7 @@ export default function AnalyticsKpiPanel({
     return () => {
       cancelled = true;
     };
-  }, [filters, t]);
+  }, [filters]);
 
   const hasKpis = kpis !== null && kpis.length > 0;
 
@@ -270,7 +279,7 @@ export default function AnalyticsKpiPanel({
         </div>
       )}
 
-      {state === "error" && (
+      {state === "error" && !hasKpis && (
         <div
           role="alert"
           style={{

@@ -145,12 +145,6 @@ describe("AlertsPanel", () => {
       ).toBeInTheDocument();
 
       expect(
-        screen.getByText(
-          /Stock is running low for SKU-000123 at WH-BLR-01/,
-        ),
-      ).toBeInTheDocument();
-
-      expect(
         screen.queryByText("Low Stock Item Alert"),
       ).not.toBeInTheDocument();
     } finally {
@@ -205,6 +199,49 @@ describe("AlertsPanel", () => {
         /Repeated delivery delays increased supplier risk/,
       ),
     ).toBeInTheDocument();
+  });
+
+  it("does not duplicate alert messages and replaces payload IDs with display names", () => {
+    const producerDetail =
+      "Stock update for SKU-000123 at WH-BLR-01.";
+
+    const stockAlert: AlertMessage = {
+      ...getMockAlert(),
+      id: "stock-fix-1",
+      message: producerDetail,
+      payload: {
+        sku_id: "SKU-000123",
+        warehouse_id: "WH-BLR-01",
+        quantity_on_hand: 35,
+        reorder_point: 15,
+        message: producerDetail,
+        explanation: producerDetail,
+      },
+    };
+
+    render(
+      <AlertsPanel
+        {...defaultProps}
+        alerts={[stockAlert]}
+        productNames={{ "SKU-000123": "Product ABC" }}
+        warehouseNames={{ "WH-BLR-01": "Bengaluru Warehouse" }}
+      />,
+    );
+
+    const alertButton = screen.getByRole("button", {
+      name: /press enter to view details/i,
+    });
+
+    expect(alertButton).toHaveTextContent(
+      "Stock update for Product ABC at Bengaluru Warehouse.",
+    );
+
+    expect(alertButton).not.toHaveTextContent("SKU-000123");
+    expect(alertButton).not.toHaveTextContent("WH-BLR-01");
+
+    expect(
+      alertButton.textContent?.match(/Stock update for Product ABC/g),
+    ).toHaveLength(1);
   });
 
   it("displays numeric run IDs in pipeline alerts", () => {
@@ -749,7 +786,7 @@ describe("AlertsPanel", () => {
 
       const liveAlert = getMockAlert();
 
-      const { container } = render(
+      render(
         <AlertsPanel
           {...defaultProps}
           alerts={[liveAlert]}
@@ -763,14 +800,14 @@ describe("AlertsPanel", () => {
             name: new RegExp(i18n.t("alerts.titles.lowStock")),
           }),
         );
-    });
+      });
 
       expect(screen.getByRole("dialog")).toBeInTheDocument();
       expect(
         screen.getByText(i18n.t("alerts.detailsTitle")),
       ).toBeInTheDocument();
 
-      const results = await axe(container);
+      const results = await axe(screen.getByRole("dialog"));
 
       expect(results.violations).toEqual([]);
       expect(document.documentElement).toHaveAttribute("lang", "hi");

@@ -52,11 +52,13 @@ export type AuthErrorKind = "unauthorized" | "unavailable" | "unsupported";
 
 export class AuthError extends Error {
   readonly kind: AuthErrorKind;
+  readonly status?: number;
 
-  constructor(kind: AuthErrorKind, message: string) {
+  constructor(kind: AuthErrorKind, message: string, status?: number) {
     super(message);
     this.name = "AuthError";
     this.kind = kind;
+    this.status = status;
   }
 }
 
@@ -83,7 +85,7 @@ async function errorFromResponse(response: Response): Promise<AuthError> {
   // When the platform is down, the Vite proxy answers with a 5xx
   // instead of the fetch failing, so treat 5xx as "unavailable" too.
   if (response.status >= 500) {
-    return new AuthError("unavailable", SERVICE_UNAVAILABLE);
+    return new AuthError("unavailable", SERVICE_UNAVAILABLE, response.status);
   }
 
   let message = `Authentication request failed (${response.status})`;
@@ -100,7 +102,7 @@ async function errorFromResponse(response: Response): Promise<AuthError> {
     // Keep the generic message for non-JSON error bodies.
   }
 
-  return new AuthError("unauthorized", message);
+  return new AuthError("unauthorized", message, response.status);
 }
 
 async function readTokens(

@@ -21,15 +21,8 @@ import {
   ALERT_ANNOUNCE_CLEAR_MS,
   ALERT_ANNOUNCE_THROTTLE_MS,
 } from "../config/alerts";
-import {
-  parseAlertUrlState,
-  updateAlertUrl,
-} from "../utils/dashboardUrlState";
-import {
-  formatDateTime,
-  formatTime,
-  formatNumber,
-} from "../utils/formatting";
+import { parseAlertUrlState, updateAlertUrl } from "../utils/dashboardUrlState";
+import { formatDateTime, formatTime, formatNumber } from "../utils/formatting";
 
 interface AlertsPanelProps {
   alerts: AlertMessage[];
@@ -153,7 +146,10 @@ function formatAlertMessage(
 ): string {
   const payload = alert.payload ?? {};
 
-  const getText = (key: string, fallback = i18n.t("common.notAvailable")): string => {
+  const getText = (
+    key: string,
+    fallback = i18n.t("common.notAvailable"),
+  ): string => {
     const value = payload[key];
 
     if (
@@ -177,9 +173,7 @@ function formatAlertMessage(
   const warehouse = getText("warehouse_id");
 
   const values = {
-    sku:
-      productNames[sku] ??
-      formatProductLabel(sku, productNames),
+    sku: productNames[sku] ?? formatProductLabel(sku, productNames),
     warehouse:
       warehouseNames[warehouse] ??
       formatWarehouseLabel(warehouse, warehouseNames),
@@ -246,40 +240,75 @@ function formatAlertMessage(
   if (translate) {
     const translatedMessage = translate();
 
-    const producerDetails = [
-      alert.message,
-      payload.message,
-      payload.explanation,
-    ]
+    const producerDetails = [payload.message, payload.explanation]
       .filter(
         (detail): detail is string =>
           typeof detail === "string" && detail.trim().length > 0,
       )
-      .map((detail) => detail.trim())
-      .filter(
-        (detail, index, details) => details.indexOf(detail) === index,
-      );
+      .map((detail) => {
+        let formattedDetail = detail.trim();
 
-    if (producerDetails.length === 0) {
+        if (typeof payload.sku_id === "string" && payload.sku_id.length > 0) {
+          formattedDetail = formattedDetail.replaceAll(
+            payload.sku_id,
+            values.sku,
+          );
+        }
+
+        if (
+          typeof payload.warehouse_id === "string" &&
+          payload.warehouse_id.length > 0
+        ) {
+          formattedDetail = formattedDetail.replaceAll(
+            payload.warehouse_id,
+            values.warehouse,
+          );
+        }
+
+        return formattedDetail;
+      })
+      .filter((detail, index, details) => details.indexOf(detail) === index);
+
+    const uniqueDetails = producerDetails.filter(
+      (detail) =>
+        detail !== translatedMessage && !translatedMessage.includes(detail),
+    );
+
+    if (uniqueDetails.length === 0) {
       return translatedMessage;
     }
 
-    return `${translatedMessage} — ${producerDetails.join(" | ")}`;
+    return `${translatedMessage} — ${uniqueDetails.join(" | ")}`;
+  }
+
+  if (
+    alert.eventType &&
+    !Object.prototype.hasOwnProperty.call(
+      EVENT_PAYLOAD_FIELDS,
+      alert.eventType,
+    )
+  ) {
+    return i18n.t("alerts.messages.unrecognisedEvent", {
+      eventType: alert.eventType,
+    });
   }
 
   let message = alert.message;
 
-  if (typeof payload.skuId === "string" && productNames[payload.skuId]) {
+  if (typeof payload.sku_id === "string" && productNames[payload.sku_id]) {
     message = message.replaceAll(
-      payload.skuId,
-      formatProductLabel(payload.skuId, productNames),
+      payload.sku_id,
+      formatProductLabel(payload.sku_id, productNames),
     );
   }
 
-  if (typeof payload.warehouseId === "string" && warehouseNames[payload.warehouseId]) {
+  if (
+    typeof payload.warehouse_id === "string" &&
+    warehouseNames[payload.warehouse_id]
+  ) {
     message = message.replaceAll(
-      payload.warehouseId,
-      formatWarehouseLabel(payload.warehouseId, warehouseNames),
+      payload.warehouse_id,
+      formatWarehouseLabel(payload.warehouse_id, warehouseNames),
     );
   }
 
@@ -287,6 +316,16 @@ function formatAlertMessage(
 }
 
 function getTitle(alert: AlertMessage): string {
+  if (
+    alert.eventType &&
+    !Object.prototype.hasOwnProperty.call(
+      EVENT_PAYLOAD_FIELDS,
+      alert.eventType,
+    )
+  ) {
+    return i18n.t("alerts.titles.unrecognisedEvent");
+  }
+  
   const titleKeys: Record<string, string> = {
     "low-stock": "alerts.titles.lowStock",
     "forecast-change": "alerts.titles.forecastChange",
@@ -302,7 +341,7 @@ function getTitle(alert: AlertMessage): string {
 
   return titleKey
     ? i18n.t(titleKey)
-    :  alert.title || i18n.t("alerts.titles.systemStatus");
+    : alert.title || i18n.t("alerts.titles.systemStatus");
 }
 
 function normalizeSeverity(
@@ -490,7 +529,6 @@ function AlertAnnouncer({
     }
 
     seenIds.current = new Set(alerts.map((alert) => alert.id));
-
 
     if (criticalCount === 0 && politeCount === 0) return;
 
@@ -728,8 +766,8 @@ function AlertsPanelBody({
   const { t } = useTranslation();
 
   const [severityFilter, setSeverityFilter] = useState<
-  "all" | "critical" | "warning" | "info"
->(() => parseAlertUrlState(window.location.search).alertSeverity);
+    "all" | "critical" | "warning" | "info"
+  >(() => parseAlertUrlState(window.location.search).alertSeverity);
 
   const [selectedAlertId, setSelectedAlertId] = useState(
     () => parseAlertUrlState(window.location.search).alert,
@@ -738,8 +776,7 @@ function AlertsPanelBody({
   const selectedAlert =
     alerts.find((alert) => alert.id === selectedAlertId) ?? null;
 
-  const hasUnknownAlert =
-    selectedAlertId !== "" && selectedAlert === null;
+  const hasUnknownAlert = selectedAlertId !== "" && selectedAlert === null;
 
   useEffect(() => {
     const handlePopState = () => {
@@ -1126,36 +1163,37 @@ function AlertsPanelBody({
                 }}
               >
                 {filterOptions.map((filter) => (
-                    <button
-                      key={filter.value}
-                      type="button"
-                      onClick={() => {
-                        setSeverityFilter(filter.value);
-                        updateAlertUrl({ alertSeverity: filter.value }, "push");
-                      }}
-                      aria-pressed={severityFilter === filter.value}
-                      style={{
-                        padding: `${space.xs}px ${space.md}px`,
-                        borderRadius: radius.sm,
-                        border: `1px solid ${
-                          severityFilter === filter.value
-                            ? colors.primary
-                            : colors.border
-                        }`,
-                        background:
-                          severityFilter === filter.value
-                            ? colors.primary
-                            : colors.surface,
-                        color:
-                          severityFilter === filter.value ? colors.bg : colors.text,
-                        cursor: "pointer",
-                        fontWeight: 600,
-                      }}
-                    >
-                      {filter.label}
-                    </button>
-                  ),
-                )}
+                  <button
+                    key={filter.value}
+                    type="button"
+                    onClick={() => {
+                      setSeverityFilter(filter.value);
+                      updateAlertUrl({ alertSeverity: filter.value }, "push");
+                    }}
+                    aria-pressed={severityFilter === filter.value}
+                    style={{
+                      padding: `${space.xs}px ${space.md}px`,
+                      borderRadius: radius.sm,
+                      border: `1px solid ${
+                        severityFilter === filter.value
+                          ? colors.primary
+                          : colors.border
+                      }`,
+                      background:
+                        severityFilter === filter.value
+                          ? colors.primary
+                          : colors.surface,
+                      color:
+                        severityFilter === filter.value
+                          ? colors.bg
+                          : colors.text,
+                      cursor: "pointer",
+                      fontWeight: 600,
+                    }}
+                  >
+                    {filter.label}
+                  </button>
+                ))}
               </div>
 
               {filteredAlerts.length === 0 ? (

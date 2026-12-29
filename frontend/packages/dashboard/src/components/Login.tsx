@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { login, saveAuthSession } from "../api/auth";
+import { AuthError, login, saveAuthSession } from "../api/auth";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Input } from "./ui/input";
@@ -31,9 +31,26 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
       saveAuthSession(tokens);
       onLogin();
     } catch (err) {
-      setError(
-        translateApiError(err, t, "auth.loginFailed", "auth.invalidCredentials"),
-      );
+      if (err instanceof AuthError && err.status === 423) {
+        setError(t("auth.accountLocked"));
+      } else if (err instanceof AuthError && err.status === 429) {
+        setError(t("auth.tooManyAttempts"));
+      } else if (
+        err instanceof AuthError &&
+        err.status === 401 &&
+        /password.{0,30}expir|expir.{0,30}password/i.test(err.message)
+      ) {
+        setError(t("auth.passwordExpired"));
+      } else {
+        setError(
+          translateApiError(
+            err,
+            t,
+            "auth.loginFailed",
+            "auth.invalidCredentials",
+          ),
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -100,10 +117,7 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
               </p>
             )}
 
-            <Button
-              type="submit"
-              disabled={loading}
-            >
+            <Button type="submit" disabled={loading}>
               {loading ? t("auth.signingIn") : t("auth.signIn")}
             </Button>
           </form>

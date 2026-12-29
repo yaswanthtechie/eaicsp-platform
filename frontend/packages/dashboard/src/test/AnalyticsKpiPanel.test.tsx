@@ -1,4 +1,5 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import i18n from "../i18n";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 import AnalyticsKpiPanel from "../components/AnalyticsKpiPanel";
@@ -191,7 +192,6 @@ describe("AnalyticsKpiPanel", () => {
     });
   });
 
-
   it("keeps existing KPI values visible when refresh fails", async () => {
     apiMocks.fetchKpiDashboard
       .mockResolvedValueOnce({})
@@ -209,7 +209,9 @@ describe("AnalyticsKpiPanel", () => {
       screen.getByRole("button", { name: "Refresh" }),
     );
 
-    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(apiMocks.fetchKpiDashboard).toHaveBeenCalledTimes(2);
+    });
 
     expect(
       screen.getByRole("article", {
@@ -223,12 +225,10 @@ describe("AnalyticsKpiPanel", () => {
       }),
     ).toBeInTheDocument();
 
-    expect(
-      screen.getByRole("button", { name: "Retry" }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("shows previously saved KPI values when the API fails", async () => {
+  it("shows previously saved KPI values without an error when the API fails", async () => {
     localStorage.setItem(
       "analytics-kpi-snapshot:v1",
       JSON.stringify({kpis: kpiData, savedAt: "2026-12-01T10:30:00.000Z"}),
@@ -241,7 +241,9 @@ describe("AnalyticsKpiPanel", () => {
     render(<AnalyticsKpiPanel />);
 
     expect(
-      await screen.findByText("KPI service unavailable. Showing the last saved values."),
+      await screen.findByRole("article", {
+        name: "Order Fill Rate: 94.8%",
+      }),
     ).toBeInTheDocument();
 
     expect(
@@ -249,8 +251,47 @@ describe("AnalyticsKpiPanel", () => {
     ).toHaveLength(4);
 
     expect(
-      screen.getByText("Order Fill Rate"),
+      screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the last saved value label after Refresh fails", async () => {
+    localStorage.setItem(
+      "analytics-kpi-snapshot:v1",
+      JSON.stringify({
+        kpis: kpiData,
+        savedAt: "2026-12-01T10:30:00.000Z",
+      }),
+    );
+
+    apiMocks.fetchKpiDashboard
+      .mockRejectedValueOnce(new Error("Service unavailable"))
+      .mockRejectedValueOnce(new Error("Service unavailable"));
+
+    render(<AnalyticsKpiPanel />);
+
+    expect(
+      await screen.findByRole("article", {
+        name: "Order Fill Rate: 94.8%",
+      }),
     ).toBeInTheDocument();
+
+    expect(screen.getAllByText("Last saved value")).toHaveLength(4);
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() => {
+      expect(apiMocks.fetchKpiDashboard).toHaveBeenCalledTimes(2);
+    });
+
+    expect(screen.getAllByText("Last saved value")).toHaveLength(4);
+
+    expect(
+      screen.getByRole("article", {
+        name: "Order Fill Rate: 94.8%",
+      }),
+    ).toBeInTheDocument();
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("handles invalid saved snapshot data without crashing", async () => {
@@ -326,5 +367,35 @@ describe("AnalyticsKpiPanel", () => {
     const results = await axe(container);
 
     expect(results.violations).toEqual([]);
+  });
+
+  it("does not refetch KPI data when the language changes", async () => {
+    const initialLanguage = i18n.language;
+
+    try {
+      await i18n.changeLanguage("en");
+
+      render(<AnalyticsKpiPanel />);
+
+      await waitFor(() => {
+        expect(apiMocks.fetchKpiDashboard).toHaveBeenCalledTimes(1);
+      });
+
+      await act(async () => {
+        await i18n.changeLanguage("hi");
+      });
+
+      expect(apiMocks.fetchKpiDashboard).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+
+      expect(apiMocks.fetchKpiDashboard).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage(initialLanguage);
+      });
+    }
   });
 });

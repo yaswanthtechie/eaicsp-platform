@@ -105,7 +105,8 @@
       "shipmentEtaUpdate": "शिपमेंट आगमन समय अपडेट",
       "forecastBatchCompleted": "पूर्वानुमान बैच पूरा हुआ",
       "dataPipelineCompleted": "डेटा सिंक्रोनाइज़ेशन पूरा हुआ",
-      "systemStatus": "सिस्टम स्थिति"
+      "systemStatus": "सिस्टम स्थिति",
+      "unrecognisedEvent": "अज्ञात इवेंट"
     },
     "severity": {
       "critical": "गंभीर",
@@ -124,7 +125,8 @@
       "shipmentEta": "शिपमेंट {{shipmentId}} का अनुमानित आगमन समय अपडेट हुआ।",
       "shipmentEtaWithDays": "शिपमेंट {{shipmentId}} का अनुमानित आगमन समय अपडेट हुआ: {{etaDays}} दिन।",
       "forecastBatchCompleted": "पूर्वानुमान बैच {{runId}} {{status}} स्थिति के साथ पूरा हुआ।",
-      "dataPipelineCompleted": "डेटा पाइपलाइन रन {{runId}} {{status}} स्थिति के साथ समाप्त हुआ।"
+      "dataPipelineCompleted": "डेटा पाइपलाइन रन {{runId}} {{status}} स्थिति के साथ समाप्त हुआ।",
+      "unrecognisedEvent": "एक अज्ञात इवेंट प्राप्त हुआ। इवेंट प्रकार: {{eventType}}।"
     },
     "liveUpdatesPaused": "लाइव अपडेट रुके हुए हैं",
     "loadingLiveAlerts": "लाइव अलर्ट लोड हो रहे हैं",
@@ -550,7 +552,10 @@
     "signIn": "साइन इन करें",
     "signingIn": "साइन इन हो रहा है...",
     "loginFailed": "लॉगिन विफल हुआ। कृपया फिर से प्रयास करें।",
-    "invalidCredentials": "ईमेल या पासवर्ड गलत है। कृपया दोबारा प्रयास करें।"
+    "invalidCredentials": "ईमेल या पासवर्ड गलत है। कृपया दोबारा प्रयास करें।",
+    "accountLocked": "आपका खाता लॉक है। अपने एडमिनिस्ट्रेटर से संपर्क करें।",
+    "tooManyAttempts": "लॉगिन के बहुत अधिक प्रयास हुए हैं। कृपया बाद में पुनः प्रयास करें।",
+    "passwordExpired": "आपका पासवर्ड समाप्त हो गया है। आगे बढ़ने के लिए अपना पासवर्ड रीसेट करें।"
   },
   "roles": {
     "ceo": "मुख्य कार्यकारी अधिकारी",

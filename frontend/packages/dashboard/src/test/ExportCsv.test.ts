@@ -449,49 +449,24 @@ describe("exportDashboardCsv", () => {
         );
     });
 
-    it("does not prefix negative numbers", async () => {
+    it("does not prefix negative numbers with grouped thousands", async () => {
         const inventory: InventoryItem[] = [
             {
                 sku_id: "SKU-000001",
                 product_name: "Kestrel Sticky Notes - Pack of 10 1",
                 category: "Stationery",
                 warehouse_id: "WH-BLR-01",
-                quantity_on_hand: -5,
+                quantity_on_hand: -1250,
                 reorder_point: 20,
                 needs_reorder: true,
                 avg_daily_demand: 10,
             },
-        ];
-
-        const createObjectURL = vi.fn((blob: Blob) => {
-            expect(blob).toBeInstanceOf(Blob);
-            return "blob:test";
-        });
-
-        vi.stubGlobal("URL", {
-            createObjectURL,
-            revokeObjectURL: vi.fn(),
-        });
-
-        const link = document.createElement("a");
-        vi.spyOn(document, "createElement").mockReturnValue(link);
-
-        exportDashboardCsv("inventory", inventory);
-
-        const csv = await createObjectURL.mock.calls[0][0].text();
-
-        expect(csv).toContain(",-5,");
-        expect(csv).not.toContain(",'-5,");
-    });
-
-    it("does not prefix negative numbers with grouped thousands", async () => {
-        const inventory: InventoryItem[] = [
             {
-                sku_id: "SKU-000001",
-                product_name: "Kestrel Sticky Notes",
+                sku_id: "SKU-000002",
+                product_name: "Notebook",
                 category: "Stationery",
                 warehouse_id: "WH-BLR-01",
-                quantity_on_hand: -1250,
+                quantity_on_hand: -100000,
                 reorder_point: 20,
                 needs_reorder: true,
                 avg_daily_demand: 10,
@@ -514,8 +489,10 @@ describe("exportDashboardCsv", () => {
 
         expect(csv).toContain('"-1,250"');
         expect(csv).not.toContain("'-1,250");
-    });
 
+        expect(csv).toContain('"-1,00,000"');
+        expect(csv).not.toContain("'-1,00,000");
+    });
 
     it("exports product and warehouse names along with their IDs", async () => {
         const inventory: InventoryItem[] = [

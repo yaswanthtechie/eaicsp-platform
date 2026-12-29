@@ -105,7 +105,8 @@
       "shipmentEtaUpdate": "Shipment ETA Update",
       "forecastBatchCompleted": "Forecast Batch Done",
       "dataPipelineCompleted": "Data Ingestion Sync",
-      "systemStatus": "System Status"
+      "systemStatus": "System Status",
+      "unrecognisedEvent": "Unrecognised event"
     },
     "severity": {
       "critical": "Critical",
@@ -124,7 +125,8 @@
       "shipmentEta": "Shipment {{shipmentId}} ETA updated.",
       "shipmentEtaWithDays": "Shipment {{shipmentId}} ETA updated: {{etaDays}} days.",
       "forecastBatchCompleted": "Forecast batch {{runId}} completed with status {{status}}.",
-      "dataPipelineCompleted": "Data pipeline run {{runId}} finished with status {{status}}."
+      "dataPipelineCompleted": "Data pipeline run {{runId}} finished with status {{status}}.",
+      "unrecognisedEvent": "An unrecognised event was received. Event type: {{eventType}}."
     },
     "liveUpdatesPaused": "Live updates paused",
     "loadingLiveAlerts": "Loading live alerts",
@@ -550,7 +552,10 @@
     "signIn": "Sign in",
     "signingIn": "Signing in...",
     "loginFailed": "Login failed. Please try again.",
-    "invalidCredentials": "Invalid email or password. Please try again."
+    "invalidCredentials": "Invalid email or password. Please try again.",
+    "accountLocked": "Your account is locked. Contact your administrator.",
+    "tooManyAttempts": "Too many login attempts. Please try again later.",
+    "passwordExpired": "Your password has expired. Reset your password to continue."
   },
   "roles": {
     "ceo": "CEO",
