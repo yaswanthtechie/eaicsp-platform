@@ -3232,7 +3232,7 @@ The known shape of each detector is the first column of the gate: `known` (festi
 
 - **Events.** Each planted episode is an event with the days that count as anomalous. The days of a drift or ramp before half of the move is done are not labelled (nothing is wrong yet). A permanent sales level shift is labelled for its first 14 days only: after that the new level is the normal one, so a flag later is a false alarm (an earlier version labelled it to the end of the series, which hid those false alarms). A shipment or shrinkage level shift is different: the extra delay or the missing stock goes on every week, so it is labelled to the last week, and only the first 3 weeks (14 days for shrinkage) count for catching it.
 - **Recall** is per event: an event is caught when one of its days (or weeks, or snapshot windows) has a flag in time. **Delay** is the median number of days from the first labelled day to the first flag of the caught events (a shipment flag is dated the Monday of its week, a shrinkage flag the end of its snapshot window, so a delay of 0 weeks or up to 6 days is the resolution, not speed).
-- **Precision** is the share of flags that belong to an event: a flag from the event's first day to its last day plus `HELD_OUT_GRACE_DAYS` (2) days, plus one snapshot interval for shrinkage. A shipment flag whose carrier or lane had at least 20% slowed shipments that week also counts, as in `src/shipment_delay_eval.py`. Every other flag is a **false alarm**, reported per 1,000 series-days (a shipment week is 7 series-days).
+- **Precision** is the share of flags that belong to an event: a flag from the event's first day to its last day plus `HELD_OUT_GRACE_DAYS` (2) days. For stock shrinkage a flag is dated the end of its snapshot window and is correct when that window holds any planted loss, including the first days of a drift that are not labelled (stock is already being lost then). A shipment flag whose carrier or lane had at least 20% slowed shipments that week also counts, as in `src/shipment_delay_eval.py`. Every other flag is a **false alarm**, reported per 1,000 series-days (a shipment week is 7 series-days).
 - Sales are scored from 2025-01-01 (the first year is history only); no event starts before 2025-03-01.
 
 ## Time-based split
@@ -3262,7 +3262,7 @@ Run `python -m src.held_out_eval` (about 40 seconds). Numbers below are the comm
 | shipment_delay | intermittent_zeros | 36 | 36 | 1.00 | 0.91 | 0.0 | 0.3 |
 | shipment_delay | multi_day_ramp | 12 | 12 | 1.00 | 0.97 | 0.0 | 0.2 |
 | shipment_delay | low_volume_noisy | 12 | 7 | 0.58 | 1.00 | 0.0 | 0.0 |
-| stock_shrinkage | gradual_drift | 24 | 24 | 1.00 | 0.84 | 4.5 | 1.4 |
+| stock_shrinkage | gradual_drift | 24 | 24 | 1.00 | 1.00 | 4.5 | 0.0 |
 | stock_shrinkage | level_shift | 24 | 24 | 1.00 | 1.00 | 5.5 | 0.0 |
 | stock_shrinkage | intermittent_zeros | 105 | 93 | 0.89 | 1.00 | 3.0 | 0.0 |
 | stock_shrinkage | multi_day_ramp | 48 | 48 | 1.00 | 1.00 | 2.0 | 0.0 |
@@ -3275,7 +3275,7 @@ By detector (all held-out patterns together):
 | sales_v1 | 324 | 198 | 0.61 | 6.3 |
 | sales_v2 | 324 | 195 | 0.60 | 4.3 |
 | shipment_delay | 84 | 79 | 0.94 | 0.2 |
-| stock_shrinkage | 249 | 229 | 0.92 | 0.3 |
+| stock_shrinkage | 249 | 229 | 0.92 | 0.0 |
 
 The known shapes, from the existing evaluations (the same code, run again):
 
@@ -3304,7 +3304,7 @@ These results were not tuned: no threshold was changed after seeing them, and no
 - Drifts, level shifts and ramps are all found (24 of 24, 24 of 24, 48 of 48). The detector compares two snapshots, so it has no baseline to be fooled by, and a slow leak adds up inside the window. A permanent leak is flagged every week (415 flags, all real), which the incident grouping of R16-K9 turns into one incident.
 - *Intermittent single-day losses are missed* 12 times of 105: one day's loss of 6-10% of the stock fell below the rule (gap of at least 10 units AND 5% of expected) because the week had other sales and received orders, so the gap in the window was 2-5% of the expected stock, or under 10 units.
 - *Low-volume stock is missed* 8 times of 48: the loss was 4 to 8 units (under the 10 units minimum) even when it was a large share of the stock, or the window had no sales and was skipped (`no_sales_in_window`). Detection delay is the snapshot interval (2 to 6 days with weekly snapshots).
-- The 0.0 to 1.4 false alarms per 1,000 are low because the only noise the generator adds is about one unit a week of natural loss. Counting errors, late purchase order receipts and returns are not simulated, so real false alarms will be higher. Treat the shrinkage false alarm number as a lower bound.
+- The false alarms are 0.0 per 1,000 on every pattern because the only noise the generator adds is about one unit a week of natural loss, and every window with a real planted loss is a correct flag. Counting errors, late purchase order receipts and returns are not simulated, so real false alarms will be higher. Treat the shrinkage false alarm number as a lower bound; the gate ceiling is 0.5 and a loosened threshold (3 units and 1% instead of 10 units and 5%) gives about 7 per 1,000.
 
 ## Regression gate
 
@@ -3325,11 +3325,11 @@ The gate runs in the existing anomaly-detection CI: its tests are ordinary tests
 
 ## MLflow
 
-`python -m src.held_out_eval` logs one run per detector (`held-out-eval-<detector>`) to the experiment `HELD_OUT_MLFLOW_EXPERIMENT` (`anomaly-detection-r16-held-out-eval`): parameters (seed, patterns, grace days, `dataset_hash` of the generated data, the rows compared by the time split check, and the detector thresholds as `threshold_*`) and metrics per pattern (`recall_<pattern>`, `precision_<pattern>`, `delay_days_<pattern>`, `false_alarms_per_1000_<pattern>`), plus `held_out_recall`, `held_out_false_alarms_per_1000`, `known_recall` and `known_false_alarms_per_1000`. The tracking URI comes from `MLFLOW_TRACKING_URI`; without it nothing is logged. `--no-mlflow` skips it, `--gate` also exits with 1 when the gate fails. It writes `results/held_out_eval.csv` and `results/held_out_eval_known.csv`.
+`python -m src.held_out_eval` logs one run per detector (`held-out-eval-<detector>`) to the experiment `HELD_OUT_MLFLOW_EXPERIMENT` (`anomaly-detection-r16-held-out-eval`): parameters (seed, patterns, grace days, `dataset_hash` of the generated data, the rows compared by the time split check, and the detector thresholds as `threshold_*`: the sales baseline and, for v2, the festival and yearly settings) and metrics per pattern (`recall_<pattern>`, `precision_<pattern>`, `delay_days_<pattern>`, `false_alarms_per_1000_<pattern>`), plus `held_out_recall`, `held_out_false_alarms_per_1000`, `known_recall` and `known_false_alarms_per_1000`. The tracking URI comes from `MLFLOW_TRACKING_URI`; without it nothing is logged. `--no-mlflow` skips it, `--gate` also exits with 1 when the gate fails. It writes `results/held_out_eval.csv` and `results/held_out_eval_known.csv`.
 
 ## Tests
 
-`tests/test_held_out_eval.py` (58 tests): each generator is reproducible by seed (and another seed or dataset number gives other data), parameters come from the config, events start after the history, the off-calendar spikes are outside every calendar window; matching, grace days, precision, recall, delay and false alarms per 1,000; the time split check passes for every detector and catches a detector that reads the whole series and one that scores a day with the next day; the gate passes on the current detectors, fails on a deliberately broken threshold (sales, shipment and shrinkage), on false alarms above the ceiling, on a drop of the known recall, and on a pattern with no floor; every floor has a pattern; a flag months after a sales level shift is a false alarm; the dataset hash is the same on every operating system (line endings fixed) and one hash is pinned; the gate also fails when a real threshold is loosened (shrinkage minimums, shipment limits), not only when the results table is edited; the background rates; MLflow logging (mocked) of params (with the detector thresholds), per pattern metrics and the dataset hash.
+`tests/test_held_out_eval.py` (60 tests): each generator is reproducible by seed (and another seed or dataset number gives other data), parameters come from the config, events start after the history, the off-calendar spikes are outside every calendar window; matching, grace days, precision, recall, delay and false alarms per 1,000; the time split check passes for every detector and catches a detector that reads the whole series and one that scores a day with the next day; the gate passes on the current detectors, fails on a deliberately broken threshold (sales, shipment and shrinkage), on false alarms above the ceiling, on a drop of the known recall, and on a pattern with no floor; every floor has a pattern; a flag months after a sales level shift is a false alarm; a flag in the early days of a shrinkage drift is not; the dataset hash is the same on every operating system (line endings fixed) and one hash is pinned; the gate also fails when a real threshold is loosened (shrinkage minimums, shipment limits), not only when the results table is edited; the background rates; MLflow logging (mocked) of params (with the detector thresholds), per pattern metrics and the dataset hash.
 
 ## Not done / limits
 

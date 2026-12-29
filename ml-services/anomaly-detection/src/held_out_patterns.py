@@ -118,14 +118,26 @@ def dataset_hash(frames):
     return digest.hexdigest()[:16]
 
 
-def _event(key, start, end, pattern, catch_end=None):
-    return {
+def _event(key, start, end, pattern, catch_end=None, loss=None):
+    """
+    loss = (first day, last day) of everything actually planted, when that is
+    wider than the labelled days (stock shrinkage: a drift loses stock from its
+    first day, so a window with any planted loss is a correct flag).
+    """
+
+    event = {
         "key": key,
         "start": pd.Timestamp(start),
         "end": pd.Timestamp(end),
         "catch_end": pd.Timestamp(end if catch_end is None else catch_end),
         "pattern": pattern,
     }
+
+    if loss is not None:
+        event["loss_start"] = pd.Timestamp(loss[0])
+        event["loss_end"] = pd.Timestamp(loss[1])
+
+    return event
 
 
 # ---------------------------------------------------------------------
@@ -458,7 +470,8 @@ SHRINK_START = pd.Timestamp("2026-01-05")
 
 def _loss_plan(pattern, spec, rng, days):
     """
-    (share of stock lost per day, events as (first day, last day, catch day))
+    (share of stock lost per day, events as (first labelled day, last labelled
+    day, catch day, first day with a loss, last day with a loss))
     for one series.
     """
 
@@ -470,7 +483,7 @@ def _loss_plan(pattern, spec, rng, days):
     if pattern == "known_one_off":
         for start in _place(rng, first, last, spec["episodes"], 1, gap):
             share[start] = _draw(rng, spec["share"])
-            events.append((start, start, start))
+            events.append((start, start, start, start, start))
 
     elif pattern == "gradual_drift":
         for start in _place(rng, first, last, spec["episodes"], 21, gap):
@@ -481,12 +494,14 @@ def _loss_plan(pattern, spec, rng, days):
                 share[start + k] = peak * (k + 1) / length
 
             a, b = _half_move(share[start : start + length] + 1.0)
-            events.append((start + a, start + b, start + b))
+            events.append((start + a, start + b, start + b, start, start + length - 1))
 
     elif pattern == "level_shift":
         (start,) = _place(rng, first, last - 60, 1, spec["label_days"], gap)
         share[start:] = _draw(rng, spec["share"])
-        events.append((start, days - 1, start + spec["label_days"] - 1))
+        events.append(
+            (start, days - 1, start + spec["label_days"] - 1, start, days - 1)
+        )
 
     elif pattern == "intermittent_zeros":
         for start in _place(rng, first, last, spec["episodes"], spec["span"], gap):
@@ -497,7 +512,9 @@ def _loss_plan(pattern, spec, rng, days):
 
             for day in chosen:
                 share[start + day] = _draw(rng, spec["share"])
-                events.append((start + day, start + day, start + day))
+                events.append(
+                    (start + day, start + day, start + day, start + day, start + day)
+                )
 
     elif pattern == "multi_day_ramp":
         for start in _place(rng, first, last, spec["episodes"], 10, gap):
@@ -508,12 +525,14 @@ def _loss_plan(pattern, spec, rng, days):
             ]
             share[start : start + len(profile)] = profile
             a, b = _half_move(np.array(profile) + 1.0)
-            events.append((start + a, start + b, start + b))
+            events.append(
+                (start + a, start + b, start + b, start, start + len(profile) - 1)
+            )
 
     else:  # low_volume_noisy
         for start in _place(rng, first, last, spec["episodes"], 1, gap):
             share[start] = _draw(rng, spec["share"])
-            events.append((start, start, start))
+            events.append((start, start, start, start, start))
 
     return share, events
 
@@ -575,7 +594,7 @@ def shrinkage_dataset(pattern, number=0):
             if day % snap_every == 0:
                 inventory.append((date, product, warehouse, stock))
 
-        for a, b, catch in plan:
+        for a, b, catch, first_loss, last_loss in plan:
             events.append(
                 _event(
                     key,
@@ -583,6 +602,10 @@ def shrinkage_dataset(pattern, number=0):
                     SHRINK_START + pd.Timedelta(days=b),
                     pattern,
                     catch_end=SHRINK_START + pd.Timedelta(days=catch),
+                    loss=(
+                        SHRINK_START + pd.Timedelta(days=first_loss),
+                        SHRINK_START + pd.Timedelta(days=last_loss),
+                    ),
                 )
             )
 

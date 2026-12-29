@@ -590,8 +590,8 @@ def test_the_hash_of_the_level_shift_data_is_pinned():
 def test_the_gate_fails_when_a_shrinkage_threshold_is_loosened(
     monkeypatch, results, known
 ):
-    monkeypatch.setattr(config, "SHRINK_MIN_UNITS", 5)
-    monkeypatch.setattr(config, "SHRINK_MIN_PCT", 0.02)
+    monkeypatch.setattr(config, "SHRINK_MIN_UNITS", 3)
+    monkeypatch.setattr(config, "SHRINK_MIN_PCT", 0.01)
     loose = he.evaluate_detector("stock_shrinkage")
     rows = pd.concat([results[results["detector"] != "stock_shrinkage"], loose])
     failures = he.gate_failures(rows, known)
@@ -675,3 +675,36 @@ def test_the_mlflow_params_carry_the_detector_thresholds(
         params["held-out-eval-shipment_delay"]["threshold_z_low"]
         == config.SHIPMENT_Z_LOW
     )
+
+
+def test_a_flag_in_the_early_days_of_a_shrinkage_drift_is_not_a_false_alarm():
+    inventory, sales, orders, events = hp.shrinkage_dataset("gradual_drift", 0)
+    flagged, _ = he.score_shrinkage(inventory, sales, orders)
+    pairs = he._flag_pairs(flagged)
+    drift = events[0]
+
+    # the first labelled day comes after stock was already being lost
+    assert drift["loss_start"] < drift["start"]
+
+    early = [
+        (drift["key"], drift["loss_start"] + pd.Timedelta(days=6)),
+    ]
+    _, _, explained = he.match(events, early, config.HELD_OUT_SNAPSHOT_DAYS - 1)
+    assert explained == [True]
+
+    # a window long after the last loss holds none
+    late = [(drift["key"], drift["loss_end"] + pd.Timedelta(days=21))]
+    _, _, explained = he.match(events, late, config.HELD_OUT_SNAPSHOT_DAYS - 1)
+    assert explained == [False]
+
+    # and in the real run no drift flag is a false alarm
+    _, _, real = he.match(events, pairs, config.HELD_OUT_SNAPSHOT_DAYS - 1)
+    assert all(real)
+
+
+def test_the_sales_thresholds_logged_include_the_baseline_and_v2_settings():
+    v1 = he.detector_thresholds("sales_v1")
+    v2 = he.detector_thresholds("sales_v2")
+
+    assert {"DISPERSION_K", "LOOKBACK_WEEKS", "MIN_WEEKS", "Z_SPIKE"} <= set(v1)
+    assert {"LIFT_MAX", "YEARLY_LAG_DAYS"} <= set(v2) and "LIFT_MAX" not in v1

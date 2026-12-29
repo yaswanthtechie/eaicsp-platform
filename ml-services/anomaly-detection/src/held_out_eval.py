@@ -64,6 +64,7 @@ from . import sales_anomaly_festival_eval as festival_eval
 from . import sales_anomaly_v2 as sales_v2
 from .festival_calendar import load_calendar
 from .sales_anomaly_tracking import safe_log_run
+from .sales_anomaly_tracking import thresholds as sales_thresholds
 
 log = logging.getLogger("held_out_eval")
 
@@ -109,7 +110,7 @@ class LeakError(AssertionError):
 # ---------------------------------------------------------------------
 
 
-def match(events, flags, allow_after=0):
+def match(events, flags, allow_after=0, explain_after=None):
     """
     Match flags to events. events: dicts with key, start, end, catch_end;
     flags: (key, day) pairs. allow_after is the number of days after an event's
@@ -117,16 +118,29 @@ def match(events, flags, allow_after=0):
     delays, explained): for each event whether it was caught and the days from
     its start to its first flag (None when missed), and for each flag whether
     it belongs to an event.
+
+    A flag belongs to an event from the event's first to its last day plus
+    explain_after days (default allow_after). If the event has loss_start and
+    loss_end (stock shrinkage) a flag belongs to it from loss_start, because
+    stock is lost from the first day of a drift even though the first days are
+    not labelled; a flag is dated the end of its snapshot window, so it still
+    holds that loss up to explain_after days later.
     """
 
     allow = pd.Timedelta(days=allow_after)
+    explain = allow if explain_after is None else pd.Timedelta(days=explain_after)
     by_key = defaultdict(list)
 
     for event in events:
         by_key[event["key"]].append(event)
 
     explained = [
-        any(e["start"] <= day <= e["end"] + allow for e in by_key.get(key, ()))
+        any(
+            e.get("loss_start", e["start"])
+            <= day
+            <= e.get("loss_end", e["end"]) + explain
+            for e in by_key.get(key, ())
+        )
         for key, day in flags
     ]
 
@@ -358,7 +372,9 @@ def evaluate_shipments(pattern, settings=None):
 def evaluate_shrinkage(pattern):
     inventory, sales, orders, events = patterns.shrinkage_dataset(pattern, 0)
     scored, checked = score_shrinkage(inventory, sales, orders)
-    allow = config.HELD_OUT_SNAPSHOT_DAYS - 1 + config.HELD_OUT_GRACE_DAYS
+    # a flag is dated the end of its snapshot window: it holds a loss from up to
+    # one interval earlier (no grace days: the stock is counted, not rebounding)
+    allow = config.HELD_OUT_SNAPSHOT_DAYS - 1
     caught, delays, explained = match(events, _flag_pairs(scored), allow)
 
     return _row(
@@ -664,15 +680,15 @@ def detector_thresholds(detector):
     """The numbers a detector decides with, so a run says why its metrics differ."""
 
     if detector.startswith("sales"):
-        names = (
-            "Z_SPIKE",
-            "SPIKE_MEDIUM",
-            "SPIKE_HIGH",
-            "DROP_LOW",
-            "DROP_MIN_EXPECTED",
-        )
+        # the thresholds the sales runs register (src/sales_anomaly_tracking.py) ...
+        values = {k.upper(): v for k, v in sales_thresholds().items()}
 
-        return {name: getattr(config, name) for name in names}
+        if detector == "sales_v2":  # ... and the festival and yearly settings of v2
+            for name in dir(config):
+                if name.startswith(("LIFT_", "YEARLY_")):
+                    values[name] = getattr(config, name)
+
+        return values
 
     if detector == "shipment_delay":
         return dict(vars(shipment_delay.ShipmentSettings()))
