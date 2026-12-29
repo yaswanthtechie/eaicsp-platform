@@ -498,10 +498,14 @@ def _repair_target(state: _RepairState) -> tuple[int, str]:
     return max(0, state.ledger_sum), "reconciliation"
 
 
-def _review_reason(state: _RepairState, target: int) -> str | None:
+def _review_reason(
+    state: _RepairState, target: int, ledger_entry_missing: bool
+) -> str | None:
     """Why a row must be checked by a person instead of repaired, or None."""
     if state.inventory is None:
         return "inventory_missing"
+    if ledger_entry_missing:
+        return "missing_ledger_entry"
     if target < state.active_reserved:
         return "below_active_reservations"
     changes_on_hand = int(state.inventory.quantity_on_hand) != target
@@ -572,6 +576,9 @@ def run_reconciliation(
 
         if apply and mismatches:
             effective_mismatches: list[dict[str, Any]] = []
+            missing_ledger_keys = {
+                (m["sku_id"], m["warehouse_id"]) for m in missing_ledger
+            }
             for start in range(0, len(mismatches), _REPAIR_BATCH_SIZE):
                 batch = mismatches[start : start + _REPAIR_BATCH_SIZE]
                 states = _load_repair_states(
@@ -592,7 +599,9 @@ def run_reconciliation(
                     ):
                         continue  # already in sync after the re-read
 
-                    review_reason = _review_reason(state, target)
+                    review_reason = _review_reason(
+                        state, target, key in missing_ledger_keys
+                    )
                     effective_mismatches.append(
                         {
                             **mismatch,

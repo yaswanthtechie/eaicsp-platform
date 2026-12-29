@@ -842,3 +842,97 @@ def test_apply_query_count_does_not_grow_per_sku(db_session):
     finally:
         event.remove(test_engine, "before_cursor_execute", count_selects)
     assert len(selects) < 40
+
+
+@pytest.mark.parametrize("recreate_qty", [0, 100])
+def test_delete_and_recreate_inventory_does_not_resurrect_old_stock(
+    db_session, recreate_qty
+):
+    from app.schemas.inventory import InventoryCreate
+    from app.services.inventory_service import create_inventory, delete_inventory
+
+    sku_id = f"SKU-00092{recreate_qty}"
+    create_inventory(
+        db=db_session,
+        inventory=InventoryCreate(
+            sku_id=sku_id,
+            product_name="Deletable Item",
+            warehouse_id="WH-BLR-01",
+            category="General",
+            quantity_on_hand=50,
+            lead_time_days=5,
+            safety_stock=10,
+            warehouse_type="local",
+        ),
+    )
+    assert delete_inventory(db=db_session, sku_id=sku_id, warehouse_id="WH-BLR-01")
+    assert (
+        db_session.query(StockLot)
+        .filter_by(sku_id=sku_id, warehouse_id="WH-BLR-01")
+        .count()
+        == 0
+    )
+
+    create_inventory(
+        db=db_session,
+        inventory=InventoryCreate(
+            sku_id=sku_id,
+            product_name="Deletable Item",
+            warehouse_id="WH-BLR-01",
+            category="General",
+            quantity_on_hand=recreate_qty,
+            lead_time_days=5,
+            safety_stock=10,
+            warehouse_type="local",
+        ),
+    )
+
+    repaired = run_reconciliation(db=db_session, apply=True, triggered_by="pytest")
+    assert repaired.repaired_count == 0
+    assert repaired.mismatch_count == 0
+
+    db_session.expire_all()
+    inv = (
+        db_session.query(Inventory)
+        .filter_by(sku_id=sku_id, warehouse_id="WH-BLR-01")
+        .one()
+    )
+    assert inv.quantity_on_hand == recreate_qty
+
+
+def test_missing_ledger_entry_prevents_repair_and_flags_review_reason(db_session):
+    inv = _seed_inv(db_session, sku_id="SKU-000921", qty=0)
+    apply_stock_change(db=db_session, inventory=inv, delta=50, reason="decrement")
+    inv.quantity_on_hand = 65
+    db_session.add(
+        StockAdjustment(
+            adjustment_id="ADJ-MISSING-921",
+            sku_id="SKU-000921",
+            warehouse_id="WH-BLR-01",
+            system_quantity=50,
+            counted_quantity=65,
+            variance=15,
+            variance_percent=30.0,
+            reason="found",
+            status="APPLIED",
+            requires_approval=True,
+            requested_by="1",
+            approved_by="1",
+            ledger_entry_id=None,
+            created_at=datetime.now(UTC),
+        )
+    )
+    db_session.commit()
+
+    result = run_reconciliation(db=db_session, apply=True, triggered_by="pytest")
+    assert result.repaired_count == 0
+    assert [m["review_reason"] for m in result.mismatches] == ["missing_ledger_entry"]
+
+    db_session.expire_all()
+    assert (
+        db_session.query(Inventory)
+        .filter_by(sku_id="SKU-000921")
+        .one()
+        .quantity_on_hand
+        == 65
+    )

@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.models.inventory import Inventory
+from app.models.stock_lot import StockLot
 from app.schemas.inventory import (
     InventoryCreate,
     InventoryUpdate,
@@ -633,6 +634,16 @@ def delete_inventory(
     deleted_version = item.version
 
     try:
+        if int(item.quantity_on_hand) != 0:
+            apply_stock_change(
+                db=db,
+                inventory=item,
+                delta=-int(item.quantity_on_hand),
+                reason="inventory_deleted",
+            )
+        db.query(StockLot).filter(
+            StockLot.sku_id == sku_id, StockLot.warehouse_id == warehouse_id
+        ).delete(synchronize_session=False)
         db.delete(item)
         db.commit()
         # Fence above the last version so an in-flight read can't re-cache
