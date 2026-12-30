@@ -1,7 +1,7 @@
 """Add inventory.quarantine_quantity and stock_returns table
 
-Revision ID: 015_returns_quarantine
-Revises: 014_lot_expiry_tracking
+Revision ID: 016_returns_quarantine
+Revises: 015_reconciliation_runs
 """
 
 from typing import Sequence, Union
@@ -9,8 +9,8 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "015_returns_quarantine"
-down_revision: Union[str, None] = "014_lot_expiry_tracking"
+revision: str = "016_returns_quarantine"
+down_revision: Union[str, None] = "015_reconciliation_runs"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

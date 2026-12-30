@@ -110,7 +110,7 @@ def _seed_return_env(
     return inv, po
 
 
-def test_migration_015_creates_quarantine_and_stock_returns_table(tmp_path):
+def test_migration_016_creates_quarantine_and_stock_returns_table(tmp_path):
     db_file = tmp_path / "returns_mig.db"
     db_url = f"sqlite:///{db_file}"
     cfg = Config("alembic.ini")
