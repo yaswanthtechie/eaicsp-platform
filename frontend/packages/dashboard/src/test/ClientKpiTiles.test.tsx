@@ -108,11 +108,11 @@ describe("C9 - Client KPI Tiles", () => {
     expect(table).toHaveTextContent("SKU-000001");
     expect(table).toHaveTextContent("Product Alpha");
     expect(table).toHaveTextContent("Bangalore Warehouse");
-    expect(table).toHaveTextContent("3 days");
+    expect(table).toHaveTextContent("3.0 days");
 
     expect(table).toHaveTextContent("SKU-000002");
     expect(table).toHaveTextContent("Product Beta");
-    expect(table).toHaveTextContent("5 days");
+    expect(table).toHaveTextContent("5.0 days");
   });
 
   it("displays a warning when the latest client data is untrusted", async () => {

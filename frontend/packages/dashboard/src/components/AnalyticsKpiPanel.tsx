@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { TOptions } from "i18next";
 import { Button } from "@/components/ui/button";
 import { colors, radius, space } from "../tokens";
 import {
@@ -14,7 +15,6 @@ import {
 } from "../utils/analyticsKpiSnapshot";
 import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import { useTranslation } from "react-i18next";
-import i18n from "../i18n";
 import {
   formatNumber,
   formatPercentage,
@@ -81,7 +81,10 @@ export default function AnalyticsKpiPanel({
 
   const [kpis, setKpis] = useState<AnalyticsKpi[] | null>(null);
   const [state, setState] = useState<KpiPanelState>(null);
-  const [errorMessage, setErrorMessage] = useState("");
+  const [errorKey, setErrorKey] = useState("analyticsKpi.loadError");
+  const [errorValues, setErrorValues] = useState<TOptions | undefined>(
+    undefined,
+  );
   const [showingSnapshot, setShowingSnapshot] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
@@ -94,7 +97,8 @@ export default function AnalyticsKpiPanel({
       if (refresh) {
         setIsLoading(true);
         setState(null);
-        setErrorMessage("");
+        setErrorKey("analyticsKpi.loadError");
+        setErrorValues(undefined);
       }
 
       try {
@@ -111,9 +115,13 @@ export default function AnalyticsKpiPanel({
           saveAnalyticsKpiSnapshot(data);
         }
       } catch (caughtError) {
-        setErrorMessage(
-          getApiErrorTranslation(caughtError, i18n.t, "analyticsKpi.loadError"),
+        const error = getApiErrorTranslation(
+          caughtError,
+          "analyticsKpi.loadError",
         );
+
+        setErrorKey(error.key);
+        setErrorValues(error.values);
         setState("error");
 
         if (!hasKpisRef.current) {
@@ -164,9 +172,13 @@ export default function AnalyticsKpiPanel({
       } catch (caughtError) {
         if (cancelled) return;
 
-        setErrorMessage(
-          getApiErrorTranslation(caughtError, i18n.t, "analyticsKpi.loadError"),
+        const error = getApiErrorTranslation(
+          caughtError,
+          "analyticsKpi.loadError",
         );
+
+        setErrorKey(error.key);
+        setErrorValues(error.values);
         setState("error");
 
         if (!hasKpisRef.current) {
@@ -283,7 +295,9 @@ export default function AnalyticsKpiPanel({
           <p>
             {showingSnapshot
               ? t("analyticsKpi.snapshotUnavailable")
-              : errorMessage}
+              : errorValues?.status !== undefined
+                ? t(errorKey, { status: errorValues.status })
+                : t(errorKey)}
           </p>
           <Button
             type="button"

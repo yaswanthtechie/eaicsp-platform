@@ -15,6 +15,15 @@ export function formatNumber(
   return new Intl.NumberFormat(getLocale(language)).format(value);
 }
 
+export function formatExactNumber(
+  value: number,
+  language?: AppLanguage,
+): string {
+  return new Intl.NumberFormat(getLocale(language), {
+    maximumFractionDigits: 20,
+  }).format(value);
+}
+
 export function formatDecimalNumber(
   value: number,
   fractionDigits = 1,

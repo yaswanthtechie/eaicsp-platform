@@ -414,4 +414,32 @@ describe("AnalyticsKpiPanel", () => {
       });
     }
   });
+
+  it("translates a visible error when the language changes", async () => {
+    apiMocks.fetchKpiDashboard.mockRejectedValue(new Error("boom"));
+
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+
+      render(<AnalyticsKpiPanel />);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        i18n.t("analyticsKpi.loadError", { lng: "en" }),
+      );
+
+      await act(async () => {
+        await i18n.changeLanguage("hi");
+      });
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        i18n.t("analyticsKpi.loadError", { lng: "hi" }),
+      );
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+    }
+  });
 });

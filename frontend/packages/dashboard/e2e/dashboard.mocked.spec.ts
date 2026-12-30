@@ -520,9 +520,8 @@ test("shows an error state when the supplier performance API returns 500", async
   const error = page.getByRole("alert");
 
   await expect(error).toBeVisible();
-  await expect(error).toContainText("Unable to load supplier data.");
+  await expect(error).toContainText("The service is temporarily unavailable.");
   await expect(error.getByRole("button", { name: "Retry" })).toBeVisible();
-
   await expect(page.locator("tbody")).toHaveCount(0);
 });
 

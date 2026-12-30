@@ -375,4 +375,22 @@ describe("C6 - Alert Details Drawer", () => {
 
     expect(results.violations).toEqual([]);
   });
+
+  it("shows run IDs and decimals exactly, and groups counts", () => {
+    const alert: AlertMessage = {
+      ...getMockAlert("data.pipeline.completed"),
+      payload: {
+        run_id: 1042,
+        status: "SUCCESS",
+        rows_inserted: 125000,
+        duration_seconds: 0.12345,
+      },
+    };
+
+    const { dialog } = openAlert(alert);
+
+    expect(within(dialog).getByText("1042")).toBeInTheDocument();
+    expect(within(dialog).getByText("1,25,000")).toBeInTheDocument();
+    expect(within(dialog).getByText("0.12345")).toBeInTheDocument();
+  });
 });

@@ -20,7 +20,10 @@ const zLoginResponse = z.object({
   access_token: z.string(),
   refresh_token: z.string(),
   token_type: z.string().optional(),
-  mfa_required: z.boolean().optional(),
+});
+
+const zMfaChallenge = z.object({
+  mfa_required: z.literal(true),
 });
 
 const zJwtPayload = z.object({
@@ -142,6 +145,15 @@ async function readTokens(
   }
 
   if (isLoginResponse) {
+    if (zMfaChallenge.safeParse(payload).success) {
+      throw new AuthError(
+        "unsupported",
+        "This account uses multi-factor sign-in, which the dashboard does not support yet.",
+        undefined,
+        "MFA_UNSUPPORTED",
+      );
+    }
+
     const parsed = zLoginResponse.safeParse(payload);
 
     if (!parsed.success) {
@@ -149,15 +161,6 @@ async function readTokens(
       throw new AuthError(
         "unavailable",
         "Unexpected response from the authentication service.",
-      );
-    }
-
-    if (parsed.data.mfa_required === true) {
-      throw new AuthError(
-        "unsupported",
-        "This account uses multi-factor sign-in, which the dashboard does not support yet.",
-        undefined,
-        "MFA_UNSUPPORTED",
       );
     }
 

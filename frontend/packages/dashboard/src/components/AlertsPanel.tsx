@@ -22,7 +22,12 @@ import {
   ALERT_ANNOUNCE_THROTTLE_MS,
 } from "../config/alerts";
 import { parseAlertUrlState, updateAlertUrl } from "../utils/dashboardUrlState";
-import { formatDateTime, formatTime, formatNumber } from "../utils/formatting";
+import {
+  formatDateTime,
+  formatTime,
+  formatNumber,
+  formatExactNumber,
+} from "../utils/formatting";
 
 interface AlertsPanelProps {
   alerts: AlertMessage[];
@@ -127,7 +132,7 @@ function formatFieldLabel(key: string): string {
   });
 }
 
-function formatFieldValue(value: unknown): string {
+function formatFieldValue(key: string, value: unknown): string {
   if (value === undefined || value === null || value === "") {
     return i18n.t("common.notAvailable");
   }
@@ -137,10 +142,40 @@ function formatFieldValue(value: unknown): string {
   }
 
   if (typeof value === "number" && Number.isFinite(value)) {
-    return formatNumber(value);
+    return key.endsWith("_id") ? String(value) : formatExactNumber(value);
   }
 
   return String(value);
+}
+
+function translateAlertValue(
+  value: string,
+  category: "tier" | "status",
+): string {
+  const normalized = value
+    .trim()
+    .toLowerCase()
+    .replace(/[_\s-]+([a-z0-9])/g, (_, character: string) =>
+      character.toUpperCase(),
+    );
+
+  const keys =
+    category === "tier"
+      ? [`supplierScorecard.tiers.${normalized}`]
+      : [
+          `shipmentStatus.${normalized}`,
+          `alerts.severity.${normalized}`,
+        ];
+
+  for (const key of keys) {
+    const translated = i18n.t(key);
+
+    if (translated !== key) {
+      return translated;
+    }
+  }
+
+  return value;
 }
 
 function formatAlertMessage(
@@ -184,11 +219,11 @@ function formatAlertMessage(
     quantity: getNumeric("quantity_on_hand"),
     reorderPoint: getNumeric("reorder_point"),
     supplier: getText("supplier"),
-    newTier: getText("new_tier"),
+    newTier: translateAlertValue(getText("new_tier"), "tier"),
     shipmentId: getText("shipment_id"),
     etaDays: getNumeric("eta_days"),
     runId: getText("run_id"),
-    status: getText("status"),
+    status: translateAlertValue(getText("status"), "status"),
   };
 
   const translations: Record<string, () => string> = {
@@ -463,7 +498,7 @@ function AlertPayloadDetails({
               ? formatProductLabel(value, productNames)
               : key === "warehouse_id" && typeof value === "string"
                 ? formatWarehouseLabel(value, warehouseNames)
-                : formatFieldValue(value)}
+                : formatFieldValue(key, value)}
           </pre>
         </div>
       ))}

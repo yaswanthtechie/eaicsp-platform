@@ -11,7 +11,7 @@ import {
   formatDecimalNumber,
   formatPercentage,
 } from "../utils/formatting";
-import { translateApiError } from "../utils/apiErrorTranslation";
+import { getApiErrorTranslation } from "../utils/apiErrorTranslation";
 
 type LoadState = "loading" | "success" | "error";
 
@@ -101,14 +101,16 @@ export default function ClientKpiTiles() {
 
   const [data, setData] = useState<ClientKpiDashboardResponse | null>(null);
   const [state, setState] = useState<LoadState>("loading");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<
+    ReturnType<typeof getApiErrorTranslation> | null
+  >(null);
   const [showSkus, setShowSkus] = useState(false);
 
   const hasDataRef = useRef(false);
 
   const loadData = useCallback(async () => {
     setState("loading");
-    setError("");
+    setError(null);
 
     try {
       const result = await fetchClientKpis();
@@ -117,11 +119,11 @@ export default function ClientKpiTiles() {
       setState("success");
     } catch (err: unknown) {
       setError(
-        translateApiError(err, t, "clientKpi.loadError"),
+        getApiErrorTranslation(err, "clientKpi.loadError"),
       );
       setState("error");
     }
-  }, [t]);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -134,14 +136,14 @@ export default function ClientKpiTiles() {
 
         setData(result);
         hasDataRef.current = true;
-        setError("");
+        setError(null);
         setState("success");
       } catch (err: unknown) {
         if (cancelled) return;
 
         if (!hasDataRef.current) {
           setError(
-            translateApiError(err, t, "clientKpi.loadError"),
+            getApiErrorTranslation(err, "clientKpi.loadError"),
           );
           setState("error");
         }
@@ -154,7 +156,7 @@ export default function ClientKpiTiles() {
     return () => {
       cancelled = true;
     };
-  }, [t]);
+  }, []);
 
   if (state === "loading") {
     return (
@@ -184,7 +186,12 @@ export default function ClientKpiTiles() {
             marginBottom: space.md,
           }}
         >
-          {error}
+          {error
+            ? error.values
+              ? t(error.key, error.values)
+              : t(error.key)
+            : t("clientKpi.loadError")
+          }
         </div>
 
         <button
@@ -469,7 +476,7 @@ export default function ClientKpiTiles() {
                       </td>
 
                       <td style={{ padding: space.sm, textAlign: "right" }}>
-                        {sku.days_of_cover} {" "}
+                        {formatDecimalNumber(sku.days_of_cover, 1)} {" "}
                         {t("clientKpi.days")}
                       </td>
                     </tr>
