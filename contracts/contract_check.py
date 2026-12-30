@@ -1,6 +1,7 @@
 import argparse
 import os
 import sys
+from pathlib import Path
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
@@ -71,7 +72,22 @@ def _run_coverage(argv: list[str]) -> int:
     )
     args = parser.parse_args(argv)
 
-    report = build_coverage_report(args.repo_root, contracts_dir=args.contracts_dir)
+    repo_root = Path(args.repo_root).resolve()
+    contracts_dir = (
+        Path(args.contracts_dir).resolve()
+        if args.contracts_dir
+        else (repo_root / "contracts")
+    )
+    events_dir = contracts_dir / "events"
+    if not events_dir.is_dir():
+        print(
+            f"Error: Events directory not found at '{events_dir}'. "
+            "Run from the repo root or pass --repo-root / --contracts-dir.",
+            file=sys.stderr,
+        )
+        return 2
+
+    report = build_coverage_report(repo_root, contracts_dir=contracts_dir)
     md_output = report.to_markdown()
     json_output = report.to_json()
 
