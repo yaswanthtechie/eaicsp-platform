@@ -622,10 +622,13 @@ def delete_inventory(
     sku_id: str,
     warehouse_id: str,
 ):
-    item = get_inventory(
-        db=db,
-        sku_id=sku_id,
-        warehouse_id=warehouse_id,
+    # Lock and refresh the row so the closing entry uses the current quantity.
+    item = (
+        db.query(Inventory)
+        .filter(Inventory.sku_id == sku_id, Inventory.warehouse_id == warehouse_id)
+        .populate_existing()
+        .with_for_update()
+        .first()
     )
 
     if item is None:
@@ -634,13 +637,13 @@ def delete_inventory(
     deleted_version = item.version
 
     try:
-        if int(item.quantity_on_hand) != 0:
-            apply_stock_change(
-                db=db,
-                inventory=item,
-                delta=-int(item.quantity_on_hand),
-                reason="inventory_deleted",
-            )
+        # Always written, even at 0: reconciliation starts counting after it.
+        apply_stock_change(
+            db=db,
+            inventory=item,
+            delta=-int(item.quantity_on_hand),
+            reason="inventory_deleted",
+        )
         db.query(StockLot).filter(
             StockLot.sku_id == sku_id, StockLot.warehouse_id == warehouse_id
         ).delete(synchronize_session=False)

@@ -5,6 +5,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy.orm import sessionmaker
 
 from app.cli import main as cli_main
 from app.core.auth import verify_token
@@ -936,3 +937,81 @@ def test_missing_ledger_entry_prevents_repair_and_flags_review_reason(db_session
         .quantity_on_hand
         == 65
     )
+
+
+def _import_stock(db_session, qty: int) -> None:
+    from app.services.client_import_service import (
+        StagingDataset,
+        import_staging_dataset,
+    )
+
+    row = {
+        "sku_id": "SKU-000001",
+        "warehouse_id": "WH-BLR-01",
+        "quantity_on_hand": str(qty),
+        "reorder_point": "30",
+        "safety_stock": "10",
+        "snapshot_date": "2026-11-10",
+    }
+    import_staging_dataset(
+        db_session, StagingDataset(inventory_snapshots=[row]), dry_run=False
+    )
+    db_session.commit()
+
+
+def _delete_item(db_session) -> None:
+    from app.services.inventory_service import delete_inventory
+
+    assert delete_inventory(
+        db=db_session, sku_id="SKU-000001", warehouse_id="WH-BLR-01"
+    )
+
+
+@pytest.mark.parametrize("sold", [0, 10])
+def test_delete_then_import_keeps_imported_stock(db_session, sold):
+    from tests.test_client_data_readiness import _seed_master_data
+
+    _seed_master_data(db_session)
+    _import_stock(db_session, 500)
+    _delete_item(db_session)
+    _import_stock(db_session, 500)
+    if sold:
+        inv = db_session.query(Inventory).filter_by(sku_id="SKU-000001").one()
+        apply_stock_change(
+            db=db_session, inventory=inv, delta=-sold, reason="decrement"
+        )
+        db_session.commit()
+
+    run_reconciliation(db=db_session, apply=True)
+    db_session.expire_all()
+    inv = db_session.query(Inventory).filter_by(sku_id="SKU-000001").one()
+    assert inv.quantity_on_hand == 500 - sold
+    assert run_reconciliation(db=db_session, apply=True).mismatch_count == 0
+
+
+def test_deleted_item_leaves_no_mismatch_or_orphan(db_session):
+    from tests.test_client_data_readiness import _seed_master_data
+
+    _seed_master_data(db_session)
+    _import_stock(db_session, 500)
+    _delete_item(db_session)
+
+    result = run_reconciliation(db=db_session, apply=True)
+    assert (result.mismatch_count, result.orphan_ledger_count) == (0, 0)
+
+
+def test_delete_closes_ledger_with_current_quantity(db_session):
+    inv = _seed_inv(db_session, sku_id="SKU-000001", qty=0)
+    apply_stock_change(db=db_session, inventory=inv, delta=50, reason="decrement")
+    db_session.commit()
+    db_session.refresh(inv)
+
+    # Another session receives 100 after this session has loaded the row.
+    with sessionmaker(bind=test_engine)() as other:
+        row = other.query(Inventory).filter_by(sku_id="SKU-000001").one()
+        apply_stock_change(db=other, inventory=row, delta=100, reason="decrement")
+        other.commit()
+
+    assert inv.quantity_on_hand == 50
+    _delete_item(db_session)
+    assert sum(e.change for e in db_session.query(StockLedger)) == 0

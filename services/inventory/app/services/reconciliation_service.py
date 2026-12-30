@@ -9,7 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import and_, case, exists, func, or_, text, tuple_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.core.config import settings
 from app.database import SessionLocal
@@ -84,6 +84,19 @@ class ReconciliationSummary:
         )
 
 
+def _after_last_delete() -> Any:
+    """Match only ledger rows written since the item was last deleted."""
+    closing = aliased(StockLedger)
+    return ~exists().where(
+        and_(
+            closing.sku_id == StockLedger.sku_id,
+            closing.warehouse_id == StockLedger.warehouse_id,
+            closing.reason == "inventory_deleted",
+            closing.id >= StockLedger.id,
+        )
+    )
+
+
 def _find_mismatches(db: Session) -> tuple[int, list[dict[str, Any]]]:
     """Compare Inventory on-hand and reserved against ledger & active reservation sums via GROUP BY."""
     inv_rows = db.query(Inventory).all()
@@ -97,6 +110,7 @@ def _find_mismatches(db: Session) -> tuple[int, list[dict[str, Any]]]:
             StockLedger.warehouse_id,
             func.coalesce(func.sum(StockLedger.change), 0),
         )
+        .filter(_after_last_delete())
         .group_by(StockLedger.sku_id, StockLedger.warehouse_id)
         .all()
     )
@@ -386,7 +400,7 @@ def _find_orphan_ledger_entries(db: Session) -> list[dict[str, Any]]:
             Inventory.warehouse_id == StockLedger.warehouse_id,
         )
     )
-    for entry in db.query(StockLedger).filter(~inv_exists).all():
+    for entry in db.query(StockLedger).filter(~inv_exists, _after_last_delete()):
         _add(entry, "inventory")
 
     return [orphans_by_id[k] for k in sorted(orphans_by_id)]
@@ -443,7 +457,7 @@ def _load_repair_states(
             func.min(StockLedger.id),
             func.sum(case((StockLedger.reason == "opening_balance", 1), else_=0)),
         )
-        .filter(ledger_key.in_(keys))
+        .filter(ledger_key.in_(keys), _after_last_delete())
         .group_by(StockLedger.sku_id, StockLedger.warehouse_id)
     ):
         state = states[(sku, wh)]
