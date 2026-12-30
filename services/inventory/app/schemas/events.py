@@ -198,7 +198,7 @@ class InventoryStockReturnedPayload(BaseModel):
     sku_id: str = Field(pattern=r"^SKU-\d{6}$")
     warehouse_id: str = Field(pattern=r"^WH-[A-Z]{3}-\d{2}$")
     quantity: int = Field(ge=1)
-    source: Annotated[str, Field(min_length=1)]
+    source: Literal["customer", "store", "receiving_damage"]
     reason: Annotated[str, Field(min_length=1)]
     status: Literal["DISPOSED"] = "DISPOSED"
     restocked_quantity: int = Field(ge=0)

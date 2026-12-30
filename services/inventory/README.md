@@ -492,3 +492,9 @@ query OperationalInsights {
 - **Goods receipts:** `lot_number` and `expiry_date` are required (`422`) when `tracks_expiry=true`; past `expiry_date` is always rejected (`422`). Non-perishable receipts without an explicit `lot_number` are assigned a generated `LOT-<receipt_id>` (or `LOT-<receipt_id>-<line>` for multi-line receipts) with `expiry_date = NULL`.
 - **FEFO allocation:** Reservations and stock issues allocate across non-expired lots earliest `expiry_date` first, then oldest `received_at`, splitting across lots when needed. Expired lots are never allocated.
 - **Endpoints & worker:** `GET /api/v1/inventory/lots` and read-only `GET /api/v1/inventory/reports/near-expiry` (`days` defaults to `NEAR_EXPIRY_DAYS`). The scheduled near-expiry worker (`ENABLE_NEAR_EXPIRY_WORKER`) emits `inventory.stock.expiring` once per lot using `NEAR_EXPIRY_DAYS`.
+
+## Returns & Quarantine (R16-B12)
+
+- **Receipt (`POST /api/v1/inventory/returns`):** Requires `inventory:write` and a mandatory `Idempotency-Key`. Accepts `source` in `{"customer", "store", "receiving_damage"}` and non-blank `reason`. Places returned units into `inventory.quarantine_quantity` without increasing sellable `quantity_on_hand`.
+- **Listing (`GET /api/v1/inventory/returns`):** Accepts `inventory:read` or `inventory:inspect` with `status`, `warehouse_id`, `supplier_id`, and pagination.
+- **Inspection & Disposition (`POST /api/v1/inventory/returns/{return_id}/disposition`):** Requires `inventory:inspect`. One-time atomic split across `restock_quantity`, `scrap_quantity`, and `return_to_supplier_quantity` (`409` on repeat). Restocking adds to lots when the SKU has lots or `tracks_expiry=true` (requiring `lot_number` and `expiry_date` for expiry-tracked SKUs). `return_to_supplier_quantity > 0` requires a received/partially-received PO matching any original `po_id` and capped at received units. Emits `inventory.stock.returned` v1 via the outbox.

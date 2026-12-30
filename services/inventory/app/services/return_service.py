@@ -1,15 +1,26 @@
 from datetime import UTC, datetime
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app.models.goods_receipt import GoodsReceipt, GoodsReceiptItem
 from app.models.inventory import Inventory
 from app.models.purchase_order import PurchaseOrder
 from app.models.stock_return import RETURN_STATUSES, StockReturn
 from app.schemas.events import InventoryStockReturnedPayload
-from app.schemas.returns import ReturnCreateRequest, ReturnDispositionRequest
+from app.schemas.returns import (
+    ReturnCreateRequest,
+    ReturnDispositionRequest,
+    ReturnSource,
+)
 from app.services.cache_service import invalidate_inventory_cache
+from app.services.lot_service import (
+    LotValidationError,
+    add_unallocated_lot_stock,
+    has_lots,
+    validate_positive_lot_input,
+)
 from app.services.outbox_service import record_event
 from app.services.stock_ledger_service import apply_stock_change
 from app.services.valuation_service import add_cost_layer, latest_unit_cost
@@ -162,6 +173,10 @@ def dispose_return(
             )
 
         linked_po: PurchaseOrder | None = None
+        if ret.po_id is not None and data.po_id is not None and data.po_id != ret.po_id:
+            raise ReturnValidationError(
+                f"Disposition po_id ({data.po_id}) must match original return po_id ({ret.po_id})"
+            )
         effective_po_id = data.po_id or ret.po_id
         if rts_qty > 0:
             if not effective_po_id:
@@ -180,6 +195,63 @@ def dispose_return(
                     f"Purchase order {effective_po_id} is for SKU {linked_po.sku_id}, "
                     f"not {ret.sku_id}"
                 )
+            po_status = str(linked_po.status or "").strip().lower()
+            if po_status not in {"received", "partially_received"}:
+                raise ReturnValidationError(
+                    f"Purchase order {effective_po_id} has status '{linked_po.status}' "
+                    "and has not been received"
+                )
+
+            gr_count = int(
+                db.query(func.count(GoodsReceipt.receipt_id))
+                .filter(GoodsReceipt.po_id == effective_po_id)
+                .scalar()
+                or 0
+            )
+            if gr_count > 0:
+                received_on_po = int(
+                    db.query(
+                        func.coalesce(func.sum(GoodsReceiptItem.quantity_received), 0)
+                    )
+                    .join(
+                        GoodsReceipt,
+                        GoodsReceipt.receipt_id == GoodsReceiptItem.receipt_id,
+                    )
+                    .filter(
+                        GoodsReceipt.po_id == effective_po_id,
+                        GoodsReceiptItem.sku_id == ret.sku_id,
+                    )
+                    .scalar()
+                    or 0
+                )
+            else:
+                # Legacy /receive endpoint creates no GoodsReceipt rows; fall back to PO quantity.
+                received_on_po = int(linked_po.quantity or 0)
+
+            already_returned_on_po = int(
+                db.query(
+                    func.coalesce(
+                        func.sum(StockReturn.returned_to_supplier_quantity), 0
+                    )
+                )
+                .filter(
+                    StockReturn.returned_to_supplier_quantity > 0,
+                    or_(
+                        StockReturn.disposition_po_id == effective_po_id,
+                        (
+                            StockReturn.disposition_po_id.is_(None)
+                            & (StockReturn.po_id == effective_po_id)
+                        ),
+                    ),
+                )
+                .scalar()
+                or 0
+            )
+            if already_returned_on_po + rts_qty > received_on_po:
+                raise ReturnValidationError(
+                    f"Cannot return {rts_qty} units against PO {effective_po_id}: "
+                    f"already returned {already_returned_on_po} of {received_on_po} received units"
+                )
 
         if int(inventory.quarantine_quantity or 0) < int(ret.quantity):
             raise ReturnValidationError(
@@ -193,15 +265,44 @@ def dispose_return(
         )
 
         if restock_qty > 0:
-            apply_stock_change(
+            tracks_expiry, cleaned_lot = validate_positive_lot_input(
                 db=db,
-                inventory=inventory,
-                delta=restock_qty,
-                reason="return_restocked",
-                reference=ret.return_id,
-                changed_by=inspected_by,
-                timestamp=now,
+                sku_id=sku_id,
+                lot_number=data.lot_number,
+                expiry_date=data.expiry_date,
+                as_of_date=now.date(),
             )
+            if tracks_expiry and not cleaned_lot:
+                raise LotValidationError(
+                    f"lot_number is required for expiry-tracked SKU {sku_id}"
+                )
+            if (
+                tracks_expiry
+                or has_lots(db, sku_id, warehouse_id)
+                or cleaned_lot is not None
+                or data.expiry_date is not None
+            ):
+                add_unallocated_lot_stock(
+                    db=db,
+                    inventory=inventory,
+                    quantity=restock_qty,
+                    reason="return_restocked",
+                    reference=ret.return_id,
+                    changed_by=inspected_by,
+                    timestamp=now,
+                    lot_number=cleaned_lot,
+                    expiry_date=data.expiry_date,
+                )
+            else:
+                apply_stock_change(
+                    db=db,
+                    inventory=inventory,
+                    delta=restock_qty,
+                    reason="return_restocked",
+                    reference=ret.return_id,
+                    changed_by=inspected_by,
+                    timestamp=now,
+                )
             inventory.version = int(inventory.version or 0) + 1
             unit_cost = latest_unit_cost(
                 db=db, sku_id=sku_id, warehouse_id=warehouse_id
@@ -257,7 +358,7 @@ def dispose_return(
             sku_id=ret.sku_id,
             warehouse_id=ret.warehouse_id,
             quantity=int(ret.quantity),
-            source=ret.source,
+            source=cast(ReturnSource, ret.source),
             reason=ret.reason,
             status="DISPOSED",
             restocked_quantity=restock_qty,

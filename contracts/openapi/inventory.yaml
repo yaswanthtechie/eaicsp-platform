@@ -3397,10 +3397,12 @@ components:
           description: Returned quantity placed into quarantine
         source:
           type: string
-          maxLength: 64
-          minLength: 1
+          enum:
+          - customer
+          - store
+          - receiving_damage
           title: Source
-          description: Source of return (e.g. customer, transit, warehouse)
+          description: Source of return (customer, store, or receiving_damage)
         reason:
           type: string
           maxLength: 255
@@ -3455,6 +3457,20 @@ components:
           title: Po Id
           description: Purchase Order ID (required when return_to_supplier_quantity
             > 0)
+        lot_number:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Lot Number
+          description: Lot number (required when restocking an expiry-tracked SKU)
+        expiry_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Expiry Date
+          description: Lot expiry date in YYYY-MM-DD format (required when restocking
+            an expiry-tracked SKU)
         notes:
           anyOf:
           - type: string

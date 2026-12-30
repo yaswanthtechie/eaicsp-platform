@@ -32,6 +32,11 @@ def upgrade() -> None:
                     server_default="0",
                 ),
             )
+            with op.batch_alter_table("inventory") as batch_op:
+                batch_op.create_check_constraint(
+                    "ck_inventory_quarantine_quantity_non_negative",
+                    "quarantine_quantity >= 0",
+                )
 
     if "stock_returns" not in tables:
         op.create_table(
@@ -121,4 +126,9 @@ def downgrade() -> None:
     if "inventory" in tables:
         cols = {c["name"] for c in inspector.get_columns("inventory")}
         if "quarantine_quantity" in cols:
+            with op.batch_alter_table("inventory") as batch_op:
+                batch_op.drop_constraint(
+                    "ck_inventory_quarantine_quantity_non_negative",
+                    type_="check",
+                )
             op.drop_column("inventory", "quarantine_quantity")

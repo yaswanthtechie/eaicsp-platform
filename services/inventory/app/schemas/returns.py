@@ -1,12 +1,15 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
+
+ReturnSource = Literal["customer", "store", "receiving_damage"]
 
 
 class ReturnCreateRequest(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
+        str_strip_whitespace=True,
         json_schema_extra={
             "example": {
                 "sku_id": "SKU-000123",
@@ -28,10 +31,8 @@ class ReturnCreateRequest(BaseModel):
         description="Canonical Warehouse ID (e.g. WH-BLR-01)",
     )
     quantity: int = Field(gt=0, description="Returned quantity placed into quarantine")
-    source: str = Field(
-        min_length=1,
-        max_length=64,
-        description="Source of return (e.g. customer, transit, warehouse)",
+    source: ReturnSource = Field(
+        description="Source of return (customer, store, or receiving_damage)",
     )
     reason: str = Field(
         min_length=1,
@@ -66,6 +67,14 @@ class ReturnDispositionRequest(BaseModel):
         default=None,
         pattern=r"^PO-\d{4}-\d{6}$",
         description="Purchase Order ID (required when return_to_supplier_quantity > 0)",
+    )
+    lot_number: Optional[str] = Field(
+        default=None,
+        description="Lot number (required when restocking an expiry-tracked SKU)",
+    )
+    expiry_date: Optional[date] = Field(
+        default=None,
+        description="Lot expiry date in YYYY-MM-DD format (required when restocking an expiry-tracked SKU)",
     )
     notes: Optional[str] = Field(default=None, max_length=1000)
 

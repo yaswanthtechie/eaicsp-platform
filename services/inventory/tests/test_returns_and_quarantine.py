@@ -110,7 +110,7 @@ def _seed_return_env(
     return inv, po
 
 
-def test_migration_014_creates_quarantine_and_stock_returns_table(tmp_path):
+def test_migration_015_creates_quarantine_and_stock_returns_table(tmp_path):
     db_file = tmp_path / "returns_mig.db"
     db_url = f"sqlite:///{db_file}"
     cfg = Config("alembic.ini")
@@ -381,7 +381,7 @@ def test_split_disposition_validation_409_ledger_event_and_supplier_quality(
     assert perf is not None
     assert perf.return_count == 1
     assert perf.returned_units_count == 3
-    assert perf.quality_rate_percent == 0.0  # 1 received PO, 1 return -> 0%
+    assert perf.quality_rate_percent == 85.0  # (20 received - 3 returned) / 20 * 100
 
 
 def test_return_idempotency_replay_and_concurrent_duplicates(client, db_session):
@@ -466,7 +466,7 @@ def test_list_returns_filters_and_pagination(client, db_session):
             "sku_id": "SKU-000956",
             "warehouse_id": "WH-MUM-01",
             "quantity": 5,
-            "source": "transit",
+            "source": "store",
             "reason": "Defect B",
             "po_id": "PO-2026-000956",
         },
@@ -508,3 +508,371 @@ def test_list_returns_filters_and_pagination(client, db_session):
     # Invalid filter rejected (422)
     bad_filter = client.get("/api/v1/inventory/returns", params={"status": "INVALID"})
     assert bad_filter.status_code == 422
+
+
+def test_restocked_units_can_be_reserved_with_lots_without_lots_and_expiry_tracked(
+    client, db_session
+):
+    from datetime import date
+
+    from app.models.stock_lot import StockLot
+    from app.services.reservation_service import reserve_stock
+
+    # 1. SKU with existing lots: restock 5 onto 10 -> reserve 12 succeeds
+    _seed_return_env(
+        db_session,
+        sku_id="SKU-000960",
+        po_id="PO-2026-000960",
+        qty_on_hand=10,
+    )
+    db_session.add(
+        StockLot(
+            sku_id="SKU-000960",
+            warehouse_id="WH-BLR-01",
+            lot_number="LOT-EX-960",
+            quantity_on_hand=10,
+            quantity_reserved=0,
+        )
+    )
+    db_session.commit()
+
+    r_lot = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-lot-960"},
+        json={
+            "sku_id": "SKU-000960",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 5,
+            "source": "customer",
+            "reason": "Unopened",
+        },
+    )
+    assert r_lot.status_code == 201
+    d_lot = client.post(
+        f"/api/v1/inventory/returns/{r_lot.json()['return_id']}/disposition",
+        json={
+            "restock_quantity": 5,
+            "scrap_quantity": 0,
+            "return_to_supplier_quantity": 0,
+        },
+    )
+    assert d_lot.status_code == 200
+    res_lot = reserve_stock(db_session, "SKU-000960", "WH-BLR-01", quantity=12)
+    assert res_lot.status == "ACTIVE"
+
+    # 2. SKU without lots: restock 5 onto 10 -> reserve 12 succeeds
+    _seed_return_env(
+        db_session,
+        sku_id="SKU-000961",
+        po_id="PO-2026-000961",
+        qty_on_hand=10,
+    )
+    r_nolot = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-nolot-961"},
+        json={
+            "sku_id": "SKU-000961",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 5,
+            "source": "store",
+            "reason": "Overstock",
+        },
+    )
+    assert r_nolot.status_code == 201
+    d_nolot = client.post(
+        f"/api/v1/inventory/returns/{r_nolot.json()['return_id']}/disposition",
+        json={
+            "restock_quantity": 5,
+            "scrap_quantity": 0,
+            "return_to_supplier_quantity": 0,
+        },
+    )
+    assert d_nolot.status_code == 200
+    res_nolot = reserve_stock(db_session, "SKU-000961", "WH-BLR-01", quantity=12)
+    assert res_nolot.status == "ACTIVE"
+
+    # 3. Expiry-tracked SKU: missing lot/expiry -> 422; valid lot+expiry -> 200 and reservable
+    _seed_return_env(
+        db_session,
+        sku_id="SKU-000962",
+        po_id="PO-2026-000962",
+        qty_on_hand=10,
+    )
+    prod = db_session.get(Product, "SKU-000962")
+    assert prod is not None
+    prod.tracks_expiry = True
+    db_session.add(
+        StockLot(
+            sku_id="SKU-000962",
+            warehouse_id="WH-BLR-01",
+            lot_number="LOT-EX-962",
+            expiry_date=date.today() + timedelta(days=30),
+            quantity_on_hand=10,
+            quantity_reserved=0,
+        )
+    )
+    db_session.commit()
+
+    r_exp = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-exp-962"},
+        json={
+            "sku_id": "SKU-000962",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 5,
+            "source": "customer",
+            "reason": "Cold-chain return",
+        },
+    )
+    assert r_exp.status_code == 201
+    ret_exp_id = r_exp.json()["return_id"]
+
+    missing_lot = client.post(
+        f"/api/v1/inventory/returns/{ret_exp_id}/disposition",
+        json={
+            "restock_quantity": 5,
+            "scrap_quantity": 0,
+            "return_to_supplier_quantity": 0,
+        },
+    )
+    assert missing_lot.status_code == 422
+
+    future_exp = (date.today() + timedelta(days=45)).isoformat()
+    ok_exp = client.post(
+        f"/api/v1/inventory/returns/{ret_exp_id}/disposition",
+        json={
+            "restock_quantity": 5,
+            "scrap_quantity": 0,
+            "return_to_supplier_quantity": 0,
+            "lot_number": "LOT-RESTOCK-962",
+            "expiry_date": future_exp,
+        },
+    )
+    assert ok_exp.status_code == 200
+    res_exp = reserve_stock(db_session, "SKU-000962", "WH-BLR-01", quantity=12)
+    assert res_exp.status == "ACTIVE"
+
+
+def test_list_returns_allows_inspect_only_role_and_validates_source_and_reason(
+    client, db_session
+):
+    from app.core.auth import verify_token
+    from app.main import app
+
+    _seed_return_env(db_session, sku_id="SKU-000963", po_id="PO-2026-000963")
+
+    # Invalid source -> 422
+    bad_source = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-bad-src"},
+        json={
+            "sku_id": "SKU-000963",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 1,
+            "source": "banana",
+            "reason": "Damaged",
+        },
+    )
+    assert bad_source.status_code == 422
+
+    # Blank whitespace reason -> 422
+    blank_reason = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-blank-reason"},
+        json={
+            "sku_id": "SKU-000963",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 1,
+            "source": "customer",
+            "reason": "   ",
+        },
+    )
+    assert blank_reason.status_code == 422
+
+    # Role with only inventory:inspect (no inventory:read) can GET /returns
+    app.dependency_overrides[verify_token] = lambda: {
+        "valid": True,
+        "role": "compliance_officer",
+        "user_id": 9,
+        "email": "co@example.com",
+        "permissions": ["inventory:inspect"],
+    }
+    resp = client.get("/api/v1/inventory/returns")
+    assert resp.status_code == 200
+
+
+def test_disposition_po_validation_and_received_qty_cap(client, db_session):
+    _seed_return_env(
+        db_session,
+        sku_id="SKU-000964",
+        po_id="PO-2026-000964",
+        supplier_id="SUP-00045",
+    )
+    # Another supplier's draft PO for the same SKU
+    db_session.add(
+        Supplier(
+            supplier_id="SUP-00099",
+            supplier_name="Other Supplier",
+            sku_id="SKU-000964",
+            unit_cost=90.0,
+            lead_time_days=5,
+        )
+    )
+    db_session.add(
+        PurchaseOrder(
+            po_id="PO-2026-000999",
+            sku_id="SKU-000964",
+            warehouse_id="WH-BLR-01",
+            supplier_id="SUP-00099",
+            quantity=20,
+            unit_cost=90.0,
+            expected_cost=1800.0,
+            status="draft",
+            approval_status="draft",
+        )
+    )
+    db_session.commit()
+
+    r1 = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-po-val-1"},
+        json={
+            "sku_id": "SKU-000964",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 25,
+            "source": "receiving_damage",
+            "reason": "Broken batch",
+            "po_id": "PO-2026-000964",
+        },
+    )
+    assert r1.status_code == 201
+    ret1_id = r1.json()["return_id"]
+
+    # Overriding original po_id with a different PO -> 422
+    mismatch_po = client.post(
+        f"/api/v1/inventory/returns/{ret1_id}/disposition",
+        json={
+            "restock_quantity": 0,
+            "scrap_quantity": 0,
+            "return_to_supplier_quantity": 5,
+            "po_id": "PO-2026-000999",
+        },
+    )
+    assert mismatch_po.status_code == 422
+
+    # Exceeding received quantity (20 on PO-2026-000964) -> 422
+    over_cap = client.post(
+        f"/api/v1/inventory/returns/{ret1_id}/disposition",
+        json={
+            "restock_quantity": 0,
+            "scrap_quantity": 0,
+            "return_to_supplier_quantity": 25,
+        },
+    )
+    assert over_cap.status_code == 422
+
+    # Return without original po_id trying to charge a draft PO -> 422
+    r2 = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-po-val-2"},
+        json={
+            "sku_id": "SKU-000964",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 5,
+            "source": "customer",
+            "reason": "Damaged",
+        },
+    )
+    assert r2.status_code == 201
+    draft_po = client.post(
+        f"/api/v1/inventory/returns/{r2.json()['return_id']}/disposition",
+        json={
+            "restock_quantity": 0,
+            "scrap_quantity": 0,
+            "return_to_supplier_quantity": 5,
+            "po_id": "PO-2026-000999",
+        },
+    )
+    assert draft_po.status_code == 422
+
+
+def test_supplier_quality_unit_based_with_multiple_pos_and_partial_receipt(
+    client, db_session
+):
+    from app.services.supplier_performance_service import get_supplier_performance
+
+    _seed_return_env(
+        db_session,
+        sku_id="SKU-000965",
+        po_id="PO-2026-000965",
+        supplier_id="SUP-00077",
+    )
+    db_session.add(
+        PurchaseOrder(
+            po_id="PO-2026-000966",
+            sku_id="SKU-000965",
+            warehouse_id="WH-BLR-01",
+            supplier_id="SUP-00077",
+            quantity=20,
+            unit_cost=100.0,
+            expected_cost=2000.0,
+            status="partially_received",
+            approval_status="approved",
+        )
+    )
+    db_session.commit()
+
+    for idx in (1, 2):
+        r = client.post(
+            "/api/v1/inventory/returns",
+            headers={"Idempotency-Key": f"ret-sup-qual-{idx}"},
+            json={
+                "sku_id": "SKU-000965",
+                "warehouse_id": "WH-BLR-01",
+                "quantity": 1,
+                "source": "customer",
+                "reason": "Minor defect",
+                "po_id": "PO-2026-000965",
+            },
+        )
+        assert r.status_code == 201
+        d = client.post(
+            f"/api/v1/inventory/returns/{r.json()['return_id']}/disposition",
+            json={
+                "restock_quantity": 0,
+                "scrap_quantity": 0,
+                "return_to_supplier_quantity": 1,
+            },
+        )
+        assert d.status_code == 200
+
+    # Two 20-unit POs (received + partially_received) = 40 units; 2 returned -> 95.0%
+    perf = get_supplier_performance(db=db_session, supplier_id="SUP-00077")
+    assert perf is not None
+    assert perf.return_count == 2
+    assert perf.returned_units_count == 2
+    assert perf.quality_rate_percent == 95.0
+
+
+def test_delete_inventory_with_quarantine_returns_409(client, db_session):
+    _seed_return_env(
+        db_session,
+        sku_id="SKU-000967",
+        po_id="PO-2026-000967",
+        qty_on_hand=10,
+    )
+    r = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-del-409"},
+        json={
+            "sku_id": "SKU-000967",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 5,
+            "source": "customer",
+            "reason": "Quarantined",
+        },
+    )
+    assert r.status_code == 201
+
+    del_resp = client.delete("/api/v1/inventory/SKU-000967/WH-BLR-01")
+    assert del_resp.status_code == 409

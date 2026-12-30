@@ -84,8 +84,8 @@
         },
         "source": {
           "type": "string",
-          "minLength": 1,
-          "description": "Origin of the return (e.g. customer, transit, warehouse)."
+          "enum": ["customer", "store", "receiving_damage"],
+          "description": "Origin of the return (customer, store, or receiving_damage)."
         },
         "reason": {
           "type": "string",

@@ -3,7 +3,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.auth import require_permission
+from app.core.auth import require_any_permission, require_permission
 from app.database import get_db
 from app.schemas.returns import (
     ReturnCreateRequest,
@@ -16,6 +16,7 @@ from app.services.idempotency_service import (
     execute_idempotent,
     normalize_idempotency_key,
 )
+from app.services.lot_service import LotValidationError
 from app.services.return_service import (
     ReturnAlreadyDisposedError,
     ReturnNotFoundError,
@@ -34,7 +35,9 @@ router = APIRouter(
 @router.get(
     "",
     response_model=ReturnListResponse,
-    dependencies=[Depends(require_permission("inventory:read"))],
+    dependencies=[
+        Depends(require_any_permission("inventory:read", "inventory:inspect"))
+    ],
     summary="List stock returns with optional filters and pagination (R16-B12)",
     responses={
         200: {"description": "Paginated list of stock returns"},
@@ -71,7 +74,7 @@ def list_returns_route(
             limit=limit,
             offset=offset,
         )
-    except ReturnValidationError as exc:
+    except (ReturnValidationError, LotValidationError) as exc:
         raise HTTPException(
             status_code=422,
             detail=str(exc),
@@ -134,7 +137,7 @@ def create_return_route(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         ) from exc
-    except ReturnValidationError as exc:
+    except (ReturnValidationError, LotValidationError) as exc:
         raise HTTPException(
             status_code=422,
             detail=str(exc),
@@ -182,7 +185,7 @@ def dispose_return_route(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
-    except ReturnValidationError as exc:
+    except (ReturnValidationError, LotValidationError) as exc:
         raise HTTPException(
             status_code=422,
             detail=str(exc),
