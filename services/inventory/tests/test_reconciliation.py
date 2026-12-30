@@ -1015,3 +1015,48 @@ def test_delete_closes_ledger_with_current_quantity(db_session):
     assert inv.quantity_on_hand == 50
     _delete_item(db_session)
     assert sum(e.change for e in db_session.query(StockLedger)) == 0
+
+
+def test_delete_after_confirmed_reservation_leaves_no_orphan(db_session):
+    from app.services.inventory_service import delete_inventory
+
+    # SQLite only cascades the delete to stock_reservations with foreign keys on.
+    def enable_foreign_keys(dbapi_connection, _record):
+        dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+    is_sqlite = test_engine.dialect.name == "sqlite"
+    if is_sqlite:
+        event.listen(test_engine, "connect", enable_foreign_keys)
+    try:
+        inv = _seed_inv(db_session, sku_id="SKU-000922", qty=0)
+        apply_stock_change(
+            db=db_session, inventory=inv, delta=50, reason="initial_stock"
+        )
+        db_session.add(
+            StockReservation(
+                reservation_id="RES-DELETED-922",
+                sku_id="SKU-000922",
+                warehouse_id="WH-BLR-01",
+                quantity=5,
+                status="COMMITTED",
+            )
+        )
+        apply_stock_change(
+            db=db_session,
+            inventory=inv,
+            delta=-5,
+            reason="reservation_confirm",
+            reference="RES-DELETED-922",
+        )
+        db_session.commit()
+
+        assert delete_inventory(
+            db=db_session, sku_id="SKU-000922", warehouse_id="WH-BLR-01"
+        )
+        assert db_session.query(StockReservation).count() == 0
+
+        result = run_reconciliation(db=db_session, apply=True)
+        assert (result.mismatch_count, result.orphan_ledger_count) == (0, 0)
+    finally:
+        if is_sqlite:
+            event.remove(test_engine, "connect", enable_foreign_keys)

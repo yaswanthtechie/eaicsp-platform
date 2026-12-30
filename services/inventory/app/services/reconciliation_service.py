@@ -363,6 +363,7 @@ def _find_orphan_ledger_entries(db: Session) -> list[dict[str, Any]]:
         .filter(
             StockLedger.reason == "reservation_confirm",
             or_(StockLedger.reference.is_(None), ~res_exists),
+            _after_last_delete(),
         )
         .all()
     ):
