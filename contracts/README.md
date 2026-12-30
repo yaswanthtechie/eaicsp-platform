@@ -53,3 +53,22 @@ Compared with the commit your branch started from (the merge-base), each changed
 | `schema_removed` | an OpenAPI component schema was deleted |
 
 Adding an optional field passes. To make a breaking change, add a new version file (`v2` next to `v1`), keep `v1` unchanged, and tell the consumers on their issue first.
+
+### Contract Coverage Report
+
+Scan the repository read-only to report event schema versions, example validation status, Kafka producers/consumers (`services/`, `ml-services/`, `data-platform/`), uncontracted topics, and OpenAPI specs missing from API Gateway `SERVICE_ROUTES`:
+
+```bash
+# Print Markdown table for PRs / Friday review
+python contracts/contract_check.py coverage --repo-root . --format markdown
+
+# Print Markdown and also export JSON
+python contracts/contract_check.py coverage --repo-root . --format markdown --json-out coverage_report.json
+
+# Print JSON only
+python contracts/contract_check.py coverage --repo-root . --format json
+```
+
+#### Exit codes:
+- 0 — No real errors (warnings such as no consumer, no producer, unused, or unmatched OpenAPI specs still exit 0).
+- 1 — One or more examples fail schema/envelope validation, or a Kafka topic used in code has no matching contract.
