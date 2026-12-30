@@ -36,3 +36,6 @@ confluent-kafka==2.15.1
 
 # GraphQL API
 strawberry-graphql==0.327.7
+
+# Prometheus Metrics
+prometheus-client==0.21.1

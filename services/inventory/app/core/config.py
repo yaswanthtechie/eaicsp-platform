@@ -154,6 +154,10 @@ class Settings(BaseSettings):
     ENABLE_NEAR_EXPIRY_WORKER: bool = Field(default=True)
     NEAR_EXPIRY_CHECK_INTERVAL_SECONDS: float = Field(default=3600.0, gt=0)
 
+    # Stock Ledger Reconciliation & Repair (R16-B11)
+    RECONCILE_STUCK_OUTBOX_SECONDS: int = Field(default=300, gt=0)
+    RECONCILE_MAX_DURATION_SECONDS: float = Field(default=10.0, gt=0.0)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore",
