@@ -83,7 +83,7 @@ describe("Insights", () => {
     // WH001 alone is 40% (< 50%), so the next count (1) is added --
     // and WH002, WH003 and WH004 are all tied at 1, so all are included.
     expect(generateWarehouseInsight(inventory)).toBe(
-      "WH-BLR-01, WH-BOM-01, WH-CCU-01, and WH-HYD-01 hold 100% of low-stock items.",
+      "100% of low-stock items are concentrated across WH-BLR-01, WH-BOM-01, WH-CCU-01 and WH-HYD-01.",
     );
   });
 

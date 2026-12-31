@@ -14,7 +14,7 @@ const wh001LowStock = wh001.filter((i) => i.needs_reorder).length;
 
 function kpi(page: Page, title: string, value: number) {
   return page.getByRole("button", {
-    name: new RegExp(`^${title}\\s*${value}$`),
+    name: new RegExp(`^${title}\\s*${value.toLocaleString("en-IN")}$`),
   });
 }
 
@@ -48,7 +48,7 @@ test.beforeEach(async ({ page }) => {
 test("filters by warehouse and drills into Low Stock KPI", async ({ page }) => {
   await page.goto("/");
 
-  const warehouseFilter = page.getByRole("combobox", { name: "Warehouse filter" });
+  const warehouseFilter = page.getByRole("combobox", { name: "Warehouse" });
   await warehouseFilter.click();
   await page.getByRole("option", { name: "WH-BLR-01" }).click();
   await expect(warehouseFilter).toContainText("WH-BLR-01");

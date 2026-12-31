@@ -65,19 +65,19 @@ describe("DashboardFilters", () => {
     );
 
     expect(
-      screen.getByLabelText("Warehouse filter"),
+      screen.getByLabelText("Warehouse"),
     ).toBeInTheDocument();
 
     expect(
-      screen.getByLabelText("Category filter"),
+      screen.getByLabelText("Category"),
     ).toBeInTheDocument();
 
     expect(
-      screen.getByLabelText("Start date"),
+      screen.getByLabelText("Start Date"),
     ).toBeInTheDocument();
 
     expect(
-      screen.getByLabelText("End date"),
+      screen.getByLabelText("End Date"),
     ).toBeInTheDocument();
   });
 
@@ -92,13 +92,13 @@ describe("DashboardFilters", () => {
 
     expect(
       screen.getByRole("combobox", {
-        name: "Warehouse filter",
+        name: "Warehouse",
       }),
     ).toHaveTextContent("All Warehouses");
 
     expect(
       screen.getByRole("combobox", {
-        name: "Category filter",
+        name: "Category",
       }),
     ).toHaveTextContent("All Categories");
   });
@@ -115,7 +115,7 @@ describe("DashboardFilters", () => {
     );
 
     const warehouseFilter = screen.getByRole("combobox", {
-      name: "Warehouse filter",
+      name: "Warehouse",
     });
 
     await user.click(warehouseFilter);
@@ -128,7 +128,7 @@ describe("DashboardFilters", () => {
 
     await user.click(
       screen.getByRole("combobox", {
-        name: "Category filter",
+        name: "Category",
       }),
     );
 
@@ -158,7 +158,7 @@ describe("DashboardFilters", () => {
 
     await user.click(
       screen.getByRole("combobox", {
-        name: "Warehouse filter",
+        name: "Warehouse",
       }),
     );
 
@@ -191,7 +191,7 @@ describe("DashboardFilters", () => {
 
     await user.click(
       screen.getByRole("combobox", {
-        name: "Category filter",
+        name: "Category",
       }),
     );
 
@@ -222,7 +222,7 @@ describe("DashboardFilters", () => {
 
 
     fireEvent.change(
-      screen.getByLabelText("Start date"),
+      screen.getByLabelText("Start Date"),
       {
         target: {
           value: "2026-08-01",
@@ -251,7 +251,7 @@ describe("DashboardFilters", () => {
 
 
     fireEvent.change(
-      screen.getByLabelText("End date"),
+      screen.getByLabelText("End Date"),
       {
         target: {
           value: "2026-08-31",
@@ -282,7 +282,7 @@ describe("DashboardFilters", () => {
 
     await user.click(
       screen.getByRole("combobox", {
-        name: "Warehouse filter",
+        name: "Warehouse",
       }),
     );
 
@@ -326,22 +326,22 @@ describe("DashboardFilters", () => {
 
     expect(
       screen.getByRole("combobox", {
-        name: "Warehouse filter",
+        name: "Warehouse",
       }),
     ).toHaveTextContent("WH-BLR-01");
 
     expect(
       screen.getByRole("combobox", {
-        name: "Category filter",
+        name: "Category",
       }),
     ).toHaveTextContent("Stationery");
 
     expect(
-      screen.getByLabelText("Start date"),
+      screen.getByLabelText("Start Date"),
     ).toHaveValue("2026-08-01");
 
     expect(
-      screen.getByLabelText("End date"),
+      screen.getByLabelText("End Date"),
     ).toHaveValue("2026-08-31");
   });
 
@@ -365,7 +365,7 @@ describe("DashboardFilters", () => {
 
     await user.click(
       screen.getByRole("combobox", {
-        name: "Warehouse filter",
+        name: "Warehouse",
       }),
     );
 
@@ -400,7 +400,7 @@ describe("DashboardFilters", () => {
 
     await user.click(
       screen.getByRole("combobox", {
-        name: "Warehouse filter",
+        name: "Warehouse",
       }),
     );
     expect(
@@ -432,7 +432,7 @@ describe("DashboardFilters", () => {
 
     await user.click(
       screen.getByRole("combobox", {
-        name: "Warehouse filter",
+        name: "Warehouse",
       }),
     );
 
@@ -457,7 +457,7 @@ describe("DashboardFilters", () => {
 
     await user.click(
       screen.getByRole("combobox", {
-        name: "Warehouse filter",
+        name: "Warehouse",
       }),
     );
 

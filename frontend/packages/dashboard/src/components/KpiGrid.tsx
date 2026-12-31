@@ -1,4 +1,6 @@
 import { colors, radius, space } from "../tokens";
+import { useTranslation } from "react-i18next";
+import { formatNumber } from "../utils/formatting";
 
 export interface Kpi {
   title: string;
@@ -12,7 +14,20 @@ interface KpiGridProps {
   onSelect: (title: string) => void;
 }
 
+const KPI_TRANSLATION_KEYS: Record<string, string> = {
+  "Warehouse SKUs": "dashboard.warehouseSkus",
+  "Warehouse Units": "dashboard.warehouseUnits",
+  "Reorder Items": "dashboard.reorderItems",
+  "Warehouse Alerts": "dashboard.warehouseAlerts",
+  SKUs: "dashboard.skus",
+  "Total Units": "dashboard.totalUnits",
+  "Low Stock": "dashboard.lowStock",
+  Alerts: "dashboard.alerts",
+};
+
 function KpiGrid({ kpis, selectedKpi, lowStockOnly, onSelect }: KpiGridProps) {
+  const { t } = useTranslation();
+
   return (
     <div>
       <div style={{ marginBottom: space.md }}>
@@ -23,7 +38,7 @@ function KpiGrid({ kpis, selectedKpi, lowStockOnly, onSelect }: KpiGridProps) {
             marginBottom: space.sm,
           }}
         >
-          Inventory Quick Check
+          {t("dashboard.quickCheckTitle")}
         </h2>
 
         <p
@@ -33,8 +48,7 @@ function KpiGrid({ kpis, selectedKpi, lowStockOnly, onSelect }: KpiGridProps) {
             margin: 0,
           }}
         >
-          Quickly check inventory health, low-stock items, reorder requirements,
-          and active alerts. Select a KPI to filter the inventory table.
+          {t("dashboard.quickCheckDescription")}
         </p>
       </div>
       <div className="kpi-grid">
@@ -69,7 +83,9 @@ function KpiGrid({ kpis, selectedKpi, lowStockOnly, onSelect }: KpiGridProps) {
                 marginBottom: space.sm,
               }}
             >
-              {kpi.title}
+              {KPI_TRANSLATION_KEYS[kpi.title]
+                ? t(KPI_TRANSLATION_KEYS[kpi.title])
+                : kpi.title}
             </div>
 
             <div
@@ -79,7 +95,7 @@ function KpiGrid({ kpis, selectedKpi, lowStockOnly, onSelect }: KpiGridProps) {
                 fontWeight: 700,
               }}
             >
-              {kpi.value}
+              {formatNumber(kpi.value)}
             </div>
           </button>
         ))}

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { ApolloProvider } from "@apollo/client/react";
 import { BrowserRouter } from "react-router-dom";
 import './index.css';
+import "./i18n";
 import App from './App.tsx';
 import { apolloClient } from './graphql/client.ts';
 import { colors } from './tokens.ts';

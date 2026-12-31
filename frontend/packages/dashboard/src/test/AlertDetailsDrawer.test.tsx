@@ -165,7 +165,7 @@ describe("C6 - Alert Details Drawer", () => {
 
     expect(dialog).toHaveTextContent("1042");
     expect(dialog).toHaveTextContent("SUCCESS");
-    expect(dialog).toHaveTextContent("12450");
+    expect(dialog).toHaveTextContent("12,450");
     expect(dialog).toHaveTextContent("320");
     expect(dialog).toHaveTextContent("sales_etl_pipeline");
     expect(dialog).toHaveTextContent("dbt_build");
@@ -209,7 +209,7 @@ describe("C6 - Alert Details Drawer", () => {
     const { dialog } = openAlert({ ...base, traceId: "trace-1", payload });
 
     const row = within(dialog).getByText("Top Features").parentElement;
-    expect(row).toHaveTextContent("Not available");
+    expect(row).toHaveTextContent("N/A");
     expect(dialog).not.toHaveTextContent("undefined");
   });
 
@@ -374,5 +374,23 @@ describe("C6 - Alert Details Drawer", () => {
     const results = await axe(dialog);
 
     expect(results.violations).toEqual([]);
+  });
+
+  it("shows run IDs and decimals exactly, and groups counts", () => {
+    const alert: AlertMessage = {
+      ...getMockAlert("data.pipeline.completed"),
+      payload: {
+        run_id: 1042,
+        status: "SUCCESS",
+        rows_inserted: 125000,
+        duration_seconds: 0.12345,
+      },
+    };
+
+    const { dialog } = openAlert(alert);
+
+    expect(within(dialog).getByText("1042")).toBeInTheDocument();
+    expect(within(dialog).getByText("1,25,000")).toBeInTheDocument();
+    expect(within(dialog).getByText("0.12345")).toBeInTheDocument();
   });
 });

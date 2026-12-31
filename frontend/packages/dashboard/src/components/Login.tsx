@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from "react";
-import { login, saveAuthSession } from "../api/auth";
+import { useTranslation } from "react-i18next";
+import { AuthError, login, saveAuthSession } from "../api/auth";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Input } from "./ui/input";
 import { colors, radius, space } from "../tokens";
+import { translateApiError } from "../utils/apiErrorTranslation";
 
 interface LoginProps {
   onLogin: () => void;
@@ -11,6 +13,8 @@ interface LoginProps {
 }
 
 export default function Login({ onLogin, errorMessage }: LoginProps) {
+  const { t } = useTranslation();
+
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState(errorMessage ?? "");
@@ -27,11 +31,36 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
       saveAuthSession(tokens);
       onLogin();
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Login failed. Please try again.",
-      );
+      if (err instanceof AuthError && err.status === 423) {
+        setError(t("auth.accountLocked"));
+      } else if (err instanceof AuthError && err.status === 429) {
+        setError(t("auth.tooManyAttempts"));
+      } else if (
+        err instanceof AuthError &&
+        err.status === 401 &&
+        /password.{0,30}expir|expir.{0,30}password/i.test(err.message)
+      ) {
+        setError(t("auth.passwordExpired"));
+      } else if (
+        err instanceof AuthError &&
+        err.code === "MFA_UNSUPPORTED"
+      ) {
+        setError(t("auth.mfaUnsupported"));
+      } else if (
+        err instanceof AuthError &&
+        err.kind === "unsupported"
+      ) {
+        setError(t("auth.unsupportedAccount"));
+      } else {
+        setError(
+          translateApiError(
+            err,
+            t,
+            "auth.loginFailed",
+            "auth.invalidCredentials",
+          ),
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -55,7 +84,7 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
         }}
       >
         <CardHeader>
-          <CardTitle>Executive Dashboard</CardTitle>
+          <CardTitle>{t("app.title")}</CardTitle>
         </CardHeader>
 
         <CardContent>
@@ -68,7 +97,8 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
           >
             <Input
               type="email"
-              placeholder="Email"
+              placeholder={t("auth.email")}
+              aria-label={t("auth.email")}
               value={username}
               onChange={(event) => setUsername(event.target.value)}
               autoComplete="username"
@@ -77,7 +107,8 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
 
             <Input
               type="password"
-              placeholder="Password"
+              placeholder={t("auth.password")}
+              aria-label={t("auth.password")}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               autoComplete="current-password"
@@ -96,11 +127,8 @@ export default function Login({ onLogin, errorMessage }: LoginProps) {
               </p>
             )}
 
-            <Button
-              type="submit"
-              disabled={loading}
-            >
-              {loading ? "Signing in..." : "Sign in"}
+            <Button type="submit" disabled={loading}>
+              {loading ? t("auth.signingIn") : t("auth.signIn")}
             </Button>
           </form>
         </CardContent>

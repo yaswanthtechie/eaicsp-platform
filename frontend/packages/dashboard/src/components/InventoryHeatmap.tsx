@@ -9,9 +9,11 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { List, type RowComponentProps } from "react-window";
 import { colors, radius, space } from "../tokens";
 import type { InventoryItem } from "../types/forecast";
+import { formatNumber } from "../utils/formatting";
 import Skeleton from "./Skeleton";
 
 interface InventoryHeatmapProps {
@@ -50,6 +52,8 @@ function InventoryItemRow({
   setHovered,
   productNames,
 }: RowComponentProps<InventoryItemRowProps>) {
+  const { t } = useTranslation();
+
   const item = items[index];
 
   if (!item) {
@@ -100,10 +104,11 @@ function InventoryItemRow({
           textAlign: "left",
           outlineOffset: -2,
         }}
-        aria-label={`Product ${formatProductLabel(
-          item.sku_id,
-          productNames,
-        )}, stock ${item.quantity_on_hand}, reorder point ${item.reorder_point}`}
+        aria-label={t("inventoryHeatmap.itemAccessibility", {
+          product: formatProductLabel(item.sku_id, productNames),
+          stock: formatNumber(item.quantity_on_hand),
+          reorderPoint: formatNumber(item.reorder_point),
+        })}
         onFocus={() => setHovered(item.sku_id)}
         onKeyDown={handleKeyDown}
       >
@@ -115,7 +120,7 @@ function InventoryItemRow({
             fontWeight: 600,
           }}
         >
-          {item.quantity_on_hand}
+          {formatNumber(item.quantity_on_hand)}
         </span>
       </button>
     </div>
@@ -130,6 +135,8 @@ function InventoryHeatmap({
   productNames = {},
   warehouseNames = {},
 }: InventoryHeatmapProps) {
+  const { t } = useTranslation();
+
   const inventoryData = data;
 
   const [hovered, setHovered] = useState<string | null>(null);
@@ -148,14 +155,14 @@ function InventoryHeatmap({
 
   const getStatusLabel = (quantity: number, reorderPoint: number) => {
     if (quantity < reorderPoint) {
-      return "Needs Reorder";
+      return t("inventoryHeatmap.status.needsReorder");
     }
 
     if (quantity < reorderPoint * 1.5) {
-      return "Low Soon";
+      return t("inventoryHeatmap.status.lowSoon");
     }
 
-    return "Healthy";
+    return t("inventoryHeatmap.status.healthy");
   };
 
   const getStatusColor = useCallback((status: string) => {
@@ -178,7 +185,6 @@ function InventoryHeatmap({
 
       if (!categoryMap) {
         categoryMap = new Map<string, InventoryItem[]>();
-
         warehouseMap.set(item.warehouse_id, categoryMap);
       }
 
@@ -186,7 +192,6 @@ function InventoryHeatmap({
 
       if (!items) {
         items = [];
-
         categoryMap.set(item.category, items);
       }
 
@@ -238,7 +243,7 @@ function InventoryHeatmap({
           boxSizing: "border-box",
         }}
         aria-busy="true"
-        aria-label="Loading inventory heatmap"
+        aria-label={t("inventoryHeatmap.loading")}
       >
         <Skeleton width="35%" height={28} />
 
@@ -282,10 +287,14 @@ function InventoryHeatmap({
         }}
         role="alert"
       >
-        <h3>Failed to load inventory data.</h3>
+        <h3>{t("inventoryHeatmap.error")}</h3>
 
-        <Button variant="destructive" onClick={onRetry}>
-          Retry
+        <Button
+          variant="destructive"
+          onClick={onRetry}
+          aria-label={t("inventoryHeatmap.retry")}
+        >
+          {t("app.retry")}
         </Button>
       </div>
     );
@@ -303,7 +312,7 @@ function InventoryHeatmap({
         }}
         role="status"
       >
-        No Inventory Heatmap data available.
+        {t("inventoryHeatmap.noData")}
       </div>
     );
   }
@@ -311,9 +320,9 @@ function InventoryHeatmap({
   return (
     <Card className="w-full">
       <CardHeader>
-        <CardTitle>Inventory Heatmap</CardTitle>
+        <CardTitle>{t("inventoryHeatmap.title")}</CardTitle>
         <p className="text-sm text-muted-foreground">
-          Warehouse and category stock health
+          {t("inventoryHeatmap.description")}
         </p>
       </CardHeader>
       <CardContent>
@@ -344,6 +353,8 @@ function InventoryHeatmap({
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: space.sm,
                     marginBottom: space.md,
                   }}
                 >
@@ -357,9 +368,15 @@ function InventoryHeatmap({
                   </strong>
 
                   {reorderCount > 0 ? (
-                    <Badge variant="destructive">{reorderCount} Reorder</Badge>
+                    <Badge variant="destructive">
+                      {t("inventoryHeatmap.reorderCount", {
+                        count: formatNumber(reorderCount),
+                      })}
+                    </Badge>
                   ) : (
-                    <Badge variant="secondary">Healthy</Badge>
+                    <Badge variant="secondary">
+                      {t("inventoryHeatmap.status.healthy")}
+                    </Badge>
                   )}
                 </div>
                 {categories.map((category) => {
@@ -389,6 +406,7 @@ function InventoryHeatmap({
                         background: colors.surface,
                         borderRadius: radius.sm,
                         border: `1px solid ${colors.border}`,
+                        minWidth: 0,
                       }}
                     >
                       <div
@@ -396,6 +414,8 @@ function InventoryHeatmap({
                           display: "flex",
                           justifyContent: "space-between",
                           alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: space.xs,
                           marginBottom: space.xs,
                         }}
                       >
@@ -415,7 +435,9 @@ function InventoryHeatmap({
                             fontWeight: 600,
                           }}
                         >
-                          {category.quantity} units
+                          {t("inventoryHeatmap.units", {
+                            count: formatNumber(category.quantity),
+                          })}
                         </span>
                       </div>
 
@@ -442,11 +464,17 @@ function InventoryHeatmap({
                         style={{
                           display: "flex",
                           justifyContent: "space-between",
+                          flexWrap: "wrap",
+                          gap: space.xs,
                           fontSize: 11,
                           color: colors.textMuted,
                         }}
                       >
-                        <span>Reorder at {category.reorderPoint}</span>
+                        <span>
+                          {t("inventoryHeatmap.reorderAt", {
+                            count: formatNumber(category.reorderPoint),
+                          })}
+                        </span>
 
                         <span
                           style={{
@@ -501,32 +529,41 @@ function InventoryHeatmap({
                             role="status"
                             aria-live="polite"
                           >
-                            <div>SKU: {hoveredItem.sku_id}</div>
+                            <div>{t("inventoryHeatmap.sku")}: {hoveredItem.sku_id}</div>
 
                             <div>
-                              Product:{" "}
+                              {t("inventoryHeatmap.product")}:{" "}
                               {formatProductLabel(
                                 hoveredItem.sku_id,
                                 productNames,
                               )}
                             </div>
 
-                            <div>Category: {hoveredItem.category}</div>
-
-                            <div>Stock: {hoveredItem.quantity_on_hand}</div>
-
                             <div>
-                              Reorder Point: {hoveredItem.reorder_point}
+                              {t("inventoryHeatmap.category")}:{" "}
+                              {hoveredItem.category}
                             </div>
 
                             <div>
-                              Days Remaining:{" "}
+                              {t("inventoryHeatmap.stock")}:{" "}
+                              {formatNumber(hoveredItem.quantity_on_hand)}
+                            </div>
+
+                            <div>
+                              {t("inventoryHeatmap.reorderPoint")}:{" "}
+                              {formatNumber(hoveredItem.reorder_point)}
+                            </div>
+
+                            <div>
+                              {t("inventoryHeatmap.daysRemaining")}:{" "}
                               {hoveredItem.avg_daily_demand > 0
-                                ? Math.ceil(
-                                    hoveredItem.quantity_on_hand /
-                                      hoveredItem.avg_daily_demand,
+                                ? formatNumber(
+                                    Math.ceil(
+                                      hoveredItem.quantity_on_hand /
+                                        hoveredItem.avg_daily_demand,
+                                    ),
                                   )
-                                : 0}
+                                : formatNumber(0)}
                             </div>
                           </div>
                         )}
@@ -560,7 +597,7 @@ function InventoryHeatmap({
                 marginRight: space.xs,
               }}
             />
-            Healthy
+            {t("inventoryHeatmap.status.healthy")}
           </span>
 
           <span>
@@ -574,7 +611,7 @@ function InventoryHeatmap({
                 marginRight: space.xs,
               }}
             />
-            Low Soon
+            {t("inventoryHeatmap.status.lowSoon")}
           </span>
 
           <span>
@@ -588,7 +625,7 @@ function InventoryHeatmap({
                 marginRight: space.xs,
               }}
             />
-            Needs Reorder
+            {t("inventoryHeatmap.status.needsReorder")}
           </span>
         </div>
       </CardContent>

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import i18n from "../i18n";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ClientKpiTiles from "../components/ClientKpiTiles";
 import {
@@ -71,32 +72,56 @@ describe("C9 - Client KPI Tiles", () => {
     render(<ClientKpiTiles />);
 
     expect(
-      await screen.findByText("Client Data Readiness Overview"),
+      await screen.findByRole("heading", { name: "Client Performance" }),
     ).toBeInTheDocument();
 
     expect(
       screen.getByRole("button", {
-        name: /SKUs under 7 days stock cover/i,
+        name: /SKUs with less than 7 days of stock/i,
       }),
     ).toHaveTextContent("2");
 
-    expect(screen.getByText("94.0%")).toBeInTheDocument();
-    expect(screen.getByText(/Last month:\s*91\.0%/)).toBeInTheDocument();
-    expect(screen.getByText(/1240|1,240/)).toBeInTheDocument();
-    expect(screen.getByText(/1100|1,100/)).toBeInTheDocument();
+    expect(screen.getByText("94%")).toBeInTheDocument();
+    expect(screen.getByText(/Last month:\s*91%/)).toBeInTheDocument();
+    expect(screen.getByText("1,240")).toBeInTheDocument();
+    expect(screen.getByText(/Previous 7 days:\s*1,100/)).toBeInTheDocument();
 
     expect(
       screen.getByText("+3.0 percentage points vs last month"),
     ).toBeInTheDocument();
 
-    expect(screen.getByText("+140 vs previous 7 days")).toBeInTheDocument();
+    expect(screen.getByText("+140 units compared with previous 7 days")).toBeInTheDocument();
+  });
+
+  it("does not refetch KPI data when the language changes", async () => {
+    render(<ClientKpiTiles />);
+
+    expect(
+      await screen.findByRole("heading", { name: "Client Performance" }),
+    ).toBeInTheDocument();
+
+    expect(mockedFetchClientKpis).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await i18n.changeLanguage("hi");
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "क्लाइंट प्रदर्शन" }),
+    ).toBeInTheDocument();
+
+    expect(mockedFetchClientKpis).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
   });
 
   it("expands the stock-cover tile and displays SKU and warehouse names", async () => {
     render(<ClientKpiTiles />);
 
     const stockCoverButton = await screen.findByRole("button", {
-      name: /SKUs under 7 days stock cover/i,
+      name: /SKUs with less than 7 days of stock/i,
     });
 
     fireEvent.click(stockCoverButton);
@@ -108,11 +133,11 @@ describe("C9 - Client KPI Tiles", () => {
     expect(table).toHaveTextContent("SKU-000001");
     expect(table).toHaveTextContent("Product Alpha");
     expect(table).toHaveTextContent("Bangalore Warehouse");
-    expect(table).toHaveTextContent("3 days");
+    expect(table).toHaveTextContent("3.0 days");
 
     expect(table).toHaveTextContent("SKU-000002");
     expect(table).toHaveTextContent("Product Beta");
-    expect(table).toHaveTextContent("5 days");
+    expect(table).toHaveTextContent("5.0 days");
   });
 
   it("displays a warning when the latest client data is untrusted", async () => {
@@ -134,7 +159,7 @@ describe("C9 - Client KPI Tiles", () => {
       "Latest client data failed validation.",
     );
 
-    expect(screen.getByText("94.0%")).toBeInTheDocument();
+    expect(screen.getByText("94%")).toBeInTheDocument();
   });
 
   it("displays an endpoint error and retries successfully", async () => {
@@ -147,17 +172,17 @@ describe("C9 - Client KPI Tiles", () => {
     render(<ClientKpiTiles />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Client KPI endpoint unavailable.",
+      "The service is temporarily unavailable. Please try again later.",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(
-      await screen.findByText("Client Data Readiness Overview"),
+      await screen.findByRole("heading", { name: "Client Performance" }),
     ).toBeInTheDocument();
 
     expect(mockedFetchClientKpis).toHaveBeenCalledTimes(2);
-    expect(screen.getByText("94.0%")).toBeInTheDocument();
+    expect(screen.getByText("94%")).toBeInTheDocument();
   });
 
   it("keeps other KPI tiles visible when stock-cover data fails", async () => {
@@ -165,21 +190,21 @@ describe("C9 - Client KPI Tiles", () => {
       ...mockResponse,
       stock_cover: {
         status: "error",
-        message: "Stock-cover data unavailable.",
+        errorCode: "stockCoverUnavailable",
       },
     });
 
     render(<ClientKpiTiles />);
 
     await waitFor(() => {
-      expect(screen.getByText("94.0%")).toBeInTheDocument();
+      expect(screen.getByText("94%")).toBeInTheDocument();
     });
 
     expect(
-      screen.getByText("Stock-cover data unavailable."),
+      screen.getByText("Stock cover data is unavailable or invalid."),
     ).toBeInTheDocument();
     expect(screen.getByText("Units sold (last 7 days)")).toBeInTheDocument();
-    expect(screen.getByText(/1240|1,240/)).toBeInTheDocument();
+    expect(screen.getByText("1,240")).toBeInTheDocument();
   });
 
   it("shows empty states when KPI data is empty", async () => {
@@ -214,7 +239,7 @@ describe("C9 - Client KPI Tiles", () => {
       await screen.findByText("No SKUs need attention."),
     ).toBeInTheDocument();
 
-    expect(screen.getByText("No supplier data available.")).toBeInTheDocument();
+    expect(screen.getByText("No supplier delivery data available.")).toBeInTheDocument();
 
     expect(screen.getByText("No sales data available.")).toBeInTheDocument();
   });
@@ -224,23 +249,23 @@ describe("C9 - Client KPI Tiles", () => {
       ...mockResponse,
       supplier_on_time: {
         status: "error",
-        message: "Supplier data unavailable.",
+        errorCode: "supplierOnTimeUnavailable",
       },
     });
 
     render(<ClientKpiTiles />);
 
     expect(
-      await screen.findByText("Supplier data unavailable."),
+      await screen.findByText("Supplier on-time data is unavailable or invalid."),
     ).toBeInTheDocument();
 
     expect(
       screen.getByRole("button", {
-        name: /SKUs under 7 days stock cover/i,
+        name: /SKUs with less than 7 days of stock/i,
       }),
     ).toHaveTextContent("2");
 
-    expect(screen.getByText(/1240|1,240/)).toBeInTheDocument();
+    expect(screen.getByText("1,240")).toBeInTheDocument();
   });
 
   it("keeps stock and supplier visible when sales data fails", async () => {
@@ -248,22 +273,22 @@ describe("C9 - Client KPI Tiles", () => {
       ...mockResponse,
       units_sold: {
         status: "error",
-        message: "Sales data unavailable.",
+        errorCode: "salesUnavailable",
       },
     });
 
     render(<ClientKpiTiles />);
 
     expect(
-      await screen.findByText("Sales data unavailable."),
+      await screen.findByText("Sales data is unavailable or invalid."),
     ).toBeInTheDocument();
 
     expect(
       screen.getByRole("button", {
-        name: /SKUs under 7 days stock cover/i,
+        name: /SKUs with less than 7 days of stock/i,
       }),
     ).toHaveTextContent("2");
 
-    expect(screen.getByText("94.0%")).toBeInTheDocument();
+    expect(screen.getByText("94%")).toBeInTheDocument();
   });
 });

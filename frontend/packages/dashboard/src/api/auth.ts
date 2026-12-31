@@ -20,7 +20,10 @@ const zLoginResponse = z.object({
   access_token: z.string(),
   refresh_token: z.string(),
   token_type: z.string().optional(),
-  mfa_required: z.boolean().optional(),
+});
+
+const zMfaChallenge = z.object({
+  mfa_required: z.literal(true),
 });
 
 const zJwtPayload = z.object({
@@ -50,13 +53,19 @@ const zStoredSession = z.object({
  */
 export type AuthErrorKind = "unauthorized" | "unavailable" | "unsupported";
 
+export type AuthErrorCode = "MFA_UNSUPPORTED" | "ROLE_UNASSIGNED";
+
 export class AuthError extends Error {
   readonly kind: AuthErrorKind;
+  readonly status?: number;
+  readonly code?: AuthErrorCode;
 
-  constructor(kind: AuthErrorKind, message: string) {
+  constructor(kind: AuthErrorKind, message: string, status?: number, code?: AuthErrorCode) {
     super(message);
     this.name = "AuthError";
     this.kind = kind;
+    this.status = status;
+    this.code = code;
   }
 }
 
@@ -83,7 +92,7 @@ async function errorFromResponse(response: Response): Promise<AuthError> {
   // When the platform is down, the Vite proxy answers with a 5xx
   // instead of the fetch failing, so treat 5xx as "unavailable" too.
   if (response.status >= 500) {
-    return new AuthError("unavailable", SERVICE_UNAVAILABLE);
+    return new AuthError("unavailable", SERVICE_UNAVAILABLE, response.status);
   }
 
   let message = `Authentication request failed (${response.status})`;
@@ -100,7 +109,19 @@ async function errorFromResponse(response: Response): Promise<AuthError> {
     // Keep the generic message for non-JSON error bodies.
   }
 
-  return new AuthError("unauthorized", message);
+  if (
+    response.status === 401 &&
+    /user role is not assigned/i.test(message)
+  ) {
+    return new AuthError(
+      "unsupported",
+      message,
+      response.status,
+      "ROLE_UNASSIGNED",
+    );
+  }
+
+  return new AuthError("unauthorized", message, response.status);
 }
 
 async function readTokens(
@@ -124,6 +145,15 @@ async function readTokens(
   }
 
   if (isLoginResponse) {
+    if (zMfaChallenge.safeParse(payload).success) {
+      throw new AuthError(
+        "unsupported",
+        "This account uses multi-factor sign-in, which the dashboard does not support yet.",
+        undefined,
+        "MFA_UNSUPPORTED",
+      );
+    }
+
     const parsed = zLoginResponse.safeParse(payload);
 
     if (!parsed.success) {
@@ -131,13 +161,6 @@ async function readTokens(
       throw new AuthError(
         "unavailable",
         "Unexpected response from the authentication service.",
-      );
-    }
-
-    if (parsed.data.mfa_required === true) {
-      throw new AuthError(
-        "unsupported",
-        "This account uses multi-factor sign-in, which the dashboard does not support yet.",
       );
     }
 
@@ -309,6 +332,7 @@ function toSession(tokens: AuthTokens): AuthSession {
 export function saveAuthSession(tokens: AuthTokens): AuthSession {
   const session = toSession(tokens);
 
+  authSessionGeneration += 1;
   sessionStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
 
   return session;
@@ -343,6 +367,7 @@ export function getAuthSession(): AuthSession | null {
 }
 
 export function clearAuthSession(): void {
+  authSessionGeneration += 1;
   sessionStorage.removeItem(AUTH_SESSION_KEY);
 }
 
@@ -350,6 +375,7 @@ export function clearAuthSession(): void {
 // Two refreshes at the same time would send the same token, and the second
 // would get 401. Share one in-flight request between all callers instead.
 let refreshInFlight: Promise<AuthSession> | null = null;
+let authSessionGeneration = 0;
 
 async function doRefreshAuthSession(): Promise<AuthSession> {
   const session = getAuthSession();
@@ -358,8 +384,15 @@ async function doRefreshAuthSession(): Promise<AuthSession> {
     throw new AuthError("unauthorized", "No authentication session.");
   }
 
+  const generation = authSessionGeneration;
   const tokens = await refreshAccessToken(session.refresh_token);
 
+  if (generation !== authSessionGeneration) {
+    throw new AuthError(
+      "unauthorized",
+      "Authentication session changed during refresh.",
+    );
+  }
   return saveAuthSession(tokens);
 }
 

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import i18n from "../i18n";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 import AlertsPanel from "../components/AlertsPanel";
@@ -60,6 +61,36 @@ describe("AlertsPanel", () => {
     expect(screen.getAllByTestId("skeleton")).toHaveLength(5);
   });
 
+  it.each([
+    ["en", "SUCCESS", "Success"],
+    ["en", "PARTIAL", "Partially completed"],
+    ["hi", "SUCCESS", "सफल"],
+    ["hi", "PARTIAL", "आंशिक रूप से पूरा हुआ"],
+  ])("translates forecast status in %s for %s", async (language, status, expected) => {
+    const forecastAlert: AlertMessage = {
+      ...alert,
+      type: "forecast-batch-completed",
+      eventType: "forecast.batch.completed",
+      payload: { run_id: "BATCH-20261015-01", status },
+    };
+
+    try {
+      await act(async () => {
+        await i18n.changeLanguage(language);
+      });
+
+      render(<AlertsPanel {...defaultProps} alerts={[forecastAlert]} />);
+
+      const message = screen.getByText(/BATCH-20261015-01/);
+      expect(message).toHaveTextContent(expected);
+      expect(message).not.toHaveTextContent(status);
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+    }
+  });
+
   it("shows connected status", () => {
     render(<AlertsPanel {...defaultProps} />);
 
@@ -116,6 +147,192 @@ describe("AlertsPanel", () => {
     expect(screen.getByText("Product ABC is running low.")).toBeInTheDocument();
   });
 
+  it("formats low-stock quantity and reorder point using Indian grouping", () => {
+    const stockAlert: AlertMessage = {
+      ...getMockAlert(),
+      payload: {
+        sku_id: "SKU-000123",
+        warehouse_id: "WH-BLR-01",
+        quantity_on_hand: 125000,
+        reorder_point: 25000,
+      },
+    };
+
+    render(<AlertsPanel {...defaultProps} alerts={[stockAlert]} />);
+
+    const alertButton = screen.getByRole("button", {
+      name: /press enter to view details/i,
+    });
+
+    expect(alertButton).toHaveTextContent(/1,25,000.*25,000/);
+  });
+
+  it("formats numeric payload values in the alert details drawer", () => {
+    const stockAlert: AlertMessage = {
+      ...getMockAlert(),
+      payload: {
+        ...getMockAlert().payload,
+        quantity_on_hand: 125000,
+      },
+    };
+
+    render(<AlertsPanel {...defaultProps} alerts={[stockAlert]} />);
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /press enter to view details/i,
+      }),
+    );
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText("1,25,000")).toBeInTheDocument();
+  });
+
+  it("translates live WebSocket alert titles and messages into Hindi", async () => {
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("hi");
+      });
+
+      const liveAlert = getMockAlert();
+
+      render(
+        <AlertsPanel
+          {...defaultProps}
+          alerts={[liveAlert]}
+          productNames={{ "SKU-000123": "Product ABC" }}
+          warehouseNames={{ "WH-BLR-01": "Bengaluru Warehouse" }}
+        />,
+      );
+
+      expect(
+        screen.getByText(i18n.t("alerts.titles.lowStock")),
+      ).toBeInTheDocument();
+
+      expect(
+        screen.getByText(
+          /Bengaluru Warehouse में Product ABC \(SKU-000123\) का स्टॉक 35 यूनिट है/,
+        ),
+      ).toBeInTheDocument();
+
+      expect(
+        screen.queryByText("Low Stock Item Alert"),
+      ).not.toBeInTheDocument();
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+    }
+  });
+
+  it("preserves anomaly producer messages", () => {
+    const anomalyAlert: AlertMessage = {
+      ...getMockAlert(),
+      id: "anomaly-1",
+      type: "cold-chain-anomaly",
+      eventType: "iot.anomaly.detected",
+      message:
+        "Temperature unusually high at WH-BLR-01: 6 abnormal readings.",
+      payload: {
+        warehouse_id: "WH-BLR-01",
+        message:
+          "Temperature unusually high at WH-BLR-01: 6 abnormal readings.",
+      },
+    };
+
+    render(<AlertsPanel {...defaultProps} alerts={[anomalyAlert]} />);
+
+    expect(
+      screen.getByText(
+        /Temperature unusually high at WH-BLR-01: 6 abnormal readings/,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("preserves supplier risk explanations", () => {
+    const supplierAlert: AlertMessage = {
+      ...getMockAlert(),
+      id: "supplier-1",
+      type: "supplier-risk-change",
+      eventType: "supplierrisk.score.changed",
+      message: "Supplier risk increased.",
+      payload: {
+        supplier: "Supplier ABC",
+        new_tier: "high",
+        explanation: "Repeated delivery delays increased supplier risk.",
+      },
+    };
+
+    render(<AlertsPanel {...defaultProps} alerts={[supplierAlert]} />);
+
+    expect(
+      screen.getByText(
+        /Repeated delivery delays increased supplier risk/,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("does not duplicate alert messages and replaces payload IDs with display names", () => {
+    const producerDetail =
+      "Stock update for SKU-000123 at WH-BLR-01.";
+
+    const stockAlert: AlertMessage = {
+      ...getMockAlert(),
+      id: "stock-fix-1",
+      message: producerDetail,
+      payload: {
+        sku_id: "SKU-000123",
+        warehouse_id: "WH-BLR-01",
+        quantity_on_hand: 35,
+        reorder_point: 15,
+        message: producerDetail,
+        explanation: producerDetail,
+      },
+    };
+
+    render(
+      <AlertsPanel
+        {...defaultProps}
+        alerts={[stockAlert]}
+        productNames={{ "SKU-000123": "Product ABC" }}
+        warehouseNames={{ "WH-BLR-01": "Bengaluru Warehouse" }}
+      />,
+    );
+
+    const alertButton = screen.getByRole("button", {
+      name: /press enter to view details/i,
+    });
+
+    expect(alertButton).toHaveTextContent(
+      "Stock update for Product ABC (SKU-000123) at Bengaluru Warehouse.",
+    );
+
+    expect(alertButton).not.toHaveTextContent("WH-BLR-01");
+
+    expect(
+      alertButton.textContent?.match(/Stock update for Product ABC/g),
+    ).toHaveLength(1);
+  });
+
+  it("displays numeric run IDs in pipeline alerts", () => {
+    const pipelineAlert: AlertMessage = {
+      ...getMockAlert(),
+      id: "pipeline-1",
+      type: "system",
+      eventType: "data.pipeline.completed",
+      message: "Pipeline completed.",
+      payload: {
+        run_id: 1042,
+        status: "completed",
+      },
+    };
+
+    render(<AlertsPanel {...defaultProps} alerts={[pipelineAlert]} />);
+
+    expect(screen.getByText(/1042/)).toBeInTheDocument();
+    expect(screen.queryByText(/Unknown/)).not.toBeInTheDocument();
+  });
+
   it("shows forecast change alert", () => {
     const forecastAlert: AlertMessage = {
       ...alert,
@@ -160,7 +377,7 @@ describe("AlertsPanel", () => {
 
     render(<AlertsPanel {...defaultProps} alerts={[testAlert]} />);
 
-    expect(screen.getByText("Critical")).toBeInTheDocument();
+    expect(screen.getByText("Critical", { selector: '[data-slot="badge"]' })).toBeInTheDocument();
   });
 
   it("displays the Warning severity badge", () => {
@@ -171,7 +388,7 @@ describe("AlertsPanel", () => {
 
     render(<AlertsPanel {...defaultProps} alerts={[testAlert]} />);
 
-    expect(screen.getByText("Warning")).toBeInTheDocument();
+    expect(screen.getByText("Warning", { selector: '[data-slot="badge"]' })).toBeInTheDocument();
   });
 
   it("displays the Info severity badge", () => {
@@ -182,7 +399,9 @@ describe("AlertsPanel", () => {
 
     render(<AlertsPanel {...defaultProps} alerts={[testAlert]} />);
 
-    expect(screen.getByText("Info")).toBeInTheDocument();
+    expect(
+      screen.getByText("Info", { selector: '[data-slot="badge"]' }),
+    ).toBeInTheDocument();
   });
 
   it("defaults missing severity to Info", () => {
@@ -193,7 +412,9 @@ describe("AlertsPanel", () => {
 
     render(<AlertsPanel {...defaultProps} alerts={[testAlert]} />);
 
-    expect(screen.getByText("Info")).toBeInTheDocument();
+    expect(
+      screen.getByText("Info", { selector: '[data-slot="badge"]' }),
+    ).toBeInTheDocument();
   });
 
   it("sorts Critical alerts before Warning and Info", () => {
@@ -222,9 +443,9 @@ describe("AlertsPanel", () => {
 
     render(<AlertsPanel {...defaultProps} alerts={alerts} />);
 
-    act(() => {
-      screen.getByRole("button", { name: "warning" }).click();
-    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Warning", pressed: false }),
+    );
 
     const alertItems = screen.getAllByRole("button", {
       name: /press enter to view details/i,
@@ -243,7 +464,7 @@ describe("AlertsPanel", () => {
         title: `Virtual Alert ${index}`,
         message: `Synthetic alert ${index}`,
         timestamp: new Date(
-        Date.UTC(2026, 9, 15, 0, 0, index),
+          Date.UTC(2026, 9, 15, 0, 0, index),
         ).toISOString(),
       }),
     );
@@ -259,8 +480,18 @@ describe("AlertsPanel", () => {
 
     expect(
       screen.getByRole("button", {
-        name: /Virtual Alert 0/,
+        name: /Synthetic alert 0.*press enter to view details/i,
       }),
+    ).toBeInTheDocument();
+
+    expect(
+      screen.queryByRole("button", {
+        name: /Synthetic alert 9999.*press enter to view details/i,
+      }),
+    ).not.toBeInTheDocument();
+
+    expect(
+      screen.getByText("Showing 10,000 of 10,000 alerts"),
     ).toBeInTheDocument();
   });
 
@@ -404,6 +635,10 @@ describe("AlertsPanel", () => {
     ).toBeInTheDocument();
 
     expect(
+      screen.getByText(/Steel Fastener Set 50pc \(SKU-000123\)/),
+    ).toBeInTheDocument();
+
+    expect(
       screen.getByText(/Bangalore Central DC/),
     ).toBeInTheDocument();
 
@@ -526,7 +761,7 @@ describe("AlertsPanel", () => {
 
       const text = liveRegion("polite").textContent ?? "";
 
-      expect(text).toMatch(/^30 new alerts\. Latest: warning alert: .*warning message 31\.$/);
+      expect(text).toMatch(/^30 new alerts\. Latest: Warning alert: .*warning message 31\.$/);
       expect(text.match(/alert:/g)).toHaveLength(1);
     });
 
@@ -584,12 +819,77 @@ describe("AlertsPanel", () => {
     expect(alertButton).toHaveFocus();
   });
 
-  it("has no accessibility violations", async () => {
+  it("has no accessibility violations in English", async () => {
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
+
     const { container } = render(<AlertsPanel {...defaultProps} />);
 
     const results = await axe(container);
 
     expect(results.violations).toEqual([]);
+    expect(document.documentElement).toHaveAttribute("lang", "en");
+  });
+
+  it("has no accessibility violations in Hindi", async () => {
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("hi");
+      });
+
+      expect(document.documentElement).toHaveAttribute("lang", "hi");
+
+      const { container } = render(<AlertsPanel {...defaultProps} />);
+
+      const results = await axe(container);
+
+      expect(results.violations).toEqual([]);
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+    }
+  });
+
+  it("has no accessibility violations in the Hindi alert drawer", async () => {
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("hi");
+      });
+
+      const liveAlert = getMockAlert();
+
+      render(
+        <AlertsPanel
+          {...defaultProps}
+          alerts={[liveAlert]}
+          productNames={{ "SKU-000123": "Product ABC" }}
+          warehouseNames={{ "WH-BLR-01": "Bengaluru Warehouse" }}
+        />,
+      );
+      act(() => {
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: new RegExp(i18n.t("alerts.titles.lowStock")),
+          }),
+        );
+      });
+
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(
+        screen.getByText(i18n.t("alerts.detailsTitle")),
+      ).toBeInTheDocument();
+
+      const results = await axe(screen.getByRole("dialog"));
+
+      expect(results.violations).toEqual([]);
+      expect(document.documentElement).toHaveAttribute("lang", "hi");
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+    }
   });
 
   it("announces a critical alert that arrives when an ETA update replaces the top card", () => {

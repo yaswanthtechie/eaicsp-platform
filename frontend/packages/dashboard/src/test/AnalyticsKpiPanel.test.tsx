@@ -1,4 +1,5 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import i18n from "../i18n";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 import AnalyticsKpiPanel from "../components/AnalyticsKpiPanel";
@@ -145,7 +146,7 @@ describe("AnalyticsKpiPanel", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument();
 
     expect(
-      screen.getByText("KPI service unavailable"),
+      screen.getByText("The service is temporarily unavailable. Please try again later."),
     ).toBeInTheDocument();
   });
 
@@ -157,7 +158,7 @@ describe("AnalyticsKpiPanel", () => {
     render(<AnalyticsKpiPanel />);
 
     expect(
-      await screen.findByText("Temporary failure"),
+      await screen.findByText("Unable to load analytics KPIs."),
     ).toBeInTheDocument();
 
     fireEvent.click(
@@ -182,7 +183,7 @@ describe("AnalyticsKpiPanel", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Refresh analytics KPIs",
+        name: "Refresh",
       }),
     );
 
@@ -191,7 +192,46 @@ describe("AnalyticsKpiPanel", () => {
     });
   });
 
-  it("shows previously saved KPI values when the API fails", async () => {
+  it("keeps existing KPI values visible when refresh fails", async () => {
+    apiMocks.fetchKpiDashboard
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(new Error("Service unavailable"));
+
+    render(<AnalyticsKpiPanel />);
+
+    expect(
+      await screen.findByRole("article", {
+        name: "Order Fill Rate: 94.8%",
+      }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refresh" }),
+    );
+
+    await waitFor(() => {
+      expect(apiMocks.fetchKpiDashboard).toHaveBeenCalledTimes(2);
+    });
+
+    expect(
+      screen.getByRole("article", {
+        name: "Order Fill Rate: 94.8%",
+      }),
+    ).toBeInTheDocument();
+
+    expect(
+      screen.getByRole("article", {
+        name: "Inventory Stockouts: 14",
+      }),
+    ).toBeInTheDocument();
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Retry" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows previously saved KPI values with an error when the API fails", async () => {
     localStorage.setItem(
       "analytics-kpi-snapshot:v1",
       JSON.stringify({kpis: kpiData, savedAt: "2026-12-01T10:30:00.000Z"}),
@@ -204,15 +244,69 @@ describe("AnalyticsKpiPanel", () => {
     render(<AnalyticsKpiPanel />);
 
     expect(
-      await screen.findByText("KPI service unavailable. Showing the last saved values."),
+      await screen.findByRole("article", {
+        name: "Order Fill Rate: 94.8%",
+      }),
     ).toBeInTheDocument();
 
     expect(
       screen.getAllByText("Last saved value"),
     ).toHaveLength(4);
 
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
     expect(
-      screen.getByText("Order Fill Rate"),
+      screen.getByRole("button", { name: "Retry" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the last saved value label after Refresh fails", async () => {
+    localStorage.setItem(
+      "analytics-kpi-snapshot:v1",
+      JSON.stringify({
+        kpis: kpiData,
+        savedAt: "2026-12-01T10:30:00.000Z",
+      }),
+    );
+
+    apiMocks.fetchKpiDashboard
+      .mockRejectedValueOnce(new Error("Service unavailable"))
+      .mockRejectedValueOnce(new Error("Service unavailable"));
+
+    render(<AnalyticsKpiPanel />);
+
+    expect(
+      await screen.findByRole("article", {
+        name: "Order Fill Rate: 94.8%",
+      }),
+    ).toBeInTheDocument();
+
+    expect(screen.getAllByText("Last saved value")).toHaveLength(4);
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    expect(
+      screen.getByRole("button", { name: "Retry" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() => {
+      expect(apiMocks.fetchKpiDashboard).toHaveBeenCalledTimes(2);
+    });
+
+    expect(screen.getAllByText("Last saved value")).toHaveLength(4);
+
+    expect(
+      screen.getByRole("article", {
+        name: "Order Fill Rate: 94.8%",
+      }),
+    ).toBeInTheDocument();
+
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+
+    expect(
+      screen.getByRole("button", { name: "Retry" }),
     ).toBeInTheDocument();
   });
 
@@ -223,7 +317,7 @@ describe("AnalyticsKpiPanel", () => {
     );
 
     apiMocks.fetchKpiDashboard.mockRejectedValue(
-      new Error("KPI service unavailable"),
+      new Error("The service is temporarily unavailable. Please try again later."),
     );
 
     render(<AnalyticsKpiPanel />);
@@ -231,7 +325,7 @@ describe("AnalyticsKpiPanel", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument();
 
     expect(
-      screen.getByText("KPI service unavailable"),
+      screen.getByText("The service is temporarily unavailable. Please try again later."),
     ).toBeInTheDocument();
   });
 
@@ -267,18 +361,18 @@ describe("AnalyticsKpiPanel", () => {
 
     expect(
       await screen.findByRole("article", {
-        name: "Order Fill Rate: No data",
+        name: "Order Fill Rate: N/A",
       }),
     ).toBeInTheDocument();
 
     expect(
       screen.getByRole("article", {
-        name: "On-Time Delivery: No data",
+        name: "On-Time Delivery: N/A",
       }),
     ).toBeInTheDocument();
 
     expect(screen.queryByText("0%")).not.toBeInTheDocument();
-    expect(screen.getAllByText("No data")).toHaveLength(2);
+    expect(screen.getAllByText("N/A")).toHaveLength(2);
   });
 
   it("has no accessibility violations", async () => {
@@ -289,5 +383,63 @@ describe("AnalyticsKpiPanel", () => {
     const results = await axe(container);
 
     expect(results.violations).toEqual([]);
+  });
+
+  it("does not refetch KPI data when the language changes", async () => {
+    const initialLanguage = i18n.language;
+
+    try {
+      await i18n.changeLanguage("en");
+
+      render(<AnalyticsKpiPanel />);
+
+      await waitFor(() => {
+        expect(apiMocks.fetchKpiDashboard).toHaveBeenCalledTimes(1);
+      });
+
+      await act(async () => {
+        await i18n.changeLanguage("hi");
+      });
+
+      expect(apiMocks.fetchKpiDashboard).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+
+      expect(apiMocks.fetchKpiDashboard).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage(initialLanguage);
+      });
+    }
+  });
+
+  it("translates a visible error when the language changes", async () => {
+    apiMocks.fetchKpiDashboard.mockRejectedValue(new Error("boom"));
+
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+
+      render(<AnalyticsKpiPanel />);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        i18n.t("analyticsKpi.loadError", { lng: "en" }),
+      );
+
+      await act(async () => {
+        await i18n.changeLanguage("hi");
+      });
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        i18n.t("analyticsKpi.loadError", { lng: "hi" }),
+      );
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+    }
   });
 });

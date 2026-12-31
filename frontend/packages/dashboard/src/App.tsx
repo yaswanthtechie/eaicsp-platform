@@ -6,6 +6,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -61,6 +62,13 @@ import {
   validateDashboardFilters,
 } from "./utils/dashboardUrlState";
 import SavedViews from "./components/SavedViews";
+import { useTranslation } from "react-i18next";
+import {
+  getBrowserLanguage,
+  getLanguagePreference,
+  setLanguagePreference,
+  type AppLanguage,
+} from "./i18n";
 
 const ForecastChart = lazy(() => import("./components/ForecastChart"));
 const ForecastAccuracy = lazy(() => import("./components/ForecastAccuracy"));
@@ -152,6 +160,7 @@ function buildKpis(
 }
 interface DashboardAppProps {
   authRole?: UserRole;
+  authUserId?: string;
   onLogout?: () => void;
   alerts: AlertMessage[];
   inventoryUpdates: InventoryItem[];
@@ -165,6 +174,7 @@ interface DashboardAppProps {
 
 function DashboardApp({
   authRole,
+  authUserId,
   onLogout,
   alerts,
   inventoryUpdates,
@@ -175,6 +185,8 @@ function DashboardApp({
   onRetryConnection,
   inventoryNames,
 }: DashboardAppProps) {
+  const { t, i18n } = useTranslation();
+
   const {
     data: dashboardData,
     loading: dashboardLoading,
@@ -452,7 +464,7 @@ function DashboardApp({
           fontWeight: 700,
         }}
       >
-        Executive Dashboard
+        {t("app.title")}
       </h1>
       <div
         style={{
@@ -462,6 +474,41 @@ function DashboardApp({
           marginTop: space.md,
         }}
       >
+        <label
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: space.xs,
+            color: colors.text,
+          }}
+        >
+          {t("app.language")}
+
+          <select
+            aria-label={t("app.language")}
+            value={i18n.language.startsWith("hi") ? "hi" : "en"}
+            onChange={(event) => {
+              const language = event.target.value as AppLanguage;
+
+              void setLanguagePreference(
+                language,
+                authUserId,
+                USE_MOCK_AUTH,
+              );
+            }}
+            style={{
+              padding: space.xs,
+              borderRadius: radius.sm,
+              background: colors.bg,
+              color: colors.text,
+              border: `1px solid ${colors.border}`,
+              maxWidth: "120px",
+            }}
+          >
+            <option value="en">{t("language.english")}</option>
+            <option value="hi">{t("language.hindi")}</option>
+          </select>
+        </label>
         {canViewSupplierScorecard && (
           <Link
             to="/suppliers"
@@ -471,7 +518,7 @@ function DashboardApp({
               fontWeight: 600,
             }}
           >
-            Supplier Risk Scorecard
+            {t("navigation.suppliers")}
           </Link>
         )}
         {canAccessIncidents(
@@ -485,12 +532,12 @@ function DashboardApp({
               fontWeight: 600,
             }}
           >
-            Anomaly Incidents
+            {t("navigation.incidents")}
           </Link>
         )}
         {onLogout && (
           <Button type="button" onClick={onLogout}>
-            Logout
+            {t("app.logout")}
           </Button>
         )}
       </div>
@@ -533,7 +580,7 @@ function DashboardApp({
             marginTop: space.lg,
           }}
         >
-          Charts and tables will load when the connection returns.
+          {t("dashboard.offlineMessage")}
         </p>
       </div>
     );
@@ -549,7 +596,7 @@ function DashboardApp({
           color: colors.text,
         }}
       >
-        Loading dashboard data...
+        {t("app.loading")}
       </div>
     );
   }
@@ -566,7 +613,7 @@ function DashboardApp({
         }}
       >
         <p style={{ margin: 0, marginBottom: space.md }}>
-          Failed to load dashboard data.
+          {t("dashboard.loadError")}
         </p>
 
         <button
@@ -581,7 +628,7 @@ function DashboardApp({
             cursor: "pointer",
           }}
         >
-          Retry
+          {t("app.retry")}
         </button>
       </div>
     );
@@ -598,7 +645,7 @@ function DashboardApp({
       >
         {header}
 
-        <p>No warehouse is assigned to this user.</p>
+        <p>{t("dashboard.noWarehouse")}</p>
       </div>
     );
   }
@@ -728,7 +775,7 @@ function DashboardApp({
             fontSize: 14,
           }}
         >
-          Showing low-stock inventory only
+          {t("dashboard.lowStockOnly")}
         </div>
       )}
 
@@ -898,7 +945,22 @@ function DashboardApp({
   );
 }
 function App() {
+  const { t, i18n } = useTranslation();
   const [authSession, setAuthSession] = useState(getAuthSession);
+
+  const authUserId = authSession?.userId;
+
+  useLayoutEffect(() => {
+    const language =
+      !USE_MOCK_AUTH && !authUserId
+        ? getBrowserLanguage()
+        : getLanguagePreference(authUserId, USE_MOCK_AUTH);
+
+    if (i18n.language !== language) {
+      void i18n.changeLanguage(language);
+    }
+  }, [authUserId, i18n]);
+
   const [incidents, setIncidents] = useState<Incident[]>([]);
 
   const [inventoryNames, setInventoryNames] = useState<InventoryNameMaps>({
@@ -927,13 +989,15 @@ function App() {
     setInventoryUpdates([]);
     setIncidents([]);
   }, []);
-
+  
   const sessionRole = authSession?.role;
   const previousRoleRef = useRef(sessionRole);
 
   useEffect(() => {
-    if (previousRoleRef.current !== sessionRole) {
-      previousRoleRef.current = sessionRole;
+    const previousRole = previousRoleRef.current;
+    previousRoleRef.current = sessionRole;
+
+    if (previousRole !== undefined && previousRole !== sessionRole) {
       resetLiveData();
     }
   }, [sessionRole, resetLiveData]);
@@ -1104,7 +1168,7 @@ function App() {
       window.clearTimeout(retryTimer);
     };
   }, [authSession?.role]);
-  const [authError, setAuthError] = useState("");
+  const [authErrorKey, setAuthErrorKey] = useState("");
   const lastRefreshAttemptAt = useRef(0);
   const authOperationId = useRef(0);
 
@@ -1149,10 +1213,11 @@ function App() {
           scheduleRefresh(REFRESH_RETRY_MS);
           return;
         }
-        void clearUserData();
+        void clearUserData(authSession?.userId);
+        void i18n.changeLanguage(getBrowserLanguage());
         clearAuthSession();
         setAuthSession(null);
-        setAuthError("Your session has expired. Please sign in again.");
+        setAuthErrorKey("auth.sessionExpired");
       }
     }
 
@@ -1172,18 +1237,19 @@ function App() {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [authSession]);
+  }, [authSession, t, i18n]);
 
   const handleLogout = async () => {
     const sessionToLogout = authSession;
 
     authOperationId.current += 1;
 
-    await clearUserData();
+    await clearUserData(sessionToLogout?.userId);
+    void i18n.changeLanguage(getBrowserLanguage());
     clearAuthSession();
     setAuthSession(null);
     resetLiveData();
-    setAuthError("");
+    setAuthErrorKey("");
 
     if (sessionToLogout) {
       try {
@@ -1254,9 +1320,9 @@ function App() {
   if (!authSession) {
     return (
       <Login
-        errorMessage={authError}
+        errorMessage={authErrorKey ? t(authErrorKey) : ""}
         onLogin={() => {
-          setAuthError("");
+          setAuthErrorKey("");
           setAuthSession(getAuthSession());
         }}
       />
@@ -1275,6 +1341,7 @@ function App() {
               // Remount if a refreshed token carries a different role.
               key={authSession.role}
               authRole={authSession.role}
+              authUserId={authSession.userId}
               onLogout={handleLogout}
               alerts={alerts}
               inventoryUpdates={inventoryUpdates}

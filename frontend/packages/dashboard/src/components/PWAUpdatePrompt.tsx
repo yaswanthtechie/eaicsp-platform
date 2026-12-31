@@ -1,7 +1,10 @@
 import { useRegisterSW } from "virtual:pwa-register/react";
+import { useTranslation } from "react-i18next";
 import { colors, space, radius } from "../tokens";
 
 export default function PWAUpdatePrompt() {
+  const { t } = useTranslation();
+
   const {
     needRefresh: [needRefresh],
     updateServiceWorker,
@@ -24,10 +27,13 @@ export default function PWAUpdatePrompt() {
         padding: space.md,
         display: "flex",
         alignItems: "center",
+        flexWrap: "wrap",
         gap: space.md,
+        maxWidth: "calc(100vw - 32px)",
+        boxSizing: "border-box",
       }}
     >
-      <span>Update available, reload</span>
+      <span>{t("pwaUpdate.message")}</span>
 
       <button
         type="button"
@@ -41,7 +47,7 @@ export default function PWAUpdatePrompt() {
           cursor: "pointer",
         }}
       >
-        Reload
+        {t("pwaUpdate.reload")}
       </button>
     </div>
   );

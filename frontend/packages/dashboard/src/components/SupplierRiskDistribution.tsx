@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Bar,
   BarChart,
@@ -8,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Card, CardContent, CardHeader, CardTitle} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { colors, radius, space } from "../tokens";
 import Skeleton from "./Skeleton";
@@ -26,6 +27,7 @@ function SupplierRiskDistribution({
   error,
   onRetry,
 }: SupplierRiskDistributionProps) {
+  const { t } = useTranslation();
 
   const distribution = useMemo(() => {
     const result = {
@@ -45,18 +47,18 @@ function SupplierRiskDistribution({
     });
 
     return [
-      { risk: "Low", count: result.Low },
-      { risk: "Medium", count: result.Medium },
-      { risk: "High", count: result.High },
+      { risk: t("supplierRiskDistribution.low"), count: result.Low },
+      { risk: t("supplierRiskDistribution.medium"), count: result.Medium },
+      { risk: t("supplierRiskDistribution.high"), count: result.High },
     ];
-  }, [supplierRisk]);
+  }, [supplierRisk, t]);
 
   if (loading) {
     return (
       <div
         role="status"
         aria-busy="true"
-        aria-label="Loading supplier risk distribution"
+        aria-label={t("supplierRiskDistribution.loading")}
         style={{
           background: colors.surface,
           borderRadius: radius.md,
@@ -83,7 +85,7 @@ function SupplierRiskDistribution({
           color: colors.danger,
         }}
       >
-        <div>Failed to load supplier risk distribution.</div>
+        <div>{t("supplierRiskDistribution.error")}</div>
 
         <Button
           type="button"
@@ -92,7 +94,7 @@ function SupplierRiskDistribution({
           onClick={onRetry}
           style={{ marginTop: space.md }}
         >
-          Retry
+          {t("common.retry")}
         </Button>
       </div>
     );
@@ -109,7 +111,7 @@ function SupplierRiskDistribution({
           color: colors.textMuted,
         }}
       >
-        No supplier risk data available.
+        {t("supplierRiskDistribution.empty")}
       </div>
     );
   }
@@ -117,57 +119,58 @@ function SupplierRiskDistribution({
   return (
     <Card className="w-full">
       <CardHeader>
-        <CardTitle>Supplier Risk Distribution</CardTitle>
+        <CardTitle>{t("supplierRiskDistribution.title")}</CardTitle>
 
         <p className="text-sm text-muted-foreground">
-          Suppliers grouped by risk score
+          {t("supplierRiskDistribution.description")}
         </p>
       </CardHeader>
 
       <CardContent>
-      <div
-        role="img"
-        aria-label="Supplier risk distribution chart showing suppliers grouped into low,medium and high risk" 
-        style={{ width: "100%", height: 280 }}>
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={distribution}>
-            <CartesianGrid strokeDasharray="3 3" />
+        <div
+          role="img"
+          aria-label={t("supplierRiskDistribution.chartLabel")}
+          style={{ width: "100%", height: 280 }}
+        >
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={distribution}>
+              <CartesianGrid strokeDasharray="3 3" />
 
-            <XAxis dataKey="risk" />
+              <XAxis dataKey="risk" />
 
-            <YAxis allowDecimals={false} />
+              <YAxis allowDecimals={false} />
 
-            <Tooltip />
+              <Tooltip />
 
-            <Bar
-              dataKey="count"
-              name="Suppliers"
-              fill={colors.primary}
-              radius={[6, 6, 0, 0]}
-            />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
+              <Bar
+                dataKey="count"
+                name={t("supplierRiskDistribution.suppliers")}
+                fill={colors.primary}
+                radius={[6, 6, 0, 0]}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
 
-      <table style={visuallyHidden}>
-        <caption>Supplier risk distribution data</caption>
-        <thead>
-          <tr>
-            <th scope="col">Risk Level</th>
-            <th scope="col">Number of Suppliers</th>
-          </tr>
-        </thead>
-        <tbody>
-          {distribution.map((item) => (
-            <tr key={item.risk}>
-              <td>{item.risk}</td>
-              <td>{item.count}</td>
+        <table style={visuallyHidden}>
+          <caption>{t("supplierRiskDistribution.tableCaption")}</caption>
+          <thead>
+            <tr>
+              <th scope="col">{t("supplierRiskDistribution.riskLevel")}</th>
+              <th scope="col">{t("supplierRiskDistribution.supplierCount")}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </CardContent>
-  </Card>
+          </thead>
+          <tbody>
+            {distribution.map((item) => (
+              <tr key={item.risk}>
+                <td>{item.risk}</td>
+                <td>{item.count}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </CardContent>
+    </Card>
   );
 }
 

@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { InventoryItem } from "../../types/forecast";
 import type {
     SupplierRiskItem,
@@ -7,7 +8,11 @@ import type {
 } from "../../types/dashboard";
 import type { UserRole } from "../../mocks/user";
 import { exportDashboardPdf } from "../../utils/exportPdf";
-import { colors} from "../../tokens";
+import { colors } from "../../tokens";
+
+type PdfExportError = Error & {
+    code?: string;
+};
 
 interface ExportPdfButtonProps {
     role: UserRole;
@@ -38,6 +43,7 @@ const ExportPdfButton = ({
     filters,
     kpis,
 }: ExportPdfButtonProps) => {
+    const { t } = useTranslation();
     const [exporting, setExporting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -56,8 +62,15 @@ const ExportPdfButton = ({
                 filters,
                 kpis,
             });
-        } catch {
-            setError("PDF export failed. Please try again.");
+        } catch (err) {
+            if (
+                err instanceof Error &&
+                (err as PdfExportError).code === "POPUP_BLOCKED"
+            ) {
+                setError(t("exportPdf.popupBlocked"));
+            } else {
+                setError(t("exportPdf.error"));
+            }
         } finally {
             setExporting(false);
         }
@@ -73,7 +86,7 @@ const ExportPdfButton = ({
                 disabled={exporting}
                 aria-busy={exporting}
             >
-                {exporting ? "Exporting..." : "Export PDF"}
+                {exporting ? t("exportPdf.exporting") : t("exportPdf.button")}
             </Button>
 
             {error && (

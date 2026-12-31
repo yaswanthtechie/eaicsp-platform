@@ -85,7 +85,7 @@ test.describe("real platform service", () => {
   test("shows the platform's error for a wrong password", async ({ page }) => {
     await signIn(page, username, "definitely-the-wrong-password");
 
-    await expect(page.getByRole("alert")).toHaveText("Invalid credentials");
+    await expect(page.getByRole("alert")).toHaveText("Invalid email or password. Please try again.");
     await expect(signInButton(page)).toBeVisible();
   });
 });
@@ -103,7 +103,7 @@ test.describe("auth failure handling", () => {
     await signIn(page, "ceo@company.com", "whatever");
 
     await expect(page.getByRole("alert")).toHaveText(
-      "Authentication service is unavailable.",
+      "The service is temporarily unavailable. Please try again later.",
     );
     await expect(signInButton(page)).toBeVisible();
   });
@@ -116,7 +116,7 @@ test.describe("auth failure handling", () => {
     await signIn(page, "ceo@company.com", "whatever");
 
     await expect(page.getByRole("alert")).toHaveText(
-      "Authentication service is unavailable.",
+      "The service is temporarily unavailable. Please try again later.",
     );
   });
 
@@ -176,10 +176,9 @@ test.describe("auth failure handling", () => {
 
   test("does not repeatedly refresh when the client clock is ahead", async ({ page }) => {
     await seedSession(page, fakeJwt("ceo", 30));
-
   // Simulate a client clock that is 15 minutes ahead.
-    await page.addInitScript(() => {
-      const originalNow = Date.now;
+  await page.addInitScript(() => {
+    const originalNow = Date.now;
       Date.now = () => originalNow() + 15 * 60 * 1000;
     });
 
@@ -188,10 +187,12 @@ test.describe("auth failure handling", () => {
     await page.route("**/api/v1/auth/refresh", async (route) => {
       refreshCount += 1;
 
+      const accessToken = fakeJwt("ceo", 600);
+
     // The returned token also appears expired to the fast client clock.
       await route.fulfill({
         json: {
-          access_token: fakeJwt("ceo", 600),
+          access_token: accessToken,
           refresh_token: `refresh-token-${refreshCount + 1}`,
           token_type: "bearer",
         },
@@ -256,7 +257,7 @@ test.describe("auth failure handling", () => {
     await signIn(page, "supplier@company.com", "whatever");
 
     await expect(page.getByRole("alert")).toHaveText(
-      "Your account's role does not have access to this dashboard.",
+      "Your account is not configured to access this dashboard. Contact your administrator for assistance.",
     );
   });
 

@@ -1,4 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  getBrowserLanguage,
+  getLanguageStorageKey,
+  getLanguagePreference,
+  setLanguagePreference,
+} from "../i18n";
 
 vi.mock("../api/auth", () => ({
   getAuthSession: vi.fn(() => ({
@@ -74,5 +80,26 @@ describe("clearUserData (logout)", () => {
 
     expect(localStorage.getItem(userStorageKey)).toBeNull();
     expect(localStorage.getItem(SAVED_VIEWS_KEY)).toBeNull();
+  });
+
+  it("clears the signed-in user's language preference on logout", async () => {
+    const isMockAuth = import.meta.env.VITE_USE_MOCK_AUTH === "true";
+
+    await setLanguagePreference("hi", "test-user", isMockAuth);
+
+    const languageStorageKey = getLanguageStorageKey(
+      "test-user",
+      isMockAuth,
+    );
+
+    expect(localStorage.getItem(languageStorageKey)).toBe("hi");
+    expect(getLanguagePreference("test-user", isMockAuth)).toBe("hi");
+
+    await clearUserData();
+
+    expect(localStorage.getItem(languageStorageKey)).toBeNull();
+    expect(getLanguagePreference("test-user", isMockAuth)).toBe(
+      getBrowserLanguage(),
+    );
   });
 });

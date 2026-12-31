@@ -159,7 +159,7 @@ describe("Incidents page", () => {
       name: /INC-a1b2c3d4e5f6/,
     });
 
-    expect(within(row).getByText("acknowledged")).toBeTruthy();
+    expect(within(row).getByText("Unknown (acknowledged)")).toBeTruthy();
   });
 
   it("opens the incident detail drawer when an incident is clicked", () => {
@@ -188,5 +188,35 @@ describe("Incidents page", () => {
     expect(
       screen.getByText("Live only: history not available yet"),
     ).toBeTruthy();
+  });
+
+  it("formats anomaly count and date-only fields correctly in the table", () => {
+    renderIncidents([createIncident()]);
+
+    const row = screen.getByRole("row", {
+      name: /INC-a1b2c3d4e5f6/,
+    });
+
+    expect(within(row).getByText("5")).toBeTruthy();
+    expect(within(row).getByText("5 Dec 2026")).toBeTruthy();
+    expect(within(row).getByText("9 Dec 2026")).toBeTruthy();
+    expect(within(row).queryByText(/5:30 am/i)).toBeNull();
+  });
+
+  it("formats incident details without adding times to date-only fields", () => {
+    renderIncidents([createIncident()]);
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "View incident INC-a1b2c3d4e5f6",
+      }),
+    );
+
+    const dialog = screen.getByRole("dialog");
+
+    expect(within(dialog).getByText("5 Dec 2026")).toBeTruthy();
+    expect(within(dialog).getByText("9 Dec 2026")).toBeTruthy();
+    expect(within(dialog).getByText("5")).toBeTruthy();
+    expect(within(dialog).queryByText(/5:30 am/i)).toBeNull();
   });
 });

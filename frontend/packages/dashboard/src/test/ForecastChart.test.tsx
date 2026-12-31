@@ -57,7 +57,7 @@ describe("ForecastChart", () => {
 
     expect(
       screen.getByRole("button", {
-        name: "Reset sales forecast zoom",
+        name: "Reset Zoom",
       }),
     ).toBeInTheDocument();
   });
@@ -72,7 +72,7 @@ describe("ForecastChart", () => {
     );
 
     expect(
-      screen.getByText("2026-08-04 → 2026-08-10"),
+      screen.getByText("4 Aug 2026 → 10 Aug 2026"),
     ).toBeInTheDocument();
   });
 
@@ -153,7 +153,7 @@ describe("ForecastChart", () => {
     render(<ForecastChart {...defaultProps} />);
 
     const resetButton = screen.getByRole("button", {
-      name: "Reset sales forecast zoom",
+      name: "Reset Zoom",
     });
 
     fireEvent.click(resetButton);

@@ -61,9 +61,7 @@ describe("InventoryTable", () => {
   it("filters low stock items", () => {
     render(<InventoryTable data={inventory} />);
 
-    const checkbox = screen.getByRole("checkbox", {
-      name: "Show only low stock items"
-    });
+    const checkbox = screen.getByRole("checkbox");
 
     expect(checkbox).not.toBeChecked();
 
@@ -84,7 +82,7 @@ describe("InventoryTable", () => {
     });
 
     expect(
-      screen.getByText("SKU Number Not Available")
+      screen.getByText("No matching inventory items found.")
     ).toBeInTheDocument();
   });
 
@@ -131,11 +129,17 @@ describe("InventoryTable", () => {
   it("has an accessible low stock checkbox", () => {
     render(<InventoryTable data={inventory} />);
 
-    const checkbox = screen.getByRole("checkbox", {
-      name: "Show only low stock items"
-    });
+    const checkbox = screen.getByRole("checkbox");
 
     expect(checkbox).toBeInTheDocument();
+    expect(checkbox).toHaveAttribute(
+      "aria-labelledby",
+      "low-stock-label",
+    );
+
+    expect(
+      screen.getByText("Show only low-stock items"),
+    ).toBeInTheDocument();
   });
 
   it("has accessible table structure", () => {

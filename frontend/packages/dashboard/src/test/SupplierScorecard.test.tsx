@@ -203,6 +203,57 @@ describe("C8 Supplier Risk Scorecard", () => {
     expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0);
   });
 
+
+  it("shows a risk-reasons load error when the risk request fails", async () => {
+    vi.mocked(fetchSupplierScorecard).mockResolvedValue([
+      {
+        ...mockSuppliers[0],
+        risk: null,
+        risk_error: "Risk service unavailable",
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <SupplierScorecard />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText("ALPHA SANCTIONS CORP");
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Show risk reasons for ALPHA SANCTIONS CORP",
+      }),
+    );
+
+    expect(
+      await screen.findByText(
+        "Unable to load supplier risk reasons. Please try again.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the normal empty state when a supplier has no risk reasons", async () => {
+    render(
+      <MemoryRouter>
+        <SupplierScorecard />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText("ALPHA SANCTIONS CORP");
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Show risk reasons for ALPHA SANCTIONS CORP",
+      }),
+    );
+
+    expect(
+      await screen.findByText("No risk reasons available."),
+    ).toBeInTheDocument();
+  });
+
   it("displays loading state while API request is pending", () => {
     vi.mocked(fetchSupplierScorecard).mockReturnValue(
       new Promise(() => {}),
@@ -266,10 +317,34 @@ describe("C8 Supplier Risk Scorecard", () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Unauthorized");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your session is invalid or has expired. Please sign in again.");
 
     expect(screen.queryByText("ALPHA SANCTIONS CORP")).not.toBeInTheDocument();
     expect(screen.queryByText(/showing data from/i)).not.toBeInTheDocument();
+  });
+
+  it("shows the expired-session message when 401 is inside the error cause", async () => {
+    saveSupplierScorecardSnapshot(mockSuppliers);
+
+    const cause = Object.assign(new Error("Unauthorized"), {
+      status: 401,
+    });
+
+    vi.mocked(fetchSupplierScorecard).mockRejectedValue(
+      new Error("Failed to load supplier data", { cause }),
+    );
+
+    render(
+      <MemoryRouter>
+        <SupplierScorecard />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your session is invalid or has expired. Please sign in again.",
+    );
+
+    expect(screen.queryByText("ALPHA SANCTIONS CORP")).not.toBeInTheDocument();
   });
 
   it("shows saved data when API returns 503", async () => {
@@ -392,7 +467,7 @@ describe("C8 Supplier Risk Scorecard", () => {
       expect(screen.getByRole("status")).toHaveTextContent(
         "Risk data could not be loaded for 1 of 2 suppliers.",
       );
-      expect(screen.getByText("96.0%")).toBeInTheDocument();
+      expect(screen.getByText("96%")).toBeInTheDocument();
     });
   });
 
