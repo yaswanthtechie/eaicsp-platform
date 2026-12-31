@@ -1,0 +1,16 @@
+{
+  "event_id": "7c2e9a14-5b3d-4f68-a1e0-9d84c6b25f17",
+  "event_type": "iot.sensor.reading",
+  "event_version": 1,
+  "occurred_at": "2026-10-15T10:05:01.204113+00:00",
+  "producer": "anomaly-detection-service",
+  "payload": {
+    "sensor_id": "WH-BLR-01-S1",
+    "timestamp": "2026-10-15T10:05:00+00:00",
+    "temperature": 4.2,
+    "humidity": 61.5,
+    "door_open": 0,
+    "power": 300.0,
+    "warehouse_id": "WH-BLR-01"
+  }
+}
