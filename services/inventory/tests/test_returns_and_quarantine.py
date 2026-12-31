@@ -740,7 +740,7 @@ def test_disposition_po_validation_and_received_qty_cap(client, db_session):
             "sku_id": "SKU-000964",
             "warehouse_id": "WH-BLR-01",
             "quantity": 25,
-            "source": "receiving_damage",
+            "source": "customer",
             "reason": "Broken batch",
             "po_id": "PO-2026-000964",
         },
@@ -876,3 +876,180 @@ def test_delete_inventory_with_quarantine_returns_409(client, db_session):
 
     del_resp = client.delete("/api/v1/inventory/SKU-000967/WH-BLR-01")
     assert del_resp.status_code == 409
+
+
+def test_receiving_damage_moves_from_on_hand_and_enforces_unreserved_409(
+    client, db_session
+):
+    from app.services.reservation_service import (
+        InsufficientAvailableStockError,
+        reserve_stock,
+    )
+
+    _seed_return_env(
+        db_session,
+        sku_id="SKU-000968",
+        po_id="PO-2026-000968",
+        qty_on_hand=20,
+    )
+
+    # 20 on hand, 5 receiving_damage -> 15 on hand, 5 in quarantine, ledger change=-5
+    r = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-dmg-968"},
+        json={
+            "sku_id": "SKU-000968",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 5,
+            "source": "receiving_damage",
+            "reason": "Damaged during unloading",
+            "po_id": "PO-2026-000968",
+        },
+    )
+    assert r.status_code == 201
+    ret_id = r.json()["return_id"]
+
+    db_session.expire_all()
+    inv = db_session.query(Inventory).filter_by(sku_id="SKU-000968").one()
+    assert inv.quantity_on_hand == 15
+    assert inv.quarantine_quantity == 5
+
+    ledger = (
+        db_session.query(StockLedger)
+        .filter_by(sku_id="SKU-000968", reference=ret_id, reason="return_received")
+        .one()
+    )
+    assert ledger.change == -5
+
+    # Reserving 20 now fails because only 15 are on hand
+    with pytest.raises(InsufficientAvailableStockError):
+        reserve_stock(db_session, "SKU-000968", "WH-BLR-01", quantity=20)
+
+    # Reserve 12 -> leaves 3 unreserved; reporting 5 more damaged returns 409
+    reserve_stock(db_session, "SKU-000968", "WH-BLR-01", quantity=12)
+    too_many = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-dmg-968-over"},
+        json={
+            "sku_id": "SKU-000968",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 5,
+            "source": "receiving_damage",
+            "reason": "More damage",
+        },
+    )
+    assert too_many.status_code == 409
+
+    # Restocking the 5 damaged units restores on-hand back to 20
+    disp = client.post(
+        f"/api/v1/inventory/returns/{ret_id}/disposition",
+        json={
+            "restock_quantity": 5,
+            "scrap_quantity": 0,
+            "return_to_supplier_quantity": 0,
+        },
+    )
+    assert disp.status_code == 200
+    db_session.expire_all()
+    inv = db_session.query(Inventory).filter_by(sku_id="SKU-000968").one()
+    assert inv.quantity_on_hand == 20
+    assert inv.quarantine_quantity == 0
+
+
+def test_receiving_damage_with_lots_consumes_fefo_and_restocks_into_lots(
+    client, db_session
+):
+    from datetime import date
+
+    from app.models.stock_lot import StockLot
+
+    _seed_return_env(
+        db_session,
+        sku_id="SKU-000969",
+        po_id="PO-2026-000969",
+        qty_on_hand=20,
+    )
+    lot1 = StockLot(
+        sku_id="SKU-000969",
+        warehouse_id="WH-BLR-01",
+        lot_number="LOT-DMG-1",
+        expiry_date=date.today() + timedelta(days=10),
+        quantity_on_hand=8,
+        quantity_reserved=0,
+    )
+    lot2 = StockLot(
+        sku_id="SKU-000969",
+        warehouse_id="WH-BLR-01",
+        lot_number="LOT-DMG-2",
+        expiry_date=date.today() + timedelta(days=30),
+        quantity_on_hand=12,
+        quantity_reserved=0,
+    )
+    db_session.add_all([lot1, lot2])
+    db_session.commit()
+
+    r = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-dmg-lot-969"},
+        json={
+            "sku_id": "SKU-000969",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 5,
+            "source": "receiving_damage",
+            "reason": "Carton crushed",
+        },
+    )
+    assert r.status_code == 201
+    ret_id = r.json()["return_id"]
+
+    db_session.expire_all()
+    inv = db_session.query(Inventory).filter_by(sku_id="SKU-000969").one()
+    lots = db_session.query(StockLot).filter_by(sku_id="SKU-000969").all()
+    assert inv.quantity_on_hand == 15
+    assert inv.quarantine_quantity == 5
+    assert sum(int(lot.quantity_on_hand) for lot in lots) == 15
+    assert (
+        db_session.query(StockLot)
+        .filter_by(lot_number="LOT-DMG-1")
+        .one()
+        .quantity_on_hand
+        == 3
+    )
+
+    disp = client.post(
+        f"/api/v1/inventory/returns/{ret_id}/disposition",
+        json={
+            "restock_quantity": 5,
+            "scrap_quantity": 0,
+            "return_to_supplier_quantity": 0,
+        },
+    )
+    assert disp.status_code == 200
+    db_session.expire_all()
+    inv = db_session.query(Inventory).filter_by(sku_id="SKU-000969").one()
+    lots = db_session.query(StockLot).filter_by(sku_id="SKU-000969").all()
+    assert inv.quantity_on_hand == 20
+    assert sum(int(lot.quantity_on_hand) for lot in lots) == 20
+
+
+def test_non_canonical_po_supplier_id_returns_422_at_receipt(client, db_session):
+    _seed_return_env(
+        db_session,
+        sku_id="SKU-000970",
+        po_id="PO-2026-000970",
+        supplier_id="SUP-1",
+    )
+
+    resp = client.post(
+        "/api/v1/inventory/returns",
+        headers={"Idempotency-Key": "ret-old-sup"},
+        json={
+            "sku_id": "SKU-000970",
+            "warehouse_id": "WH-BLR-01",
+            "quantity": 2,
+            "source": "customer",
+            "reason": "Defective",
+            "po_id": "PO-2026-000970",
+        },
+    )
+    assert resp.status_code == 422

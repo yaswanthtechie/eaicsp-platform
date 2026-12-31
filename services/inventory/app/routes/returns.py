@@ -19,6 +19,7 @@ from app.services.idempotency_service import (
 from app.services.lot_service import LotValidationError
 from app.services.return_service import (
     ReturnAlreadyDisposedError,
+    ReturnInsufficientStockError,
     ReturnNotFoundError,
     ReturnValidationError,
     dispose_return,
@@ -135,6 +136,11 @@ def create_return_route(
     except ReturnNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ReturnInsufficientStockError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
     except (ReturnValidationError, LotValidationError) as exc:

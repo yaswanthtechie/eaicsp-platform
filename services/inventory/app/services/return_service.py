@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime
 from typing import Any, Optional, cast
 
@@ -16,14 +17,19 @@ from app.schemas.returns import (
 )
 from app.services.cache_service import invalidate_inventory_cache
 from app.services.lot_service import (
+    InsufficientLotStockError,
     LotValidationError,
     add_unallocated_lot_stock,
+    consume_lots_fefo,
     has_lots,
     validate_positive_lot_input,
 )
 from app.services.outbox_service import record_event
+from app.services.reservation_service import expire_stale_reservations_for_inventory
 from app.services.stock_ledger_service import apply_stock_change
 from app.services.valuation_service import add_cost_layer, latest_unit_cost
+
+_CANONICAL_SUPPLIER_RE = re.compile(r"^SUP-\d{5}$")
 
 
 class ReturnNotFoundError(LookupError):
@@ -32,6 +38,10 @@ class ReturnNotFoundError(LookupError):
 
 class ReturnAlreadyDisposedError(ValueError):
     """Raised when attempting to dispose a return that is already DISPOSED (HTTP 409)."""
+
+
+class ReturnInsufficientStockError(ValueError):
+    """Raised when unreserved stock is insufficient for receiving_damage (HTTP 409)."""
 
 
 class ReturnValidationError(ValueError):
@@ -71,9 +81,24 @@ def receive_return(
             raise ReturnValidationError(
                 f"Purchase order {data.po_id} is for SKU {po.sku_id}, not {data.sku_id}"
             )
+        if not _CANONICAL_SUPPLIER_RE.match(str(po.supplier_id or "")):
+            raise ReturnValidationError(
+                f"Purchase order {data.po_id} has non-canonical supplier_id {po.supplier_id!r}"
+            )
         supplier_id = str(po.supplier_id)
 
     now = datetime.now(UTC)
+    if data.source == "receiving_damage":
+        expire_stale_reservations_for_inventory(db=db, inventory=inventory)
+        available_on_hand = int(inventory.quantity_on_hand) - int(
+            inventory.reserved_quantity or 0
+        )
+        if available_on_hand < int(data.quantity):
+            raise ReturnInsufficientStockError(
+                f"Insufficient unreserved stock for {data.sku_id} at {data.warehouse_id}: "
+                f"available={available_on_hand}, requested={data.quantity}"
+            )
+
     ret = StockReturn(
         sku_id=data.sku_id,
         warehouse_id=data.warehouse_id,
@@ -93,15 +118,43 @@ def receive_return(
         data.quantity
     )
 
-    apply_stock_change(
-        db=db,
-        inventory=inventory,
-        delta=0,
-        reason="return_received",
-        reference=ret.return_id,
-        changed_by=received_by,
-        timestamp=now,
-    )
+    if data.source == "receiving_damage":
+        try:
+            consumed_lots = consume_lots_fefo(
+                db=db,
+                inventory=inventory,
+                quantity=int(data.quantity),
+                reason="return_received",
+                reference=ret.return_id,
+                changed_by=received_by,
+                timestamp=now,
+            )
+        except InsufficientLotStockError as exc:
+            raise ReturnInsufficientStockError(str(exc)) from exc
+        if consumed_lots is None:
+            apply_stock_change(
+                db=db,
+                inventory=inventory,
+                delta=-int(data.quantity),
+                reason="return_received",
+                reference=ret.return_id,
+                changed_by=received_by,
+                timestamp=now,
+            )
+        inventory.version = int(inventory.version or 0) + 1
+        invalidate_inventory_cache(
+            inventory.sku_id, inventory.warehouse_id, version=int(inventory.version)
+        )
+    else:
+        apply_stock_change(
+            db=db,
+            inventory=inventory,
+            delta=0,
+            reason="return_received",
+            reference=ret.return_id,
+            changed_by=received_by,
+            timestamp=now,
+        )
     return ret
 
 
@@ -123,7 +176,7 @@ def dispose_return(
 
     try:
         key_row = (
-            db.query(StockReturn.sku_id, StockReturn.warehouse_id)
+            db.query(StockReturn.sku_id, StockReturn.warehouse_id, StockReturn.po_id)
             .filter(StockReturn.return_id == return_id)
             .first()
         )
@@ -131,6 +184,40 @@ def dispose_return(
             raise ReturnNotFoundError(f"Return {return_id} not found")
 
         sku_id, warehouse_id = str(key_row[0]), str(key_row[1])
+        orig_po_id = str(key_row[2]) if key_row[2] is not None else None
+        restock_qty = int(data.restock_quantity)
+        scrap_qty = int(data.scrap_quantity)
+        rts_qty = int(data.return_to_supplier_quantity)
+
+        if restock_qty < 0 or scrap_qty < 0 or rts_qty < 0:
+            raise ReturnValidationError("Disposition quantities must be non-negative")
+
+        if (
+            orig_po_id is not None
+            and data.po_id is not None
+            and data.po_id != orig_po_id
+        ):
+            raise ReturnValidationError(
+                f"Disposition po_id ({data.po_id}) must match original return po_id ({orig_po_id})"
+            )
+
+        linked_po: PurchaseOrder | None = None
+        effective_po_id = data.po_id or orig_po_id
+        if rts_qty > 0:
+            if not effective_po_id:
+                raise ReturnValidationError(
+                    "po_id is required when return_to_supplier_quantity > 0"
+                )
+            # Lock PurchaseOrder before Inventory so parallel returns cannot exceed the cap.
+            linked_po = (
+                db.query(PurchaseOrder)
+                .filter(PurchaseOrder.po_id == effective_po_id)
+                .with_for_update()
+                .first()
+            )
+            if linked_po is None:
+                raise ReturnNotFoundError(f"Purchase order {effective_po_id} not found")
+
         inventory = (
             db.query(Inventory)
             .filter(
@@ -159,41 +246,23 @@ def dispose_return(
                 f"Return {return_id} is already {ret.status} and cannot be disposed again"
             )
 
-        restock_qty = int(data.restock_quantity)
-        scrap_qty = int(data.scrap_quantity)
-        rts_qty = int(data.return_to_supplier_quantity)
-
-        if restock_qty < 0 or scrap_qty < 0 or rts_qty < 0:
-            raise ReturnValidationError("Disposition quantities must be non-negative")
-
         if restock_qty + scrap_qty + rts_qty != int(ret.quantity):
             raise ReturnValidationError(
                 f"Disposition total ({restock_qty + scrap_qty + rts_qty}) must "
                 f"equal quarantined quantity ({ret.quantity})"
             )
 
-        linked_po: PurchaseOrder | None = None
-        if ret.po_id is not None and data.po_id is not None and data.po_id != ret.po_id:
-            raise ReturnValidationError(
-                f"Disposition po_id ({data.po_id}) must match original return po_id ({ret.po_id})"
-            )
-        effective_po_id = data.po_id or ret.po_id
         if rts_qty > 0:
-            if not effective_po_id:
-                raise ReturnValidationError(
-                    "po_id is required when return_to_supplier_quantity > 0"
-                )
-            linked_po = (
-                db.query(PurchaseOrder)
-                .filter(PurchaseOrder.po_id == effective_po_id)
-                .first()
-            )
-            if linked_po is None:
-                raise ReturnNotFoundError(f"Purchase order {effective_po_id} not found")
+            assert linked_po is not None and effective_po_id is not None
             if linked_po.sku_id != ret.sku_id:
                 raise ReturnValidationError(
                     f"Purchase order {effective_po_id} is for SKU {linked_po.sku_id}, "
                     f"not {ret.sku_id}"
+                )
+            if not _CANONICAL_SUPPLIER_RE.match(str(linked_po.supplier_id or "")):
+                raise ReturnValidationError(
+                    f"Purchase order {effective_po_id} has non-canonical "
+                    f"supplier_id {linked_po.supplier_id!r}"
                 )
             po_status = str(linked_po.status or "").strip().lower()
             if po_status not in {"received", "partially_received"}:
