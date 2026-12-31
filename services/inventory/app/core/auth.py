@@ -121,3 +121,20 @@ def require_permission(permission: str):
         return user
 
     return permission_checker
+
+
+def require_any_permission(*required_permissions: str):
+    async def permission_checker(
+        user=Depends(verify_token),
+    ):
+        permissions = set(user.get("permissions", []))
+
+        if not any(perm in permissions for perm in required_permissions):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Insufficient permissions",
+            )
+
+        return user
+
+    return permission_checker

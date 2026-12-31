@@ -634,6 +634,15 @@ def delete_inventory(
     if item is None:
         return False
 
+    if int(item.quarantine_quantity or 0) > 0:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Cannot delete inventory for {sku_id}/{warehouse_id} while "
+                f"{item.quarantine_quantity} units are in quarantine"
+            ),
+        )
+
     deleted_version = item.version
 
     try:
