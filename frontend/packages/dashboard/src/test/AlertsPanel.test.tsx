@@ -211,7 +211,7 @@ describe("AlertsPanel", () => {
 
       expect(
         screen.getByText(
-          /Bengaluru Warehouse में Product ABC का स्टॉक 35 यूनिट है/,
+          /Bengaluru Warehouse में Product ABC \(SKU-000123\) का स्टॉक 35 यूनिट है/,
         ),
       ).toBeInTheDocument();
 
@@ -304,10 +304,9 @@ describe("AlertsPanel", () => {
     });
 
     expect(alertButton).toHaveTextContent(
-      "Stock update for Product ABC at Bengaluru Warehouse.",
+      "Stock update for Product ABC (SKU-000123) at Bengaluru Warehouse.",
     );
 
-    expect(alertButton).not.toHaveTextContent("SKU-000123");
     expect(alertButton).not.toHaveTextContent("WH-BLR-01");
 
     expect(
@@ -633,6 +632,10 @@ describe("AlertsPanel", () => {
 
     expect(
       screen.getByText(/Steel Fastener Set 50pc/),
+    ).toBeInTheDocument();
+
+    expect(
+      screen.getByText(/Steel Fastener Set 50pc \(SKU-000123\)/),
     ).toBeInTheDocument();
 
     expect(

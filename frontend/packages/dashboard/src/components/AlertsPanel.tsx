@@ -214,7 +214,7 @@ function formatAlertMessage(
   const warehouse = getText("warehouse_id");
 
   const values = {
-    sku: productNames[sku] ?? formatProductLabel(sku, productNames),
+    sku: formatProductLabel(sku, productNames),
     warehouse:
       warehouseNames[warehouse] ??
       formatWarehouseLabel(warehouse, warehouseNames),

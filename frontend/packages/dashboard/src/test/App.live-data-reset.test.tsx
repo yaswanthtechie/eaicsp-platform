@@ -1,4 +1,11 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import type { WebSocketMessage } from "../types/forecast";
@@ -6,8 +13,7 @@ import type { IncidentEvent } from "../types/incident";
 
 const mocks = vi.hoisted(() => ({
   onMessage: undefined as
-    | ((data: WebSocketMessage | IncidentEvent) => void)
-    | undefined,
+    ((data: WebSocketMessage | IncidentEvent) => void) | undefined,
   login: vi.fn(),
   saveAuthSession: vi.fn(),
   getAuthSession: vi.fn(),
@@ -74,11 +80,7 @@ vi.mock("../components/Dashboard", () => ({
 }));
 
 vi.mock("../pages/Incidents", () => ({
-  default: ({
-    incidents,
-  }: {
-    incidents: { incident_id: string }[];
-  }) => (
+  default: ({ incidents }: { incidents: { incident_id: string }[] }) => (
     <div>
       {incidents.length === 0 ? (
         <p>No incidents received yet.</p>
@@ -162,16 +164,14 @@ describe("App live data reset on logout", () => {
     mocks.logout.mockReset().mockResolvedValue(undefined);
     mocks.clearUserData.mockReset().mockResolvedValue(undefined);
     mocks.refreshAuthSession.mockReset().mockResolvedValue(firstSession);
-    mocks.getTokenExpiry.mockReset().mockReturnValue(
-      Math.floor(Date.now() / 1000) + 3600,
-    );
+    mocks.getTokenExpiry
+      .mockReset()
+      .mockReturnValue(Math.floor(Date.now() / 1000) + 3600);
   });
 
   it("clears alerts and incidents when one role logs out and another logs in", async () => {
-    let currentSession:
-      | typeof firstSession
-      | typeof secondSession
-      | null = null;
+    let currentSession: typeof firstSession | typeof secondSession | null =
+      null;
 
     mocks.login.mockResolvedValue({
       access_token: "token",
@@ -180,22 +180,12 @@ describe("App live data reset on logout", () => {
     });
 
     mocks.saveAuthSession.mockImplementation(() => {
-      currentSession =
-        currentSession === null ? firstSession : secondSession;
+      currentSession = currentSession === null ? firstSession : secondSession;
 
       return currentSession;
     });
 
     mocks.getAuthSession.mockImplementation(() => currentSession);
-
-    const animationFrameCallbacks: FrameRequestCallback[] = [];
-
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation(
-      (callback) => {
-        animationFrameCallbacks.push(callback);
-        return animationFrameCallbacks.length;
-      },
-    );
 
     const { default: App } = await import("../App");
 
@@ -205,7 +195,7 @@ describe("App live data reset on logout", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.change(screen.getByRole("textbox"), {
+    fireEvent.change(screen.getAllByLabelText("Email")[0], {
       target: { value: "ceo@example.com" },
     });
 
@@ -219,27 +209,38 @@ describe("App live data reset on logout", () => {
 
     expect(mocks.onMessage).toBeDefined();
 
-    animationFrameCallbacks.length = 0;
+    let nextFrameId = 0;
+    const frameCallbacks = new Map<number, FrameRequestCallback>();
+    const cancelledFrameIds: number[] = [];
+
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      const id = ++nextFrameId;
+      frameCallbacks.set(id, callback);
+      return id;
+    });
+
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      cancelledFrameIds.push(id);
+      console.trace("requestAnimationFrame cancelled:", id);
+    });
 
     act(() => {
       mocks.onMessage?.(testAlert);
       mocks.onMessage?.(testIncident);
     });
 
-    expect(animationFrameCallbacks.length).toBeGreaterThan(0);
-
     await act(async () => {
-      animationFrameCallbacks.forEach((callback) => callback(0));
+      const callbacks = [...frameCallbacks.values()];
+      callbacks.forEach((callback) => callback(performance.now()));
+      await Promise.resolve();
     });
 
     expect(
       await screen.findByText("Alert: alert-before-logout"),
-    ).toBeTruthy();
+    ).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(
-        screen.getByRole("button", { name: /log out|logout/i }),
-      );
+      fireEvent.click(screen.getByRole("button", { name: /log out|logout/i }));
     });
 
     await screen.findByRole("button", { name: /sign in/i });
@@ -247,7 +248,7 @@ describe("App live data reset on logout", () => {
     expect(mocks.clearUserData).toHaveBeenCalled();
     expect(mocks.clearAuthSession).toHaveBeenCalled();
 
-    fireEvent.change(screen.getByRole("textbox"), {
+    fireEvent.change(screen.getByLabelText("Email"), {
       target: { value: "warehouse@example.com" },
     });
 
@@ -259,17 +260,11 @@ describe("App live data reset on logout", () => {
 
     await screen.findByText("Alerts Panel");
 
-    expect(
-      screen.queryByText("Alert: alert-before-logout"),
-    ).toBeNull();
+    expect(screen.queryByText("Alert: alert-before-logout")).toBeNull();
 
-    fireEvent.click(
-      screen.getByRole("link", { name: /anomaly incidents/i }),
-    );
+    fireEvent.click(screen.getByRole("link", { name: /anomaly incidents/i }));
 
-    expect(
-      await screen.findByText("No incidents received yet."),
-    ).toBeTruthy();
+    expect(await screen.findByText("No incidents received yet.")).toBeTruthy();
   });
 
   it("keeps the WebSocket active when navigating from dashboard to incidents", async () => {
@@ -314,9 +309,7 @@ describe("App live data reset on logout", () => {
 
     fireEvent.click(incidentsLink);
 
-    expect(
-      await screen.findByText("No incidents received yet."),
-    ).toBeTruthy();
+    expect(await screen.findByText("No incidents received yet.")).toBeTruthy();
 
     await act(async () => {
       mocks.onMessage?.(testIncident);
@@ -368,9 +361,7 @@ describe("App live data reset on logout", () => {
     vi.spyOn(navigator, "language", "get").mockReturnValue("hi-IN");
 
     await act(async () => {
-      fireEvent.click(
-        screen.getByRole("button", { name: /log out|logout/i }),
-      );
+      fireEvent.click(screen.getByRole("button", { name: /log out|logout/i }));
     });
 
     await waitFor(() => {

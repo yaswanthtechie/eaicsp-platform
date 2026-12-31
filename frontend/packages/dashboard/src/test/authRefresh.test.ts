@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  clearAuthSession,
   getAuthSession,
   getUserIdentifierFromToken,
   refreshAuthSession,
@@ -108,5 +109,48 @@ describe("refreshAuthSession", () => {
     await refreshAuthSession();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not restore the session when logout happens during refresh", async () => {
+    saveAuthSession({
+      access_token: fakeJwt(),
+      refresh_token: "old-refresh-token",
+      token_type: "bearer",
+    });
+
+    let resolveFetch!: (response: Response) => void;
+
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const refreshPromise = refreshAuthSession();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    clearAuthSession();
+
+    resolveFetch(
+      new Response(
+        JSON.stringify({
+          access_token: fakeJwt(),
+          refresh_token: "new-refresh-token",
+          token_type: "bearer",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    await expect(refreshPromise).rejects.toMatchObject({
+      kind: "unauthorized",
+      message: "Authentication session changed during refresh.",
+    });
+
+    expect(getAuthSession()).toBeNull();
   });
 });

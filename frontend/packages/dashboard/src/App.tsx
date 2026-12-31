@@ -989,13 +989,15 @@ function App() {
     setInventoryUpdates([]);
     setIncidents([]);
   }, []);
-
+  
   const sessionRole = authSession?.role;
   const previousRoleRef = useRef(sessionRole);
 
   useEffect(() => {
-    if (previousRoleRef.current !== sessionRole) {
-      previousRoleRef.current = sessionRole;
+    const previousRole = previousRoleRef.current;
+    previousRoleRef.current = sessionRole;
+
+    if (previousRole !== undefined && previousRole !== sessionRole) {
       resetLiveData();
     }
   }, [sessionRole, resetLiveData]);
