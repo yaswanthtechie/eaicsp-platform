@@ -61,6 +61,36 @@ describe("AlertsPanel", () => {
     expect(screen.getAllByTestId("skeleton")).toHaveLength(5);
   });
 
+  it.each([
+    ["en", "SUCCESS", "Success"],
+    ["en", "PARTIAL", "Partially completed"],
+    ["hi", "SUCCESS", "सफल"],
+    ["hi", "PARTIAL", "आंशिक रूप से पूरा हुआ"],
+  ])("translates forecast status in %s for %s", async (language, status, expected) => {
+    const forecastAlert: AlertMessage = {
+      ...alert,
+      type: "forecast-batch-completed",
+      eventType: "forecast.batch.completed",
+      payload: { run_id: "BATCH-20261015-01", status },
+    };
+
+    try {
+      await act(async () => {
+        await i18n.changeLanguage(language);
+      });
+
+      render(<AlertsPanel {...defaultProps} alerts={[forecastAlert]} />);
+
+      const message = screen.getByText(/BATCH-20261015-01/);
+      expect(message).toHaveTextContent(expected);
+      expect(message).not.toHaveTextContent(status);
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+    }
+  });
+
   it("shows connected status", () => {
     render(<AlertsPanel {...defaultProps} />);
 

@@ -115,6 +115,7 @@
       "info": "जानकारी"
     },
     "forecastStatus": {
+      "success": "सफल",
       "partial": "आंशिक रूप से पूरा हुआ"
     },
     "filters": {
