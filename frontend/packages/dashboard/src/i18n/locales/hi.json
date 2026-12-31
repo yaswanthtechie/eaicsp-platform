@@ -114,6 +114,9 @@
       "success": "सफल",
       "info": "जानकारी"
     },
+    "forecastStatus": {
+      "partial": "आंशिक रूप से पूरा हुआ"
+    },
     "filters": {
       "all": "सभी"
     },
@@ -253,10 +256,10 @@
     "lastMonth": "पिछले महीने",
     "unitsSold": "पिछले 7 दिनों में बेची गई यूनिट",
     "noSalesData": "बिक्री डेटा उपलब्ध नहीं है।",
-    "previous7Days": "पिछले 7 दिन",
+    "previous7Days": "उससे पहले के 7 दिन",
     "noComparison": "तुलना के लिए डेटा उपलब्ध नहीं है।",
     "percentageChange": "पिछले महीने की तुलना में {{difference}} प्रतिशत अंक",
-    "unitsChange": "पिछले 7 दिनों की तुलना में {{difference}} यूनिट",
+    "unitsChange": "उससे पहले के 7 दिनों की तुलना में {{difference}} यूनिट",
     "skuListTitle": "कम स्टॉक कवरेज वाले SKU",
     "noSkusBelowCover": "स्टॉक कवरेज सीमा से नीचे कोई SKU नहीं है।",
     "sku": "SKU",
@@ -265,7 +268,7 @@
     "daysCover": "स्टॉक कवरेज के दिन",
     "days": "दिन",
     "lastMonthLabel": "पिछला महीना",
-    "previous7DaysLabel": "पिछले 7 दिन",
+    "previous7DaysLabel": "उससे पहले के 7 दिन",
     "errors": {
       "stockCoverUnavailable": "स्टॉक कवरेज डेटा अनुपलब्ध या अमान्य है।",
       "stockCoverCountMismatch": "स्टॉक कवरेज की संख्या SKU सूची से मेल नहीं खाती।",

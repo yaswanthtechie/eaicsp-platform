@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import i18n from "../i18n";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ClientKpiTiles from "../components/ClientKpiTiles";
 import {
@@ -90,6 +91,30 @@ describe("C9 - Client KPI Tiles", () => {
     ).toBeInTheDocument();
 
     expect(screen.getByText("+140 units compared with previous 7 days")).toBeInTheDocument();
+  });
+
+  it("does not refetch KPI data when the language changes", async () => {
+    render(<ClientKpiTiles />);
+
+    expect(
+      await screen.findByRole("heading", { name: "Client Performance" }),
+    ).toBeInTheDocument();
+
+    expect(mockedFetchClientKpis).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await i18n.changeLanguage("hi");
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "क्लाइंट प्रदर्शन" }),
+    ).toBeInTheDocument();
+
+    expect(mockedFetchClientKpis).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
   });
 
   it("expands the stock-cover tile and displays SKU and warehouse names", async () => {

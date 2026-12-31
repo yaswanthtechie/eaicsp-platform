@@ -332,6 +332,7 @@ function toSession(tokens: AuthTokens): AuthSession {
 export function saveAuthSession(tokens: AuthTokens): AuthSession {
   const session = toSession(tokens);
 
+  authSessionGeneration += 1;
   sessionStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
 
   return session;
@@ -366,6 +367,7 @@ export function getAuthSession(): AuthSession | null {
 }
 
 export function clearAuthSession(): void {
+  authSessionGeneration += 1;
   sessionStorage.removeItem(AUTH_SESSION_KEY);
 }
 
@@ -373,6 +375,7 @@ export function clearAuthSession(): void {
 // Two refreshes at the same time would send the same token, and the second
 // would get 401. Share one in-flight request between all callers instead.
 let refreshInFlight: Promise<AuthSession> | null = null;
+let authSessionGeneration = 0;
 
 async function doRefreshAuthSession(): Promise<AuthSession> {
   const session = getAuthSession();
@@ -381,8 +384,15 @@ async function doRefreshAuthSession(): Promise<AuthSession> {
     throw new AuthError("unauthorized", "No authentication session.");
   }
 
+  const generation = authSessionGeneration;
   const tokens = await refreshAccessToken(session.refresh_token);
 
+  if (generation !== authSessionGeneration) {
+    throw new AuthError(
+      "unauthorized",
+      "Authentication session changed during refresh.",
+    );
+  }
   return saveAuthSession(tokens);
 }
 

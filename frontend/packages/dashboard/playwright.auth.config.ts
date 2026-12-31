@@ -20,6 +20,8 @@ export default defineConfig({
     env: {
         VITE_USE_MOCK_AUTH: "false",
         VITE_AUTH_BASE_URL: "",
+        VITE_USE_MOCK_WS: "true",
+        VITE_ALERTS_WS_URL: "ws://localhost:8080",
     },
   },
 

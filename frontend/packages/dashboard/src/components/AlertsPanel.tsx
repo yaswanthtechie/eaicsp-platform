@@ -150,7 +150,7 @@ function formatFieldValue(key: string, value: unknown): string {
 
 function translateAlertValue(
   value: string,
-  category: "tier" | "status",
+  category: "tier" | "status" | "forecastStatus",
 ): string {
   const normalized = value
     .trim()
@@ -162,17 +162,19 @@ function translateAlertValue(
   const keys =
     category === "tier"
       ? [`supplierScorecard.tiers.${normalized}`]
-      : [
-          `shipmentStatus.${normalized}`,
-          `alerts.severity.${normalized}`,
-        ];
+      : category === "forecastStatus"
+        ? [`alerts.forecastStatus.${normalized}`]
+        : [
+            `shipmentStatus.${normalized}`,
+            `alerts.severity.${normalized}`,
+          ];
 
   for (const key of keys) {
-    const translated = i18n.t(key);
-
-    if (translated !== key) {
-      return translated;
+    if (!i18n.exists(key)) {
+      continue;
     }
+
+    return i18n.t(key);
   }
 
   return value;
@@ -224,6 +226,7 @@ function formatAlertMessage(
     etaDays: getNumeric("eta_days"),
     runId: getText("run_id"),
     status: translateAlertValue(getText("status"), "status"),
+    forecastStatus: translateAlertValue(getText("status"), "forecastStatus"),
   };
 
   const translations: Record<string, () => string> = {
@@ -270,7 +273,7 @@ function formatAlertMessage(
     "forecast.batch.completed": () =>
       i18n.t("alerts.messages.forecastBatchCompleted", {
         runId: values.runId,
-        status: values.status,
+        status: values.forecastStatus,
       }),
 
     "data.pipeline.completed": () =>
