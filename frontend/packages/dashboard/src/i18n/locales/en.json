@@ -115,6 +115,7 @@
       "info": "Info"
     },
     "forecastStatus": {
+      "success": "Success",
       "partial": "Partially completed"
     },
     "filters": {

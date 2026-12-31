@@ -187,7 +187,7 @@ test.describe("auth failure handling", () => {
     await page.route("**/api/v1/auth/refresh", async (route) => {
       refreshCount += 1;
 
-      const accessToken = fakeJwt("ceo", 15 * 60 + 600);
+      const accessToken = fakeJwt("ceo", 600);
 
     // The returned token also appears expired to the fast client clock.
       await route.fulfill({
