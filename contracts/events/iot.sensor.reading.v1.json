@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://eaicsp.internal/contracts/events/iot.sensor.reading.v1.json",
   "title": "iot.sensor.reading",
-  "description": "One reading from one warehouse sensor (temperature, humidity, power, door state) at one moment. Consumed by the anomaly-detection service stream consumer from the Kafka topic iot.sensor.reading (KAFKA_READINGS_TOPIC), partition key = payload.sensor_id. Delivery is at-least-once, so consumers must tolerate a repeated reading (same sensor_id and timestamp). The anomaly-detection consumer skips a message that can never be processed (missing field, bad sensor_id, door_open not 0 or 1, non-finite number) and never retries it; other consumers should send it to a dead-letter queue. Consumers must ignore unknown fields so additive changes do not break them. NOTE: the demo and simulator in anomaly-detection currently publish the six payload fields as a flat JSON message without this envelope; this contract describes the enveloped form the platform standard requires, and the producer and consumer change to match is tracked separately.",
+  "description": "One reading from one warehouse sensor (temperature, humidity, power, door state) at one moment. Consumed by the anomaly-detection service stream consumer from the Kafka topic iot.sensor.reading (KAFKA_READINGS_TOPIC), partition key = payload.sensor_id. Delivery is at-least-once, so consumers must tolerate a repeated reading (same sensor_id and timestamp). The anomaly-detection consumer skips a message that can never be processed (missing field, bad sensor_id, door_open not 0 or 1, non-finite number) and never retries it; other consumers should send it to a dead-letter queue. Consumers must ignore unknown fields so additive changes do not break them. NOTE: the demo and simulator in anomaly-detection currently publish the six payload fields as a flat JSON message without this envelope; this contract describes the enveloped form the platform standard requires, and the producer and consumer change to match is tracked in #534.",
   "type": "object",
   "allOf": [
     { "$ref": "envelope.v1.json" },
@@ -10,7 +10,6 @@
       "properties": {
         "event_type": { "const": "iot.sensor.reading" },
         "event_version": { "const": 1 },
-        "producer": { "const": "iot-sensor-gateway" },
         "payload": {
           "type": "object",
           "properties": {
@@ -30,7 +29,9 @@
             },
             "humidity": {
               "type": "number",
-              "description": "Relative humidity in percent. Must be a finite number."
+              "minimum": 0,
+              "maximum": 100,
+              "description": "Relative humidity in percent, 0 to 100. Must be a finite number."
             },
             "door_open": {
               "type": "integer",
@@ -39,7 +40,7 @@
             },
             "power": {
               "type": "number",
-              "description": "Power draw of the cold-storage unit. Must be a finite number."
+              "description": "Power draw of the cold-storage unit in watts (the simulator's normal value is about 300). Must be a finite number."
             },
             "warehouse_id": {
               "type": "string",
